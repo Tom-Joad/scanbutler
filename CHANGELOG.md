@@ -5,6 +5,16 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- Updated dependencies:
+  - linuxserver/baseimage-debian from `bc62605` to `c20115d`
+  - httpx from 0.28.1 to 0.29.0
+  - lxml from 6.1.3 to 6.2.1
+  - pikepdf from 10.18.2 to 10.18.3
+  - uvicorn from 0.54.0 to 0.55.0
+
 ## [1.10.1] - 2026-11-26
 
 ### Fixed
