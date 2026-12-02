@@ -61,6 +61,8 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
 IMAGE = os.environ.get("IMAGE", "")
+# github.com in GitHub Actions; a Forgejo instance when the watch runs there.
+SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
 TRIVY_JSON = os.environ.get("TRIVY_JSON", "")
 STATE_DIR = os.environ.get("STATE_DIR", "")
 DRY_RUN = os.environ.get("DRY_RUN") == "1"
@@ -820,10 +822,11 @@ def add_to_section(body, section, intro, lines):
 
 
 def dependency_updates(text):
-    """Dependabot updates on main since the last tag, not yet in [Unreleased].
+    """Dependabot or Renovate updates on main since the last tag, not yet in
+    [Unreleased].
 
-    Updates that only touch .github/ (actions) don't change what users get
-    and are left out."""
+    Updates that only touch .github/ or .forgejo/ (workflows) don't change
+    what users get and are left out."""
     tag = subprocess.run(["git", "describe", "--tags", "--abbrev=0",
                           "--match", f"{TAG_PREFIX}[0-9]*"],
                          capture_output=True, text=True)
@@ -832,14 +835,20 @@ def dependency_updates(text):
         return []
     log = subprocess.run(["git", "log", "--format=%an%x09%s",
                           f"{tag.stdout.strip()}..HEAD", "--", ".",
-                          ":(exclude).github"],
+                          ":(exclude).github", ":(exclude).forgejo"],
                          capture_output=True, text=True, check=True).stdout
     body = unreleased_body(text)
     out = []
     for line in log.splitlines():
         author, _, subject = line.partition("\t")
-        m = re.match(r"(?i)bump (\S+) (.*?)(?: \(#\d+\))?$", subject)
-        if author != "dependabot[bot]" or not m:
+        if author == "dependabot[bot]":
+            m = re.match(r"(?i)bump (\S+) (.*?)(?: \(#\d+\))?$", subject)
+        elif author == "Renovate Bot":  # the bot account on Forgejo
+            m = re.match(r"(?i)(?:\w+\(deps\): )?update (?:dependency )?(\S+) "
+                         r"((?:\w+ )?(?:digest )?to \S+?)(?: \(#\d+\))?$", subject)
+        else:
+            m = None
+        if not m:
             continue
         # Already described by hand (or a second bump of the same package).
         if m.group(1) in body or any(o.startswith(m.group(1) + " ") for o in out):
@@ -879,7 +888,7 @@ def new_changelog(text, lines, repo, updates=()):
     # the previous version's link stopped all later links once one was gone
     # (scanbutler from 1.6.1, wol-relay-container from 1.0.2).
     if bracket:
-        url = (f"https://github.com/{repo}/compare/"
+        url = (f"{SERVER}/{repo}/compare/"
                f"{TAG_PREFIX}{old}...{TAG_PREFIX}{new}")
         link = (re.search(rf"^\[{re.escape(old)}\]: \S+$", text, re.M)
                 or re.search(r"^\[\d[^\]]*\]: \S+$", text, re.M))
@@ -947,8 +956,8 @@ def release_pr(items):
         "commit", "-m", f"Release {new}" + (" with security updates" if lines else ""))
     # Clear actions/checkout's GITHUB_TOKEN header, which would win over the
     # token in the URL (and can't start the pull request's tests).
-    run("git", "-c", "http.https://github.com/.extraheader=", "push", "--force",
-        f"https://x-access-token:{token}@github.com/{repo}.git",
+    run("git", "-c", f"http.{SERVER}/.extraheader=", "push", "--force",
+        f"https://x-access-token:{token}@{SERVER.split('://', 1)[1]}/{repo}.git",
         f"HEAD:refs/heads/{RELEASE_BRANCH}")
     labels = json.loads(run("gh", "label", "list", "--limit", "200", "--json", "name"))
     if RELEASE_LABEL not in {n["name"] for n in labels}:
@@ -961,9 +970,8 @@ def release_pr(items):
     else:
         why = "Main has changes that aren't released yet (see the changelog entry).\n"
     body = (f"Release **{new}** (was {old}). " + why
-            + "\n**Merging this pull request publishes the release**: "
-            "`security-release.yml` tags "
-            f"`{TAG_PREFIX}{new}`, creates the GitHub release and the build "
+            + "\n**Merging this pull request publishes the release**: the "
+            f"release workflow tags `{TAG_PREFIX}{new}`, creates the release and the build "
             "publishes the image. Installations with automatic updates get it "
             "right after.\n\nChangelog entry:\n\n" + notes + "\n\n"
             + ("Fixes the findings in " + ", ".join(f"#{n}" for n in closes)
@@ -1052,7 +1060,7 @@ def main():
         ensure_label()
     release_items = []
     run_url = "{}/{}/actions/runs/{}".format(
-        os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
+        SERVER,
         os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GITHUB_RUN_ID", ""))
     for f in merged.values():
         known = [i for i in issues if stem(i["title"]) == stem(f["title"])]
