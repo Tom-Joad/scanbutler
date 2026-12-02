@@ -48,6 +48,7 @@ CHANGELOG.md), VERSION_FILES (space separated), TAG_PREFIX (default "v").
 Standard library only.
 """
 
+import base64
 import functools
 import html
 import json
@@ -825,8 +826,8 @@ def dependency_updates(text):
     """Dependabot or Renovate updates on main since the last tag, not yet in
     [Unreleased].
 
-    Updates that only touch .github/ or .forgejo/ (workflows) don't change
-    what users get and are left out."""
+    Updates that only touch .github/, .forgejo/ (workflows) or tools/
+    (check scripts) don't change what users get and are left out."""
     tag = subprocess.run(["git", "describe", "--tags", "--abbrev=0",
                           "--match", f"{TAG_PREFIX}[0-9]*"],
                          capture_output=True, text=True)
@@ -835,7 +836,8 @@ def dependency_updates(text):
         return []
     log = subprocess.run(["git", "log", "--format=%an%x09%s",
                           f"{tag.stdout.strip()}..HEAD", "--", ".",
-                          ":(exclude).github", ":(exclude).forgejo"],
+                          ":(exclude).github", ":(exclude).forgejo",
+                          ":(exclude)tools"],
                          capture_output=True, text=True, check=True).stdout
     body = unreleased_body(text)
     out = []
@@ -845,7 +847,8 @@ def dependency_updates(text):
             m = re.match(r"(?i)bump (\S+) (.*?)(?: \(#\d+\))?$", subject)
         elif author == "Renovate Bot":  # the bot account on Forgejo
             m = re.match(r"(?i)(?:\w+\(deps\): )?update (?:dependency )?(\S+) "
-                         r"((?:\w+ )?(?:digest )?to \S+?)(?: \(#\d+\))?$", subject)
+                         r"((?:\w+ )?(?:digest )?to \S+?)(?: \[SECURITY\])?"
+                         r"(?: \(#\d+\))?$", subject)
         else:
             m = None
         if not m:
@@ -954,11 +957,19 @@ def release_pr(items):
     run("git", "-c", "user.name=github-actions[bot]",
         "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
         "commit", "-m", f"Release {new}" + (" with security updates" if lines else ""))
-    # Clear actions/checkout's GITHUB_TOKEN header, which would win over the
-    # token in the URL (and can't start the pull request's tests).
-    run("git", "-c", f"http.{SERVER}/.extraheader=", "push", "--force",
-        f"https://x-access-token:{token}@{SERVER.split('://', 1)[1]}/{repo}.git",
-        f"HEAD:refs/heads/{RELEASE_BRANCH}")
+    # The token goes to git through the environment, never in the URL or
+    # argv (a failed push prints its command). The empty entry first clears
+    # actions/checkout's GITHUB_TOKEN header, which can't start the pull
+    # request's tests; git applies these entries after its config files.
+    key = f"http.{SERVER}/.extraheader"
+    auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    subprocess.run(["git", "push", "--force", f"{SERVER}/{repo}.git",
+                    f"HEAD:refs/heads/{RELEASE_BRANCH}"],
+                   check=True, capture_output=True, text=True,
+                   env={**env, "GIT_CONFIG_COUNT": "2",
+                        "GIT_CONFIG_KEY_0": key, "GIT_CONFIG_VALUE_0": "",
+                        "GIT_CONFIG_KEY_1": key,
+                        "GIT_CONFIG_VALUE_1": f"AUTHORIZATION: basic {auth}"})
     labels = json.loads(run("gh", "label", "list", "--limit", "200", "--json", "name"))
     if RELEASE_LABEL not in {n["name"] for n in labels}:
         run("gh", "label", "create", RELEASE_LABEL, "--color", "0E8A16",
@@ -1059,9 +1070,11 @@ def main():
     if not DRY_RUN:
         ensure_label()
     release_items = []
-    run_url = "{}/{}/actions/runs/{}".format(
-        SERVER,
-        os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GITHUB_RUN_ID", ""))
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    # The watch on the claude-vm has no workflow run to link to.
+    origin = (f"([run]({SERVER}/{os.environ.get('GITHUB_REPOSITORY', '')}"
+              f"/actions/runs/{run_id}))" if run_id
+              else "on the claude-vm (~/security-watch/last-run.log)")
     for f in merged.values():
         known = [i for i in issues if stem(i["title"]) == stem(f["title"])]
         if f.get("release"):
@@ -1077,7 +1090,7 @@ def main():
         body += "\n\n".join(f"### {s}\n\n{t}" for s, t in f["sections"])
         body += f"\n\n### What to do\n\n{f['todo']}\n\n"
         body += ("---\nOpened by the daily security watch "
-                 f"([run]({run_url})). Close this issue after the release "
+                 f"{origin}. Close this issue after the release "
                  "that fixes it; a closed issue isn't opened again.")
         if DRY_RUN:
             print(f"\n=== {f['title']}\n{body}")
