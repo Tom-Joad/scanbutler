@@ -43,14 +43,14 @@ jobs:
           python-version: "3.13" # as in the image (Debian 13)
 
       - name: Install
-        run: pip install -r requirements.txt pytest
+        run: pip install -r requirements-dev.txt
 
       - name: Run tests
         run: pytest -q
 
       - name: Scan dependencies for known vulnerabilities
         run: |
-          pip install pip-audit
+          pip install -r requirements-dev.txt
           pip-audit --progress-spinner off --requirement requirements.txt
 
       - name: Shellcheck

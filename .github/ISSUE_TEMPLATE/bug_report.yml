@@ -20,7 +20,7 @@ body:
     id: input
     attributes:
       label: Input
-      options: [stacks, scanner, paperless, not input-specific]
+      options: [stacks, scanner, paperless, paperless 2, http api, not input-specific]
     validations:
       required: true
   - type: textarea

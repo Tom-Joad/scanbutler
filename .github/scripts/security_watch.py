@@ -1071,10 +1071,11 @@ def main():
         ensure_label()
     release_items = []
     run_id = os.environ.get("GITHUB_RUN_ID")
-    # The watch on the claude-vm has no workflow run to link to.
+    # A run outside a workflow has no run to link to; its caller may name
+    # where its log is in WATCH_ORIGIN.
     origin = (f"([run]({SERVER}/{os.environ.get('GITHUB_REPOSITORY', '')}"
               f"/actions/runs/{run_id}))" if run_id
-              else "on the claude-vm (~/security-watch/last-run.log)")
+              else os.environ.get("WATCH_ORIGIN", "outside a workflow run"))
     for f in merged.values():
         known = [i for i in issues if stem(i["title"]) == stem(f["title"])]
         if f.get("release"):

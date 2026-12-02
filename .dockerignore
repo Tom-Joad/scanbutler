@@ -16,3 +16,6 @@ docker-compose.yml
 README.md
 LICENSE
 unraid/
+CHANGELOG.md
+SECURITY.md
+config/
