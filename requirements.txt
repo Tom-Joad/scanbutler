@@ -26,7 +26,7 @@ charset-normalizer==3.5.3
     # via pdfminer-six
 click==8.5.1
     # via uvicorn
-cryptography==50.0.2
+cryptography==51.0.0
     # via pdfminer-six
 fastapi==0.165.0
     # via direct dependency
@@ -62,7 +62,7 @@ mdurl==0.1.2
     # via markdown-it-py
 ocrmypdf==17.14.2
     # via direct dependency
-opentelemetry-api==1.45.2
+opentelemetry-api==1.45.3
     # via fastapi
 packaging==26.4
     # via
