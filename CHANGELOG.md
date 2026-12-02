@@ -5,6 +5,13 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- Updated dependencies:
+  - cryptography from 50.0.2 to 51.0.0
+  - opentelemetry-api from 1.45.2 to 1.45.3
+
 ## [1.10.2] - 2026-11-30
 
 ### Changed
