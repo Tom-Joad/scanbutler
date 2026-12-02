@@ -49,9 +49,7 @@ jobs:
         run: pytest -q
 
       - name: Scan dependencies for known vulnerabilities
-        run: |
-          pip install -r requirements-dev.txt
-          pip-audit --progress-spinner off --requirement requirements.txt
+        run: pip-audit --progress-spinner off --requirement requirements.txt
 
       - name: Shellcheck
         run: |
