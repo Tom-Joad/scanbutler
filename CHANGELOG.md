@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
-## [Unreleased]
+## [1.10.4] - 2026-12-03
 
 ### Fixed
 - Digitally signed PDFs failed in every input: ocrmypdf refuses them with
@@ -833,6 +833,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[1.10.4]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.3...v1.10.4
 [1.10.3]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.0...v1.10.1
