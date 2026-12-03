@@ -86,8 +86,9 @@ docker rm -f "$NAME" >/dev/null
 echo "== both keys and no provider chosen: the container stops with a configuration error"
 docker run -d --name "$NAME" -e MISTRAL_API_KEY="$SECRET" -e ANTHROPIC_API_KEY="$SECRET-claude" "$IMAGE" >/dev/null
 wait_stopped || fail "the container keeps running with both keys and no provider chosen"
-# The init step's settings check stops the container with one line, which
+# The init step's settings check warns and stops the container; the error
 # names the settings to set.
+in_log '^WARNING: provider not chosen, nothing is processed' || fail "no WARNING with both keys"
 in_log '^ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set.*nothing is processed.*LLM_PROVIDER' \
     || fail "no ERROR naming LLM_PROVIDER with both keys"
 docker rm -f "$NAME" >/dev/null

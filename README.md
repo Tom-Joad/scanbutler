@@ -588,9 +588,10 @@ The provider follows the key you set:
   model, `STACKS_TEXT_SOURCE` and `SCANNER_TEXT_SOURCE` (or
   `PAPERLESS_TEXT_SOURCE`) the OCR of each input, and `API_TEXT_SOURCE` the
   reader of the HTTP API. If one that matters for your enabled inputs is
-  left unset, nothing is processed: the container stops at start with
-  `ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set, …`, naming
-  the settings to set. With all of them set, both
+  left unset, nothing is processed: the container logs
+  `WARNING: provider not chosen, nothing is processed` and stops at start
+  with `ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set, …`,
+  naming the settings to set. With all of them set, both
   providers can run side by side, for example Claude for stacks and Mistral
   for the HTTP API.
 

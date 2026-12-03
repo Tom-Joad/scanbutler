@@ -189,6 +189,9 @@ def _main(argv: list[str] | None) -> int:
     if command == "check-config":
         try:
             Settings.from_env()
+        except AmbiguousProvider as exc:
+            print(exc, file=sys.stderr)
+            return 3  # the init step adds a WARNING: nothing is processed
         except ConfigError as exc:
             print(exc, file=sys.stderr)
             return 2

@@ -95,6 +95,15 @@ def test_invalid_provider_settings(env, monkeypatch, name, value):
         Settings.from_env()
 
 
+def test_the_init_check_tells_an_unchosen_provider_apart(env, monkeypatch, capsys):
+    # Exit code 3 makes the container's init step print the WARNING.
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+    assert cli.main(["check-config"]) == 3
+    assert "LLM_PROVIDER" in capsys.readouterr().err
+    monkeypatch.setenv("LLM_PROVIDER", "banana")
+    assert cli.main(["check-config"]) == 2
+
+
 def test_both_keys_without_a_choice_warn_and_process_nothing(env, monkeypatch, capsys):
     monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
 
