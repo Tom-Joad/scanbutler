@@ -13,11 +13,12 @@ layout, a changed webhook payload) only comes with a new major version.
   an input that needs a provider now asks for `ANTHROPIC_API_KEY` instead of
   `MISTRAL_API_KEY`. An installation with only `MISTRAL_API_KEY` keeps using
   Mistral. See "Upgrading from the previous major version" in the README.
-- Mistral is unsupported, for page text, splitting and naming as well as the
-  HTTP API's line correction (`API_TEXT_SOURCE=mistral`): it works, but is
-  no longer tuned, measured or extended. Fixes come from pull requests;
-  security and privacy fixes go on. Such an installation logs one warning at
-  start.
+- Mistral stays supported, for page text, splitting and naming as well as
+  the HTTP API's line correction (`API_TEXT_SOURCE=mistral`), but the
+  maintainer no longer tests it himself: fixes are made from the log lines
+  and settings a reporter sends, and the reporter checks them. The
+  `providers` field of the `starting` line names the provider of each
+  input; there is no extra warning.
 - The bug report form asks which provider is in use.
 
 ## [1.11.0] - 2026-12-03

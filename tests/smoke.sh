@@ -140,6 +140,9 @@ for _ in $(seq 1 60); do
     sleep 2
 done
 in_log '"event":"starting".*"version"' || fail "no starting line with the version"
+# Only a Mistral key: the starting line names it, and nothing warns about it.
+in_log '"event":"starting".*"stacks":\{"text":"mistral"' || fail "the starting line does not name Mistral"
+if in_log '"level":"WARNING".*[Mm]istral'; then fail "a warning about Mistral at start"; fi
 in_log 'BASED ON IMAGES FROM LINUXSERVER\.IO' || fail "the startup banner is not ours"
 if in_log 'Based on images from linuxserver\.io'; then fail "the base image's banner is still shown"; fi
 in_log '"event":"watching inbox"' || fail "the watcher did not start"

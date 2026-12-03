@@ -28,9 +28,10 @@ body:
     attributes:
       label: Provider
       description: |
-        Named in the `providers` field of the `starting` line. Mistral is
-        unsupported: reports about it may stay open until
-        someone sends a fix, and get the label `unsupported`.
+        Named in the `providers` field of the `starting` line. Reports
+        about Mistral are welcome: the maintainer can't test it himself
+        and fixes it from your log lines and settings, so please check the
+        release with the fix and say whether it works.
       multiple: true
       options: [Claude, Mistral, Tesseract only (no API key), not provider-specific]
     validations:

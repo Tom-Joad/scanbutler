@@ -326,31 +326,18 @@ def test_a_claude_limit_pauses_only_inputs_that_call_claude(env, monkeypatch):
     assert scanner.gates == [] and scanner._may_start()
 
 
-def test_mistral_for_page_text_or_naming_logs_one_warning(env, monkeypatch, caplog):
+def test_mistral_is_named_in_the_starting_line_without_a_warning(env, monkeypatch, capsys):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
-    cli.warn_unsupported(Settings.from_env())
-    warnings = [r for r in caplog.records if "unsupported" in r.message]
-    assert len(warnings) == 1 and "stacks" in warnings[0].inputs
-
-
-def test_mistral_for_the_http_api_logs_the_warning(env, monkeypatch, caplog):
-    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
-    monkeypatch.setenv("LLM_PROVIDER", "claude")
-    monkeypatch.setenv("STACKS_TEXT_SOURCE", "claude")
-    monkeypatch.setenv("SCANNER_TEXT_SOURCE", "claude")
     monkeypatch.setenv("API_ENABLED", "true")
     monkeypatch.setenv("OCRMYPDF_ENABLED", "true")
-    monkeypatch.setenv("API_TEXT_SOURCE", "mistral")
-    settings = Settings.from_env()
-    assert all("mistral" not in p.providers for p in settings.profiles)
-    cli.warn_unsupported(settings)
-    warnings = [r for r in caplog.records if "unsupported" in r.message]
-    assert len(warnings) == 1 and warnings[0].inputs == ["api"]
+    monkeypatch.setattr(cli, "prepare_languages", lambda settings: settings)
+    monkeypatch.setattr(cli, "rebuild", lambda work, settings, backend: [])
 
+    cli.main(["rebuild", "somewhere"])
 
-def test_claude_logs_no_unsupported_warning(env, caplog):
-    settings = Settings.from_env()
-    assert settings.profile("stacks").providers == ("claude",)
-    cli.warn_unsupported(settings)
-    assert not caplog.records
+    lines = [json.loads(l) for l in capsys.readouterr().err.splitlines()]
+    starting = next(l for l in lines if l["event"] == "starting")
+    assert starting["providers"]["stacks"] == {"text": "mistral", "llm": "mistral"}
+    assert starting["providers"]["api"] == {"text": "tesseract+mistral"}
+    assert not [l for l in lines if l["level"] == "WARNING"]
