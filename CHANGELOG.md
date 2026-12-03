@@ -5,6 +5,22 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.0.0] - Unreleased
+
+### Changed
+- Claude is the documented default provider. The README, `.env.example`
+  and the quick start name `ANTHROPIC_API_KEY` first. Without any API key,
+  an input that needs a provider now asks for `ANTHROPIC_API_KEY` instead of
+  `MISTRAL_API_KEY`. An installation with only `MISTRAL_API_KEY` keeps using
+  Mistral. See "Upgrading from the previous major version" in the README.
+- Mistral stays supported, for page text, splitting and naming as well as
+  the HTTP API's line correction (`API_TEXT_SOURCE=mistral`), but the
+  maintainer no longer tests it himself: fixes are made from the log lines
+  and settings a reporter sends, and the reporter checks them. The
+  `providers` field of the `starting` line names the provider of each
+  input; there is no extra warning.
+- The bug report form asks which provider is in use.
+
 ## [1.11.0] - 2026-12-03
 
 ### Added

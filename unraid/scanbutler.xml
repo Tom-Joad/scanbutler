@@ -14,12 +14,12 @@
     Turns scanned paper into searchable PDFs, one per document, named by topic and date. The
     Stacks input splits large scans (hundreds of pages, no separator sheets) into documents by
     content. The Scanner input takes files from a document scanner, one document per file, and
-    gives them the same OCR and naming. Uses Mistral or Claude (Anthropic) for OCR (batch API) and naming;
+    gives them the same OCR and naming. Uses Claude (Anthropic) for OCR (batch API) and naming, or Mistral (not tested by the maintainer);
     the text layer comes from a fresh Tesseract pass. No web UI: progress is in the container
     log, and a review.md per stack in the Work folder lists uncertain splits. An optional third
     input only adds the text layer and uploads to Paperless-ngx. Optionally reports the queue to
     a webhook such as Home Assistant. An optional HTTP API lets other programs send a file and get
-    back a searchable PDF whose text layer also holds handwriting. Needs a Mistral or Anthropic API key.
+    back a searchable PDF whose text layer also holds handwriting. Needs an Anthropic API key (or a Mistral key).
   </Overview>
   <Category>Productivity: Tools:</Category>
   <ExtraParams>--security-opt no-new-privileges --memory=4g</ExtraParams>
@@ -31,15 +31,15 @@
   <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User that owns new files (nobody)" Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group for new files (users)" Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="UMASK" Target="UMASK" Default="002" Mode="" Description="002: new files are writable for the users group, e.g. over SMB" Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="MISTRAL_API_KEY" Target="MISTRAL_API_KEY" Default="" Mode="" Description="Mistral API key. Not needed when the stacks are off and SCANNER_NAMING is off (OCR only)" Type="Variable" Display="always" Required="false" Mask="true"/>
-  <Config Name="MISTRAL_LLM_MODEL" Target="MISTRAL_LLM_MODEL" Default="mistral-large-4-0" Mode="" Description="Model for splitting and naming" Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="ANTHROPIC_API_KEY" Target="ANTHROPIC_API_KEY" Default="" Mode="" Description="Claude API key (Anthropic). Not needed when the stacks are off and SCANNER_NAMING is off (OCR only). With both keys, set LLM_PROVIDER and the TEXT_SOURCE settings" Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="MISTRAL_API_KEY" Target="MISTRAL_API_KEY" Default="" Mode="" Description="Mistral API key, instead of ANTHROPIC_API_KEY (not tested by the maintainer). Not needed when the stacks are off and SCANNER_NAMING is off (OCR only)" Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="MISTRAL_LLM_MODEL" Target="MISTRAL_LLM_MODEL" Default="mistral-large-4-0" Mode="" Description="Model for splitting and naming" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="MISTRAL_REASONING_EFFORT" Target="MISTRAL_REASONING_EFFORT" Default="" Mode="" Description="For reasoning models: low, medium or high. Empty: low for mistral-large-4-0, not sent for other models (Mistral Large 3 rejects it)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="MISTRAL_MAX_RPS" Target="MISTRAL_MAX_RPS" Default="1" Mode="" Description="Requests per second, slightly below your account's limit for MISTRAL_LLM_MODEL (Mistral console: API &gt; Limits)" Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="ANTHROPIC_API_KEY" Target="ANTHROPIC_API_KEY" Default="" Mode="" Description="Claude API key (Anthropic), instead of MISTRAL_API_KEY. With only this key, Claude reads, splits and names. With both keys, set LLM_PROVIDER and the TEXT_SOURCE settings" Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="MISTRAL_MAX_RPS" Target="MISTRAL_MAX_RPS" Default="1" Mode="" Description="Requests per second, slightly below your account's limit for MISTRAL_LLM_MODEL (Mistral console: API &gt; Limits)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="ANTHROPIC_LLM_MODEL" Target="ANTHROPIC_LLM_MODEL" Default="claude-haiku-5-5" Mode="" Description="Claude model for splitting and naming" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="ANTHROPIC_OCR_MODEL" Target="ANTHROPIC_OCR_MODEL" Default="claude-haiku-5-5" Mode="" Description="Claude model that reads the pages" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="ANTHROPIC_EFFORT" Target="ANTHROPIC_EFFORT" Default="low" Mode="" Description="low, medium, high, xhigh or max; low is enough" Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="ANTHROPIC_MAX_RPS" Target="ANTHROPIC_MAX_RPS" Default="1" Mode="" Description="Requests per second to Claude, slightly below your account's limit (Claude Console: Limits)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="ANTHROPIC_MAX_RPS" Target="ANTHROPIC_MAX_RPS" Default="1" Mode="" Description="Requests per second to Claude, slightly below your account's limit (Claude Console: Limits)" Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="ANTHROPIC_INFERENCE_GEO" Target="ANTHROPIC_INFERENCE_GEO" Default="global" Mode="" Description="global: Anthropic picks where the model runs. us: only in the US (10 % more). There is no EU option" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="LLM_PROVIDER" Target="LLM_PROVIDER" Default="" Mode="" Description="mistral or claude: whose chat model splits and names. Empty: the provider whose key is set; required when both keys are set" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="API_TEXT_SOURCE" Target="API_TEXT_SOURCE" Default="" Mode="" Description="mistral or claude: who reads the pages of the HTTP API next to Tesseract. Empty: the provider whose key is set" Type="Variable" Display="advanced" Required="false" Mask="false"/>

@@ -324,3 +324,20 @@ def test_a_claude_limit_pauses_only_inputs_that_call_claude(env, monkeypatch):
     # The scanner without naming calls no provider: it is not held up.
     scanner = InboxWatcher(settings, settings.profile("scanner"), backend, threading.Event(), gate=gates)
     assert scanner.gates == [] and scanner._may_start()
+
+
+def test_mistral_is_named_in_the_starting_line_without_a_warning(env, monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+    monkeypatch.setenv("API_ENABLED", "true")
+    monkeypatch.setenv("OCRMYPDF_ENABLED", "true")
+    monkeypatch.setattr(cli, "prepare_languages", lambda settings: settings)
+    monkeypatch.setattr(cli, "rebuild", lambda work, settings, backend: [])
+
+    cli.main(["rebuild", "somewhere"])
+
+    lines = [json.loads(l) for l in capsys.readouterr().err.splitlines()]
+    starting = next(l for l in lines if l["event"] == "starting")
+    assert starting["providers"]["stacks"] == {"text": "mistral", "llm": "mistral"}
+    assert starting["providers"]["api"] == {"text": "tesseract+mistral"}
+    assert not [l for l in lines if l["level"] == "WARNING"]

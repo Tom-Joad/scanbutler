@@ -77,10 +77,10 @@ print(pypdfium2.PdfDocument(\"out.pdf\")[0].get_textpage().get_text_range())
 grep -q "Leukocytes" <<<"$text" || fail "the fax scan's text layer lacks its text: $text"
 grep -q '"input_streams_unreadable"' <<<"$text" || fail "no warning about the unreadable fax images"
 
-echo "== without MISTRAL_API_KEY the container stops with a configuration error"
+echo "== without an API key the container stops with a configuration error naming Claude's"
 docker run -d --name "$NAME" "$IMAGE" >/dev/null
-wait_stopped || fail "the container keeps running without MISTRAL_API_KEY"
-in_log '^ERROR: MISTRAL_API_KEY' || fail "no ERROR message without MISTRAL_API_KEY"
+wait_stopped || fail "the container keeps running without an API key"
+in_log '^ERROR: ANTHROPIC_API_KEY' || fail "no ERROR message naming ANTHROPIC_API_KEY without a key"
 docker rm -f "$NAME" >/dev/null
 
 echo "== both keys and no provider chosen: the container stops with a configuration error"
@@ -140,6 +140,9 @@ for _ in $(seq 1 60); do
     sleep 2
 done
 in_log '"event":"starting".*"version"' || fail "no starting line with the version"
+# Only a Mistral key: the starting line names it, and nothing warns about it.
+in_log '"event":"starting".*"stacks":\{"text":"mistral"' || fail "the starting line does not name Mistral"
+if in_log '"level":"WARNING".*[Mm]istral'; then fail "a warning about Mistral at start"; fi
 in_log 'BASED ON IMAGES FROM LINUXSERVER\.IO' || fail "the startup banner is not ours"
 if in_log 'Based on images from linuxserver\.io'; then fail "the base image's banner is still shown"; fi
 in_log '"event":"watching inbox"' || fail "the watcher did not start"

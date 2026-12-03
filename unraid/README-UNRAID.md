@@ -19,10 +19,9 @@ interface; everything it does shows up in the container log.
    | Paperless | optional, e.g. `/mnt/user/<share>/scanbutler/paperless` |
    | Config | `/mnt/user/appdata/scanbutler` |
    | `PUID`, `PGID` | `99`, `100` (nobody:users, like Unraid's shares) |
-   | `MISTRAL_API_KEY` | your key (masked in the UI); not needed for OCR only (stacks off, `SCANNER_NAMING=off`) or with Claude |
-   | `ANTHROPIC_API_KEY` | instead of the Mistral key, for Claude. A container created from an older template has `STACKS_TEXT_SOURCE=mistral` (advanced view): set it to `claude` or empty. With both keys set, `LLM_PROVIDER` and the text sources must say which provider does what; see [Choosing a provider](../README.md#choosing-a-provider) |
-   | `MISTRAL_LLM_MODEL` | `mistral-large-4-0` (Mistral Large 4) |
-   | `MISTRAL_MAX_RPS` | a little below your account's requests-per-second limit for that model |
+   | `ANTHROPIC_API_KEY` | your key for Claude (masked in the UI); not needed for OCR only (stacks off, `SCANNER_NAMING=off`). A container created from an older template has `STACKS_TEXT_SOURCE=mistral` (advanced view): set it to `claude` or empty. With both keys set, `LLM_PROVIDER` and the text sources must say which provider does what; see [Choosing a provider](../README.md#choosing-a-provider) |
+   | `MISTRAL_API_KEY` | advanced view, instead of the Anthropic key, for Mistral (not tested by the maintainer); `MISTRAL_LLM_MODEL` and `MISTRAL_MAX_RPS` are next to it |
+   | `ANTHROPIC_MAX_RPS` | a little below your account's requests-per-second limit (Claude Console, Limits) |
    | `TITLE_LANGUAGE` | e.g. `English`; leave empty to use each document's language |
    | `NO_DATE_LABEL` | the word used when a document has no date, e.g. `undated` |
    | `OCRMYPDF_LANGUAGES` | `deu+eng`; add e.g. `+fra` for French, downloaded once at startup |

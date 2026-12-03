@@ -264,9 +264,10 @@ def test_check_config_reports_a_bad_setting_in_one_line(monkeypatch, capsys, tmp
 
     monkeypatch.setenv("WORK_DIR", str(tmp_path))
     monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     assert main(["check-config"]) == 2
     out, err = capsys.readouterr()
-    assert out == "" and err.startswith("MISTRAL_API_KEY is not set") and err.count("\n") == 1
+    assert out == "" and err.startswith("ANTHROPIC_API_KEY is not set") and err.count("\n") == 1
     monkeypatch.setenv("MISTRAL_API_KEY", "x")
     assert main(["check-config"]) == 0
     assert capsys.readouterr() == ("", "")

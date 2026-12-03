@@ -226,7 +226,6 @@ def _main(argv: list[str] | None) -> int:
             "providers": provider_summary(settings),
         },
     )
-
     prepare_tmpdir(settings.work_dir)
     if settings.ocrmypdf_enabled and command != "rebuild":
         settings = prepare_languages(settings)

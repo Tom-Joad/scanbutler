@@ -55,17 +55,18 @@ Under the hood:
 - [ocrmypdf](https://ocrmypdf.readthedocs.io/) with Tesseract adds a fresh,
   invisible text layer, so every output PDF is searchable.
 - A cloud OCR model reads stacks through its provider's batch API, at half
-  the regular price: [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
-  or [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
-  by Anthropic. Its structured text makes splitting more reliable. Scanner
-  files are read from the Tesseract layer instead, which costs nothing and
-  adds no waiting time.
+  the regular price: [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
+  by Anthropic, or [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
+  (not tested by the maintainer). Its structured text makes splitting more
+  reliable. Scanner files are read from the Tesseract layer instead, which
+  costs nothing and adds no waiting time.
 - A chat model of the same provider decides where documents begin and names
   them. The provider follows the API key you set; see
   [Choosing a provider](#choosing-a-provider).
 
 ## Contents
 
+- [Upgrading from the previous major version](#upgrading-from-the-previous-major-version)
 - [Supported architectures and tags](#supported-architectures-and-tags)
 - [System requirements](#system-requirements)
 - [Quick start](#quick-start)
@@ -85,6 +86,29 @@ Under the hood:
 - [Unraid](#unraid)
 - [Development](#development)
 - [Contributing](#contributing)
+
+## Upgrading from the previous major version
+
+Version 2.0.0 makes Claude the documented default. An installation keeps the
+provider its key names; nothing switches on its own.
+
+- **Only `MISTRAL_API_KEY` set:** it keeps working as before; the
+  `providers` field of the `starting` line says `mistral`. To move to Claude, replace
+  the key with `ANTHROPIC_API_KEY`, and set any of `STACKS_TEXT_SOURCE`,
+  `SCANNER_TEXT_SOURCE`, `PAPERLESS_TEXT_SOURCE`, `PAPERLESS_2_TEXT_SOURCE`,
+  `LLM_PROVIDER` and `API_TEXT_SOURCE` that say `mistral` to `claude`, or
+  remove them. On Unraid, a container made from an older template has
+  `STACKS_TEXT_SOURCE=mistral` in the advanced view.
+- **No key set** (OCR only): nothing changes. If you switch on an input that
+  needs a provider, the error now asks for `ANTHROPIC_API_KEY` instead of
+  `MISTRAL_API_KEY`.
+- **Both keys set:** the settings already say which provider does what,
+  and nothing changes.
+
+Work folders read by Mistral stay valid: `rebuild` re-cuts them from the
+text already stored and reads nothing again. Only a title you cleared in
+such a work folder's `plan.json` needs `MISTRAL_API_KEY`, because the
+pages' text is asked for again from the provider that read them.
 
 ## Supported architectures and tags
 
@@ -158,14 +182,15 @@ there, as with any linuxserver.io container.
 
 ## Quick start
 
-You need Docker and an API key: from [Mistral](https://console.mistral.ai/)
-or from [Anthropic](https://platform.claude.com/) for Claude. See
-[Choosing a provider](#choosing-a-provider) for the difference.
+You need Docker and an API key from [Anthropic](https://platform.claude.com/)
+for Claude. A [Mistral](https://console.mistral.ai/) key works too; the
+maintainer doesn't test Mistral himself, see
+[Choosing a provider](#choosing-a-provider).
 
 ```bash
 git clone https://github.com/Tom-Joad/scanbutler.git
 cd scanbutler
-cp .env.example .env        # set MISTRAL_API_KEY or ANTHROPIC_API_KEY, and DATA_PATH, PUID, PGID, TZ if needed
+cp .env.example .env        # set ANTHROPIC_API_KEY, and DATA_PATH, PUID, PGID, TZ if needed
 docker compose up -d --build
 docker compose logs -f
 ```
@@ -204,25 +229,25 @@ the same owner as everything else.
 
 ## How it works
 
-1. **OCR** (stacks by default). Pages go to Mistral OCR in chunks of 50
-   through the
-   [batch API](https://docs.mistral.ai/capabilities/batch/). A job takes
-   minutes instead of seconds and costs half as much. Job ids and results are
-   stored as soon as they exist, so an interrupted run never pays for a page
-   twice. Uploads and results are deleted from Mistral's file storage
-   afterwards; if the container dies in between, the next run of that file
-   deletes what was recorded. An upload whose answer was lost to a timeout may
-   remain in Mistral's file storage, because the request is not repeated
-   blindly: check the Files page of the Mistral console if that matters to you.
-   A chunk that fails inside a batch is retried directly.
-   `OCR_MODE=direct` skips the batch API.
+1. **OCR** (stacks by default). Pages go to Claude in chunks of 5 through
+   Anthropic's
+   [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing).
+   A job takes minutes instead of seconds and costs half as much. Job ids
+   and results are stored as soon as they exist, so an interrupted run never
+   pays for a page twice. A batch, with its results, is deleted at Anthropic
+   as soon as its results are fetched. A chunk that fails inside a batch is
+   retried directly. A page Claude refuses or leaves out gets Tesseract's
+   text instead; the log shows `ocr pages unread, using the text layer` with
+   the page numbers. `OCR_MODE=direct` skips the batch API.
 
-   With Claude, pages go in chunks of 5 through Anthropic's
-   [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing),
-   with the same resume rules. A batch, with its results, is deleted at
-   Anthropic as soon as its results are fetched. A page Claude refuses or
-   leaves out gets Tesseract's text instead; the log shows
-   `ocr pages unread, using the text layer` with the page numbers.
+   With Mistral, pages go to Mistral OCR in chunks of 50
+   through its [batch API](https://docs.mistral.ai/capabilities/batch/), with
+   the same resume rules. Uploads and results are deleted from Mistral's file
+   storage afterwards; if the container dies in between, the next run of that
+   file deletes what was recorded. An upload whose answer was lost to a
+   timeout may remain in Mistral's file storage, because the request is not
+   repeated blindly: check the Files page of the Mistral console if that
+   matters to you.
 
    Scanner files skip this step by default. Their text comes from the
    Tesseract layer that step 5 adds anyway. Either input can be switched with
@@ -359,7 +384,20 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `BATCH_MAX_WAIT_HOURS` | `24` | A job still running after this is cancelled; its chunks are retried directly |
 | `PAUSE_RETRY_MINUTES` | `30` | Probe interval while paused, see [Spending limit](#spending-limit-and-paused-processing) |
 
-**Mistral**
+**Claude**
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | Required by inputs that call Claude: stacks and named scanner files when Claude is their provider (the default), a Paperless input with `TEXT_SOURCE=claude`, the HTTP API with `API_TEXT_SOURCE=claude`. See [OCR only, without an API key](#ocr-only-without-an-api-key) |
+| `ANTHROPIC_LLM_MODEL` | `claude-haiku-5-5` | Model for splitting and naming |
+| `ANTHROPIC_OCR_MODEL` | `claude-haiku-5-5` | Model that reads the pages |
+| `ANTHROPIC_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`; `low` is enough for reading, splitting and naming |
+| `ANTHROPIC_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
+| `ANTHROPIC_INFERENCE_GEO` | `global` | `us` keeps processing in the US, at 1.1 times the price; see [Privacy](#privacy) |
+| `ANTHROPIC_API_BASE` | `https://api.anthropic.com/v1` | API endpoint |
+| `ANTHROPIC_TIMEOUT` | `300` | Seconds per request |
+
+**Mistral** (not tested by the maintainer, see [Choosing a provider](#choosing-a-provider))
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -370,19 +408,6 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `MISTRAL_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
 | `MISTRAL_API_BASE` | `https://api.mistral.ai/v1` | API endpoint; see [Privacy](#privacy) for the EU endpoint |
 | `MISTRAL_TIMEOUT` | `300` | Seconds per request |
-
-**Claude**
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | — | Required by inputs that call Claude, as for `MISTRAL_API_KEY` |
-| `ANTHROPIC_LLM_MODEL` | `claude-haiku-5-5` | Model for splitting and naming |
-| `ANTHROPIC_OCR_MODEL` | `claude-haiku-5-5` | Model that reads the pages |
-| `ANTHROPIC_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`; `low` is enough for reading, splitting and naming |
-| `ANTHROPIC_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
-| `ANTHROPIC_INFERENCE_GEO` | `global` | `us` keeps processing in the US, at 1.1 times the price; see [Privacy](#privacy) |
-| `ANTHROPIC_API_BASE` | `https://api.anthropic.com/v1` | API endpoint |
-| `ANTHROPIC_TIMEOUT` | `300` | Seconds per request |
 
 **Folders and inputs**
 
@@ -578,12 +603,14 @@ Then set
 ## Choosing a provider
 
 Scanbutler reads pages and asks a chat model through one of two providers:
-Mistral (`MISTRAL_API_KEY`) or Claude by Anthropic (`ANTHROPIC_API_KEY`).
+Claude by Anthropic (`ANTHROPIC_API_KEY`) or Mistral (`MISTRAL_API_KEY`).
 The provider follows the key you set:
 
-- Only `MISTRAL_API_KEY`: Mistral for everything, exactly as in earlier
-  versions.
 - Only `ANTHROPIC_API_KEY`: Claude for everything.
+- Only `MISTRAL_API_KEY`: Mistral for everything, as in earlier versions.
+- No key: Tesseract only, see
+  [OCR only, without an API key](#ocr-only-without-an-api-key). An input
+  that needs a provider asks for `ANTHROPIC_API_KEY`.
 - Both keys: say which provider does what. `LLM_PROVIDER` picks the chat
   model, `STACKS_TEXT_SOURCE` and `SCANNER_TEXT_SOURCE` (or
   `PAPERLESS_TEXT_SOURCE`) the OCR of each input, and `API_TEXT_SOURCE` the
@@ -598,6 +625,16 @@ The provider follows the key you set:
 The `starting` log line names the provider of each input, for example
 `"providers": {"stacks": {"text": "claude", "llm": "claude"}, "scanner":
 {"text": "tesseract", "llm": "claude"}}`.
+
+**Mistral (not tested by the maintainer).** Mistral is supported and gets
+fixes, but the maintainer doesn't use it and can't test it himself. This
+covers Mistral OCR for page text, Mistral's chat model for splitting and
+naming, and the HTTP API's line correction with Mistral
+(`API_TEXT_SOURCE=mistral`). Questions and bug reports are welcome: send the
+version, the `starting` line and the log lines around the problem, and the
+settings you use (without keys). Fixes are made from that information, and
+you check the release with the fix. Security and privacy problems are fixed
+as anywhere else (see [SECURITY.md](SECURITY.md)).
 
 Each provider keeps its own request rate (`MISTRAL_MAX_RPS`,
 `ANTHROPIC_MAX_RPS`) and its own pause, see
