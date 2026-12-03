@@ -360,34 +360,31 @@ def make_searchable(
     each with its own share of the job budget, so priority runs can get in
     between. Finished pieces survive a restart.
     """
-    if "--invalidate-digital-signatures" not in shlex.split(extra_args) and _signed(src):
-        # Passed on byte for byte, so the signature stays valid. Such files
-        # are born digital and normally carry their text already; Paperless
-        # also leaves them as they are and uses their own text.
-        has_text = any(text.strip() for text in page_texts(src))
-        log.info("text layer skipped", extra={"file": src.name, "reason": "digitally signed", "has_text": has_text})
-        tmp = dst.with_name(dst.name + ".tmp.pdf")
-        shutil.copyfile(src, tmp)
-        tmp.replace(dst)
-        return
     try:
         pages = page_count(src)
         has_text = any(text.strip() for text in page_texts(src))
         tagged = has_text and is_tagged(src)
+        signed = is_signed(src)
     except Exception:  # noqa: BLE001 - an unreadable file fails in ocrmypdf with a clearer message
-        pages, has_text, tagged = 1, False, False
+        pages, has_text, tagged, signed = 1, False, False, False
+    if signed and "--invalidate-digital-signatures" not in shlex.split(extra_args):
+        # Passed on byte for byte, so the signature stays valid. Such files
+        # are born digital and normally carry their text already; Paperless
+        # also leaves them as they are and uses their own text.
+        log.info("text layer skipped", extra={"file": src.name, "reason": "digitally signed", "has_text": has_text})
+        tmp = dst.with_name(dst.name + ".tmp.pdf")
+        try:
+            shutil.copyfile(src, tmp)
+            tmp.replace(dst)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return
     # Tagged PDFs only get the quick plain mode, and a piece would lose the tags.
     if chunk_pages and pages > chunk_pages and not tagged:
         _searchable_in_chunks(src, dst, languages, extra_args, limits, pages, chunk_pages)
     else:
         _searchable(src, src.name, dst, languages, extra_args, limits, priority, pages, has_text, tagged, env)
-
-
-def _signed(path: Path) -> bool:
-    try:
-        return is_signed(path)
-    except Exception:  # noqa: BLE001 - an unreadable file fails in ocrmypdf with a clearer message
-        return False
 
 
 def _searchable_in_chunks(

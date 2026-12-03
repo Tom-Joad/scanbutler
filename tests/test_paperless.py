@@ -23,6 +23,7 @@ class FakePaperless:
         self.uploads: list[tuple[str, list[int]]] = []
         self.contents: list[tuple[int, str]] = []
         self.page_counts: list[int] = []
+        self.bodies: list[bytes] = []
         self.finished = True
 
     def upload(self, pdf, filename, tags):
@@ -30,6 +31,7 @@ class FakePaperless:
             raise PaperlessUnavailable("ConnectError: connection refused")
         self.uploads.append((filename, tags))
         self.page_counts.append(page_count(pdf))
+        self.bodies.append(pdf.read_bytes())
         return f"task-{len(self.uploads)}"
 
     def set_content(self, document_id, content):
@@ -300,9 +302,6 @@ def test_signed_pdf_is_uploaded_byte_for_byte(paperless_settings, monkeypatch, c
     monkeypatch.setenv("PAPERLESS_TEXT_SOURCE", "mistral")
     settings = replace(Settings.from_env(), blank_max_ink=0.002, ocrmypdf_enabled=True)
     client = FakePaperless()
-    uploaded = []
-    upload = client.upload
-    client.upload = lambda pdf, filename, tags: (uploaded.append(pdf.read_bytes()), upload(pdf, filename, tags))[1]
     watcher, profile, backend = watcher_for(settings, client, ["Terms", ""])
     make_pdf(profile.inbox / "terms.pdf", 2)  # empty pages: unsigned, the upload would fail as all blank
     sign(profile.inbox / "terms.pdf")
@@ -311,7 +310,7 @@ def test_signed_pdf_is_uploaded_byte_for_byte(paperless_settings, monkeypatch, c
 
     watcher.poll_once()
 
-    assert uploaded == [original]  # no text layer, no page left out: the signature stays valid
+    assert client.bodies == [original]  # no text layer, no page left out: the signature stays valid
     assert backend.jobs  # Mistral still reads it, from a copy
     assert client.contents == [(42, "Terms")]
     assert (profile.archive / "terms.pdf").read_bytes() == original

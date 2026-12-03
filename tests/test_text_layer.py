@@ -227,10 +227,10 @@ def test_other_errors_next_to_inherited_ones_are_not_accepted(tmp_path):
     assert pdfops.inherited_problems("Output file: The generated PDF is INVALID\n", src) is None
 
 
-def sign(path):
+def sign(path, flags=3):
     """Mark `path` as digitally signed the way ocrmypdf checks it (AcroForm /SigFlags bit 1)."""
     with pikepdf.open(path, allow_overwriting_input=True) as pdf:
-        pdf.Root.AcroForm = pdf.make_indirect(pikepdf.Dictionary(Fields=pikepdf.Array(), SigFlags=3))
+        pdf.Root.AcroForm = pdf.make_indirect(pikepdf.Dictionary(Fields=pikepdf.Array(), SigFlags=flags))
         pdf.save(path)
 
 
@@ -264,7 +264,5 @@ def test_signed_pdf_is_ocrd_when_signatures_may_be_invalidated(tmp_path, monkeyp
 def test_unsigned_form_is_not_taken_for_signed(tmp_path):
     src = tmp_path / "form.pdf"
     make_text_pdf(src, ["Form"])
-    with pikepdf.open(src, allow_overwriting_input=True) as pdf:
-        pdf.Root.AcroForm = pdf.make_indirect(pikepdf.Dictionary(Fields=pikepdf.Array(), SigFlags=2))
-        pdf.save(src)
+    sign(src, flags=2)  # "append only", without a signature
     assert not pdfops.is_signed(src)
