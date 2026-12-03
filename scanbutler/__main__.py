@@ -54,12 +54,13 @@ def _clients(settings: Settings) -> Providers:
 
 
 def warn_unsupported(settings: Settings) -> None:
-    """One WARNING when an input reads page text or names files with Mistral.
+    """One WARNING when an input or the HTTP API calls Mistral.
 
-    It still works; it is only no longer tuned or measured. The HTTP API's
-    line correction is not affected.
+    It still works; it is only no longer tuned or measured.
     """
     inputs = [p.name for p in settings.profiles if "mistral" in p.providers]
+    if settings.api_enabled and settings.api_provider == "mistral":
+        inputs.append("api")
     if inputs:
         log.warning(
             "Mistral is unsupported: it works, but is no longer tuned, measured or extended",

@@ -629,10 +629,9 @@ The `starting` log line names the provider of each input, for example
 
 **Mistral (unsupported).** Unsupported: works, but is no longer tuned,
 measured or extended. Fixes come from pull requests. This covers Mistral OCR
-for page text and Mistral's chat model for splitting and naming. Security and
-privacy problems are still fixed (see [SECURITY.md](SECURITY.md)). The HTTP
-API's line correction with Mistral (`API_TEXT_SOURCE=mistral`) is not
-affected.
+for page text, Mistral's chat model for splitting and naming, and the HTTP
+API's line correction with Mistral (`API_TEXT_SOURCE=mistral`). Security and
+privacy problems are still fixed (see [SECURITY.md](SECURITY.md)).
 
 Each provider keeps its own request rate (`MISTRAL_MAX_RPS`,
 `ANTHROPIC_MAX_RPS`) and its own pause, see

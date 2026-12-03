@@ -334,6 +334,21 @@ def test_mistral_for_page_text_or_naming_logs_one_warning(env, monkeypatch, capl
     assert len(warnings) == 1 and "stacks" in warnings[0].inputs
 
 
+def test_mistral_for_the_http_api_logs_the_warning(env, monkeypatch, caplog):
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PROVIDER", "claude")
+    monkeypatch.setenv("STACKS_TEXT_SOURCE", "claude")
+    monkeypatch.setenv("SCANNER_TEXT_SOURCE", "claude")
+    monkeypatch.setenv("API_ENABLED", "true")
+    monkeypatch.setenv("OCRMYPDF_ENABLED", "true")
+    monkeypatch.setenv("API_TEXT_SOURCE", "mistral")
+    settings = Settings.from_env()
+    assert all("mistral" not in p.providers for p in settings.profiles)
+    cli.warn_unsupported(settings)
+    warnings = [r for r in caplog.records if "unsupported" in r.message]
+    assert len(warnings) == 1 and warnings[0].inputs == ["api"]
+
+
 def test_claude_logs_no_unsupported_warning(env, caplog):
     settings = Settings.from_env()
     assert settings.profile("stacks").providers == ("claude",)

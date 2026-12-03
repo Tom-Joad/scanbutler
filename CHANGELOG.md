@@ -13,13 +13,14 @@ layout, a changed webhook payload) only comes with a new major version.
   an input that needs a provider now asks for `ANTHROPIC_API_KEY` instead of
   `MISTRAL_API_KEY`. An installation with only `MISTRAL_API_KEY` keeps using
   Mistral. See "Upgrading from the previous major version" in the README.
-- Mistral for page text, splitting and naming is unsupported: it works, but
-  is no longer tuned, measured or extended. Fixes come from pull requests;
+- Mistral is unsupported, for page text, splitting and naming as well as the
+  HTTP API's line correction (`API_TEXT_SOURCE=mistral`): it works, but is
+  no longer tuned, measured or extended. Fixes come from pull requests;
   security and privacy fixes go on. Such an installation logs one warning at
-  start. The HTTP API's line correction with Mistral is not affected.
+  start.
 - The bug report form asks which provider is in use.
 
-## [1.11.0] - Unreleased
+## [1.11.0] - 2026-12-03
 
 ### Added
 - Claude by Anthropic as a second provider, next to Mistral. Set
@@ -877,6 +878,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[1.11.0]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.4...v1.11.0
 [1.10.4]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.3...v1.10.4
 [1.10.3]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.1...v1.10.2
