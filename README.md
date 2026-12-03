@@ -419,6 +419,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | Variable | Default | Purpose |
 |---|---|---|
 | `API_ENABLED` | `false` | `true` starts the API on port 8080 in the container |
+| `API_PORT` | `8080` | Port the API listens on inside the container (1-65535); change it only together with the published port |
 | `API_MAX_UPLOAD_MB` | `100` | Largest file the API accepts |
 | `API_RESULT_HOURS` | `24` | Hours a finished job and its results are kept (at least 1) |
 
@@ -890,12 +891,12 @@ A Docker template and step-by-step instructions are in
 
 ## Development
 
-CI runs the tests on the runner (`pip install -r requirements.txt pytest`,
+CI runs the tests on the runner (`pip install -r requirements-dev.txt`,
 then `pytest -q`) and the smoke test against the built image. Locally, use a
 virtual environment the same way:
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest -q
 docker build -t scanbutler:dev .
 ```

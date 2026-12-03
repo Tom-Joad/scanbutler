@@ -1,0 +1,4 @@
+# Tools CI runs, pinned so Dependabot updates them like the rest.
+-r requirements.txt
+pytest==9.2.0
+pip-audit==2.10.1
