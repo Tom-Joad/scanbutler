@@ -19,7 +19,8 @@ interface; everything it does shows up in the container log.
    | Paperless | optional, e.g. `/mnt/user/<share>/scanbutler/paperless` |
    | Config | `/mnt/user/appdata/scanbutler` |
    | `PUID`, `PGID` | `99`, `100` (nobody:users, like Unraid's shares) |
-   | `MISTRAL_API_KEY` | your key (masked in the UI); not needed for OCR only (stacks off, `SCANNER_NAMING=off`) |
+   | `MISTRAL_API_KEY` | your key (masked in the UI); not needed for OCR only (stacks off, `SCANNER_NAMING=off`) or with Claude |
+   | `ANTHROPIC_API_KEY` | instead of the Mistral key, for Claude; then also set `STACKS_TEXT_SOURCE` (advanced view) to `claude` or leave it empty. With both keys set, `LLM_PROVIDER` and the text sources must say which provider does what; see [Choosing a provider](../README.md#choosing-a-provider) |
    | `MISTRAL_LLM_MODEL` | `mistral-large-4-0` (Mistral Large 4) |
    | `MISTRAL_MAX_RPS` | a little below your account's requests-per-second limit for that model |
    | `TITLE_LANGUAGE` | e.g. `English`; leave empty to use each document's language |
@@ -68,8 +69,8 @@ token that has the `read:packages` scope.
   It is never split, but blank pages are dropped. The original moves to
   `scanner/archive/`.
 - By default, scanner files are named from the Tesseract text layer, without
-  Mistral OCR. That takes no batch wait and costs nothing. For handwriting or
-  poor scans, set `SCANNER_TEXT_SOURCE=mistral`.
+  cloud OCR. That takes no batch wait and costs nothing. For handwriting or
+  poor scans, set `SCANNER_TEXT_SOURCE=mistral` or `claude`.
 - The SMB user the scanner logs in with needs write access to
   `scanner/inbox/`. The container reads and moves the files as
   `nobody:users`.
@@ -89,10 +90,11 @@ token that has the `read:packages` scope.
   point at this container itself.
 - Create the token in Paperless under *My Profile → API Auth Token*, for the
   user that should own the documents.
-- With `PAPERLESS_TEXT_SOURCE=mistral`, the document's content in Paperless
-  comes from Mistral OCR. Tables then keep their columns as Markdown. It costs
-  about $1 per 500 pages, and each file waits about a minute for the batch
-  job.
+- With `PAPERLESS_TEXT_SOURCE=mistral` or `claude`, the document's content
+  in Paperless comes from that provider's OCR. Tables then keep their columns
+  as Markdown. Per 1,000 pages it costs about $1 with Mistral or $0.35 with
+  Claude (prices as of 2026-12-03), and each file waits a minute or a few
+  for the batch job.
 - If Paperless is down, files wait in the inbox and are retried every 5
   minutes. A file that Paperless already has is not uploaded again; it
   moves to `failed/duplicates/`, and the log line `duplicate` names the
@@ -121,7 +123,8 @@ token that has the `read:packages` scope.
 - If a file fails, it moves to the `failed/` folder of its input, next to an
   `.error.txt`. Move it back into `inbox/` to retry; OCR that was already
   paid for is reused.
-- If Mistral refuses the account, processing pauses. This happens, for
+- If Mistral or Anthropic refuses the account, the inputs using that
+  provider pause. This happens, for
   example, when the spending limit is reached or the key is rejected. The
   files stay in the inbox, and one file is retried every 30 minutes. See the
   [main README](../README.md#spending-limit-and-paused-processing).
@@ -157,5 +160,8 @@ appear on their own. Add them with **Add another Path, Port, Variable**; the
   file. A processed file's folder is deleted after `WORK_RETENTION_DAYS`
   (30 days); until then, `rebuild` can re-cut it. Folders of failed files
   stay until you delete them.
-- Pages are sent to Mistral's API. Uploaded batch files are deleted from
-  Mistral's storage after each job.
+- Pages are sent to the provider's API. Uploaded batch files are deleted
+  from Mistral's storage after each job; Claude batches are deleted at
+  Anthropic as soon as their results are fetched. See
+  [Privacy](../README.md#privacy) for where each provider processes and
+  keeps them.

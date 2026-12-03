@@ -1,8 +1,9 @@
-"""Shared pause after the Mistral account refused work (e.g. spending limit).
+"""Shared pause after a provider's account refused work (e.g. spending limit).
 
-All workers use the same account, so one refusal pauses all of them. Files
-stay in their inboxes. Every `retry_seconds` exactly one worker may try one
-file as a probe: if the account answers normally again, processing resumes.
+All workers use the same account per provider, so one refusal pauses every
+input that calls that provider; inputs that use only the other one go on.
+Files stay in their inboxes. Every `retry_seconds` exactly one worker may try
+one file as a probe: if the account answers normally again, processing resumes.
 """
 
 from __future__ import annotations
@@ -11,6 +12,8 @@ import logging
 import threading
 import time
 from datetime import datetime, timezone
+
+from .provider import NAMES, ApiLimitError, ApiUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -26,21 +29,18 @@ def _find(exc: BaseException, kind: type) -> BaseException | None:
 
 
 def limit_error_in(exc: BaseException) -> BaseException | None:
-    """The MistralLimitError behind `exc`, following the cause/context chain."""
-    from .mistral import MistralLimitError
-
-    return _find(exc, MistralLimitError)
+    """The ApiLimitError behind `exc`, following the cause/context chain."""
+    return _find(exc, ApiLimitError)
 
 
 def unavailable_error_in(exc: BaseException) -> BaseException | None:
-    """The MistralUnavailable behind `exc` (an outage, not a bad file), if any."""
-    from .mistral import MistralUnavailable
-
-    return _find(exc, MistralUnavailable)
+    """The ApiUnavailable behind `exc` (an outage, not a bad file), if any."""
+    return _find(exc, ApiUnavailable)
 
 
 class PauseGate:
-    def __init__(self, retry_seconds: float, clock=time.monotonic) -> None:
+    def __init__(self, retry_seconds: float, clock=time.monotonic, provider: str = "mistral") -> None:
+        self.name = NAMES.get(provider, provider)
         self.retry_seconds = retry_seconds
         self._clock = clock
         self._lock = threading.Lock()
@@ -78,13 +78,13 @@ class PauseGate:
             self._next_probe = self._clock() + self.retry_seconds
             self._probing = False
         log.error(
-            "processing paused: Mistral refused the account (spending limit, quota or API key)" if first
+            f"processing paused: {self.name} refused the account (spending limit, quota or API key)" if first
             else "still paused: probe refused again",
             extra={"error": reason[:300], "retry_minutes": round(self.retry_seconds / 60, 1)},
         )
 
     def skip_probe(self) -> None:
-        """The probe file said nothing about Mistral (e.g. it was empty); let another one try."""
+        """The probe file said nothing about the account (e.g. it was empty); let another one try."""
         with self._lock:
             self._probing = False
 
@@ -95,3 +95,38 @@ class PauseGate:
             self._reason, self._since, self._probing = None, None, False
         if was_paused:
             log.info("processing resumed")
+
+
+class PauseGates:
+    """One gate per provider; an input waits on the gates of the providers it calls."""
+
+    def __init__(self, gates: dict[str, PauseGate]) -> None:
+        self._gates = gates
+
+    @classmethod
+    def per_provider(cls, retry_seconds: float) -> "PauseGates":
+        return cls({provider: PauseGate(retry_seconds, provider=provider) for provider in NAMES})
+
+    @classmethod
+    def shared(cls, gate: PauseGate) -> "PauseGates":
+        """Every provider behind the same gate (tests)."""
+        return cls({provider: gate for provider in NAMES})
+
+    def of(self, providers) -> list[PauseGate]:
+        return list({id(gate): gate for gate in (self._gates[p] for p in providers if p in self._gates)}.values())
+
+    def get(self, provider: str) -> PauseGate:
+        return self._gates.get(provider) or next(iter(self._gates.values()))
+
+    def status(self) -> dict:
+        """As PauseGate.status, over all providers: paused if any one is."""
+        paused = [status for gate in self.of(self._gates) if (status := gate.status())["paused"]]
+        if not paused:
+            return {"paused": False, "pause_reason": None, "paused_since": None}
+        if len(paused) == 1:
+            return paused[0]
+        return {
+            "paused": True,
+            "pause_reason": "; ".join(status["pause_reason"] for status in paused),
+            "paused_since": min(status["paused_since"] for status in paused),
+        }

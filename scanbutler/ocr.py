@@ -1,4 +1,4 @@
-"""Mistral OCR over a large PDF, chunked and cached per chunk.
+"""Page text from Mistral OCR or Claude over a large PDF, chunked and cached per chunk.
 
 A 500-page scan easily exceeds the request size the OCR endpoint accepts, so
 the stack is cut into fixed-size chunks. Each chunk's answer is cached in the
@@ -53,6 +53,9 @@ class Page:
     has_images: bool
     # Measured on the page image (see pdfops.measure_ink); None if unknown.
     ink: Ink | None = None
+    # The provider gave no usable text for this page (Claude refused, or its
+    # answer was cut off); the pipeline puts Tesseract's text in its place.
+    unread: bool = False
 
     @property
     def number(self) -> int:
@@ -98,6 +101,7 @@ def _page_from_api(offset: int, raw: dict) -> Page:
         header=raw.get("header") or "",
         footer=raw.get("footer") or "",
         has_images=bool(raw.get("images")),
+        unread=bool(raw.get("unread")),
     )
 
 
@@ -118,7 +122,26 @@ def _custom_id(start: int) -> str:
     return f"chunk-{start:05d}"
 
 
-def _store(cache: Path, pages: list[dict], start: int, expected: int) -> None:
+def _numbered(pages: list[dict], start: int, expected: int) -> list[dict]:
+    """Claude's pages put in place by their `page` number; a missing one is marked unread.
+
+    Mistral returns every page or fails; Claude may leave a page out, or
+    refuse a whole chunk. Such a page is not worth failing a file for: it
+    gets Tesseract's text later (see pipeline.read_text).
+    """
+    by_number = {page["page"]: page for page in pages if 1 <= page.get("page", 0) <= expected}
+    missing = [number for number in range(1, expected + 1) if number not in by_number]
+    if missing:
+        log.warning(
+            "ocr pages unread, using tesseract text",
+            extra={"pages": [start + number for number in missing]},
+        )
+    return [by_number.get(number, {"markdown": "", "unread": True}) for number in range(1, expected + 1)]
+
+
+def _store(cache: Path, pages: list[dict], start: int, expected: int, numbered: bool = False) -> None:
+    if numbered:
+        pages = _numbered(pages, start, expected)
     if len(pages) != expected:
         raise RuntimeError(f"OCR returned {len(pages)} pages for a {expected}-page chunk at page {start + 1}")
     write_json(cache, pages, ensure_ascii=False)
@@ -155,6 +178,7 @@ def _run_batches(
     failed go to direct OCR.
     """
     state_path = cache_dir / BATCH_STATE
+    numbered = getattr(backend, "numbered_pages", False)
     jobs = _load_jobs(state_path)
     by_start = dict(pending)
 
@@ -194,7 +218,9 @@ def _run_batches(
                 jobs.remove(entry)
                 write_json(state_path, jobs)
             raise
-        entry.update(ids, chunks=[start for start, _ in group])
+        entry.update(ids, chunks=[start for start, _ in group], chunk_pages=chunk_pages)
+        if entry not in jobs:  # no upload step (Claude): recorded only now
+            jobs.append(entry)
         write_json(state_path, jobs)
 
     unsent = [start for start in by_start if start not in submitted]
@@ -238,7 +264,7 @@ def _run_batches(
                 log.warning("batch chunk failed", extra={"first_page": start + 1, "job": job["job"]})
                 continue
             try:
-                _store(by_start[start], backend.ocr_pages(body), start, expected[start])
+                _store(by_start[start], backend.ocr_pages(body), start, expected[start], numbered)
             except RuntimeError as exc:
                 # Not usable (wrong page count): direct OCR asks again.
                 log.warning("batch chunk unusable", extra={"first_page": start + 1, "error": str(exc)[:200]})
@@ -280,6 +306,9 @@ def run_ocr(
 
     with pikepdf.open(pdf_path) as pdf:
         total = len(pdf.pages)
+    # Claude answers for a whole chunk at once; more pages per request would
+    # cross its output limit and Haiku's higher price above 100,000 prompt tokens.
+    chunk_pages = min(chunk_pages, getattr(backend, "max_chunk_pages", chunk_pages))
     chunk_pages = _cached_chunk_pages(cache_dir, total, chunk_pages)
     starts = list(range(0, total, chunk_pages))
     pending = [
@@ -301,7 +330,7 @@ def run_ocr(
 
     def work(item: tuple[int, Path]) -> None:
         start, cache = item
-        _store(cache, backend.ocr_pdf(make_bytes(start)), start, expected[start])
+        _store(cache, backend.ocr_pdf(make_bytes(start)), start, expected[start], getattr(backend, "numbered_pages", False))
 
     if pending:
         log.info("ocr started", extra={"file": pdf_path.name, "pages": total, "chunks_to_fetch": len(pending)})

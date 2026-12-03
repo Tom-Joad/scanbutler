@@ -34,7 +34,7 @@ def test_scanner_without_naming_needs_no_key(env):
     settings = Settings.from_env()
     scanner = settings.profile("scanner")
     assert settings.api_key == ""
-    assert scanner.naming is False and scanner.text_source == "tesseract" and not scanner.uses_mistral
+    assert scanner.naming is False and scanner.text_source == "tesseract" and not scanner.providers
 
 
 @pytest.mark.parametrize(
@@ -81,7 +81,7 @@ def test_naming_setting_is_validated(env, setup, message):
 def test_naming_on_by_default(env):
     env.setenv("MISTRAL_API_KEY", "x")
     settings = Settings.from_env()
-    assert settings.profile("scanner").naming and settings.profile("scanner").uses_mistral
+    assert settings.profile("scanner").naming and settings.profile("scanner").providers == ("mistral",)
     assert settings.profile("stacks").naming
 
 

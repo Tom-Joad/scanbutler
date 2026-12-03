@@ -14,12 +14,13 @@ choose **Report a vulnerability**. You will get an answer within a few days.
 
 ## Scope notes
 
-This tool handles personal documents and an API key, so the following are of
-particular interest:
+This tool handles personal documents and API keys (Mistral, Anthropic), so
+the following are of particular interest:
 
-- document text, file names or the API key ending up in logs, the webhook
+- document text, file names or an API key ending up in logs, the webhook
   payload or the image
-- files left behind in Mistral's storage after a batch job
+- files left behind in Mistral's storage after a batch job, or batches left
+  at Anthropic after their results were fetched
 - path handling that could write or delete outside the configured folders,
   for example through a crafted `plan.json` or file name
 

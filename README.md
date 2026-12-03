@@ -54,11 +54,15 @@ Under the hood:
 
 - [ocrmypdf](https://ocrmypdf.readthedocs.io/) with Tesseract adds a fresh,
   invisible text layer, so every output PDF is searchable.
-- [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
-  reads stacks through Mistral's batch API, at half the regular price. Its
-  structured text makes splitting more reliable. Scanner files are read from
-  the Tesseract layer instead, which costs nothing and adds no waiting time.
-- A Mistral chat model decides where documents begin and names them.
+- A cloud OCR model reads stacks through its provider's batch API, at half
+  the regular price: [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
+  or [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
+  by Anthropic. Its structured text makes splitting more reliable. Scanner
+  files are read from the Tesseract layer instead, which costs nothing and
+  adds no waiting time.
+- A chat model of the same provider decides where documents begin and names
+  them. The provider follows the API key you set; see
+  [Choosing a provider](#choosing-a-provider).
 
 ## Contents
 
@@ -70,8 +74,10 @@ Under the hood:
 - [Configuration](#configuration)
 - [Languages](#languages)
 - [Queue webhook (Home Assistant)](#queue-webhook-home-assistant)
+- [Choosing a provider](#choosing-a-provider)
 - [Spending limit and paused processing](#spending-limit-and-paused-processing)
 - [Choosing the text source](#choosing-the-text-source)
+- [OCR only, without an API key](#ocr-only-without-an-api-key)
 - [Paperless-ngx input](#paperless-ngx-input)
 - [HTTP API](#http-api)
 - [Rate limits and cost](#rate-limits-and-cost)
@@ -106,7 +112,7 @@ Images are built by GitHub Actions for every version tag (and manual workflow ru
 | CPU | 64-bit x86 (amd64) or ARM (arm64) | 4 or more cores |
 | Disk, work folder | a few GB free | several GB free for 500-page stacks |
 | Software | Docker 20.10 or newer | |
-| Network | HTTPS to `api.mistral.ai`; optionally Paperless and Home Assistant on the LAN | |
+| Network | HTTPS to `api.mistral.ai` or `api.anthropic.com`, depending on the provider; optionally Paperless and Home Assistant on the LAN | |
 
 The container adapts to its memory. With `OCRMYPDF_JOBS=auto`, the default,
 it runs as many OCR pages in parallel as its memory limit allows: 1 GB as a
@@ -120,7 +126,7 @@ All inputs share that budget, and scanner and Paperless files go first:
 - A file gets one job per page, as many as are free. A two-page scan takes
   two jobs and leaves the rest to others.
 - When jobs are scarce, waiting scanner and Paperless files are served before
-  stacks. The same goes for requests to Mistral.
+  stacks. The same goes for requests to the provider (Mistral or Claude).
 - Stacks get their text layer in pieces of 20 pages. A scan therefore waits
   for one piece at most, even while a 500-page stack is running.
 - The scanner and Paperless inputs work on several files at once.
@@ -152,12 +158,14 @@ there, as with any linuxserver.io container.
 
 ## Quick start
 
-You need Docker and a [Mistral API key](https://console.mistral.ai/).
+You need Docker and an API key: from [Mistral](https://console.mistral.ai/)
+or from [Anthropic](https://platform.claude.com/) for Claude. See
+[Choosing a provider](#choosing-a-provider) for the difference.
 
 ```bash
 git clone https://github.com/Tom-Joad/scanbutler.git
 cd scanbutler
-cp .env.example .env        # set MISTRAL_API_KEY, and DATA_PATH, PUID, PGID, TZ if needed
+cp .env.example .env        # set MISTRAL_API_KEY or ANTHROPIC_API_KEY, and DATA_PATH, PUID, PGID, TZ if needed
 docker compose up -d --build
 docker compose logs -f
 ```
@@ -209,6 +217,13 @@ the same owner as everything else.
    A chunk that fails inside a batch is retried directly.
    `OCR_MODE=direct` skips the batch API.
 
+   With Claude, pages go in chunks of 5 through Anthropic's
+   [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing),
+   with the same resume rules. A batch, with its results, is deleted at
+   Anthropic as soon as its results are fetched. A page Claude refuses or
+   leaves out gets Tesseract's text instead; the log shows
+   `ocr pages unread, using tesseract text` with the page numbers.
+
    Scanner files skip this step by default. Their text comes from the
    Tesseract layer that step 5 adds anyway. Either input can be switched with
    `STACKS_TEXT_SOURCE` / `SCANNER_TEXT_SOURCE`; see
@@ -223,7 +238,7 @@ the same owner as everything else.
 
    A page in doubt is kept: a blank page too many does no harm, a missing
    one does. The print of the other side showing through and fold lines do
-   not count as content. Mistral's text plays no part, because OCR models
+   not count as content. The cloud OCR text plays no part, because OCR models
    sometimes invent whole paragraphs on an empty page. `DROP_BLANK_PAGES=false`
    switches the dropping off for all inputs.
 3. **Boundaries** (stacks only). A chat model reads overlapping windows of 12
@@ -334,21 +349,40 @@ Don't run the container with `--user` or `--init`: the base image's init
 system (s6-overlay) has to start as root and as process 1. Docker mods
 (`DOCKER_MODS`) work as with any linuxserver.io image.
 
+**Provider** (see [Choosing a provider](#choosing-a-provider))
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | the provider whose key is set | `mistral` or `claude`: whose chat model splits and names. Required when both keys are set and an input names files |
+| `OCR_MODE` | `batch` | `batch` (half price, minutes) or `direct` (full price, seconds); for either provider |
+| `BATCH_POLL_SECONDS` | `15` | How often a running batch job is checked |
+| `BATCH_MAX_WAIT_HOURS` | `24` | A job still running after this is cancelled; its chunks are retried directly |
+| `PAUSE_RETRY_MINUTES` | `30` | Probe interval while paused, see [Spending limit](#spending-limit-and-paused-processing) |
+
 **Mistral**
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MISTRAL_API_KEY` | — | Required by inputs that call Mistral: stacks always, the scanner when it names files, a Paperless input with `TEXT_SOURCE=mistral`. See [OCR only, without Mistral](#ocr-only-without-mistral) |
+| `MISTRAL_API_KEY` | — | Required by inputs that call Mistral: stacks and named scanner files when Mistral is their provider, a Paperless input with `TEXT_SOURCE=mistral`, the HTTP API with `API_TEXT_SOURCE=mistral`. See [OCR only, without an API key](#ocr-only-without-an-api-key) |
 | `MISTRAL_LLM_MODEL` | `mistral-large-4-0` | Model for splitting and naming |
 | `MISTRAL_REASONING_EFFORT` | `low` for Mistral Large 4, else unset | For reasoning models: `low`, `medium` or `high`. `low` is enough for splitting and naming. Not sent unless set for other models, as Mistral Large 3 rejects it |
 | `MISTRAL_OCR_MODEL` | `mistral-ocr-latest` | OCR model |
 | `MISTRAL_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
-| `OCR_MODE` | `batch` | `batch` (half price, minutes) or `direct` (full price, seconds) |
-| `BATCH_POLL_SECONDS` | `15` | How often a running batch job is checked |
-| `BATCH_MAX_WAIT_HOURS` | `24` | A job still running after this is cancelled; its chunks are retried directly |
-| `PAUSE_RETRY_MINUTES` | `30` | Probe interval while paused, see [Spending limit](#spending-limit-and-paused-processing) |
-| `MISTRAL_API_BASE` | `https://api.mistral.ai/v1` | API endpoint |
+| `MISTRAL_API_BASE` | `https://api.mistral.ai/v1` | API endpoint; see [Privacy](#privacy) for the EU endpoint |
 | `MISTRAL_TIMEOUT` | `300` | Seconds per request |
+
+**Claude**
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | — | Required by inputs that call Claude, as for `MISTRAL_API_KEY` |
+| `ANTHROPIC_LLM_MODEL` | `claude-haiku-5-5` | Model for splitting and naming |
+| `ANTHROPIC_OCR_MODEL` | `claude-haiku-5-5` | Model that reads the pages |
+| `ANTHROPIC_EFFORT` | `low` | `low`, `medium` or `high`; `low` is enough for reading, splitting and naming |
+| `ANTHROPIC_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
+| `ANTHROPIC_INFERENCE_GEO` | `global` | `us` keeps processing in the US, at 1.1 times the price; see [Privacy](#privacy) |
+| `ANTHROPIC_API_BASE` | `https://api.anthropic.com/v1` | API endpoint |
+| `ANTHROPIC_TIMEOUT` | `300` | Seconds per request |
 
 **Folders and inputs**
 
@@ -357,8 +391,8 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `DATA_DIR` | `/data` | Parent of the default folders below |
 | `STACKS_DIR` / `SCANNER_DIR` | `$DATA_DIR/stacks`, `$DATA_DIR/scanner` | Root of each input; `inbox/`, `output/`, `archive/` and `failed/` live below it |
 | `STACKS_ENABLED` / `SCANNER_ENABLED` | `true` | Switch an input off |
-| `SCANNER_NAMING` | `on` | `off`: scanner files keep their file name and get only the Tesseract text layer; no Mistral, see [OCR only, without Mistral](#ocr-only-without-mistral) |
-| `STACKS_TEXT_SOURCE` / `SCANNER_TEXT_SOURCE` | `mistral` / `tesseract` | Text for splitting and naming: `mistral` (Mistral OCR) or `tesseract` (free, from the text layer). The scanner falls back to `mistral` when `OCRMYPDF_ENABLED=false` |
+| `SCANNER_NAMING` | `on` | `off`: scanner files keep their file name and get only the Tesseract text layer; no cloud provider, see [OCR only, without an API key](#ocr-only-without-an-api-key) |
+| `STACKS_TEXT_SOURCE` / `SCANNER_TEXT_SOURCE` | the provider / `tesseract` | Text for splitting and naming: `mistral` (Mistral OCR), `claude` or `tesseract` (free, from the text layer). The scanner falls back to the provider when `OCRMYPDF_ENABLED=false`. Required for stacks when both keys are set |
 | `WORK_DIR` | `/config` | OCR results, plans and review files |
 | `WORK_RETENTION_DAYS` | `30` | Days after which the work folder of a processed file is deleted; `rebuild` works until then. A `rebuild` restarts the count. `0` keeps everything. A fraction is rounded and a negative value counts as 0, with a warning in the log |
 | `TMPDIR` | `$WORK_DIR/tmp` | Temporary page images, several GB for a large stack; on disk, not in RAM |
@@ -373,7 +407,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `PAPERLESS_TOKEN` | — | API token of the Paperless user that should own the documents |
 | `PAPERLESS_DIR` | `$DATA_DIR/paperless` | Root of the input; `inbox/`, `archive/` and `failed/` live below it |
 | `PAPERLESS_TAGS` | — | Comma-separated tag ids to add on upload, e.g. `3,7` |
-| `PAPERLESS_TEXT_SOURCE` | `tesseract` | `mistral` replaces the document's content in Paperless with Mistral OCR's text, tables included; see [below](#paperless-ngx-input) |
+| `PAPERLESS_TEXT_SOURCE` | `tesseract` | `mistral` or `claude` replaces the document's content in Paperless with that provider's text, tables included; see [below](#content-from-cloud-ocr) |
 | `PAPERLESS_MAX_WAIT_MINUTES` | `30` | How long to wait for Paperless to consume a file before trying again later |
 | `PAPERLESS_2_TOKEN` | — | API token of a second Paperless user; setting it enables `paperless-2/inbox/`, whose uploads belong to that user; see [A second Paperless user](#a-second-paperless-user) |
 | `PAPERLESS_2_URL` | `PAPERLESS_URL` | Paperless URL for the second input |
@@ -425,6 +459,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | Variable | Default | Purpose |
 |---|---|---|
 | `API_ENABLED` | `false` | `true` starts the API on port 8080 in the container |
+| `API_TEXT_SOURCE` | the provider whose key is set | `mistral` or `claude`: who reads the pages next to Tesseract. Required when both keys are set |
 | `API_PORT` | `8080` | Port the API listens on inside the container (1-65535); change it only together with the published port |
 | `API_MAX_UPLOAD_MB` | `100` | Largest file the API accepts |
 | `API_RESULT_HOURS` | `24` | Hours a finished job and its results are kept (at least 1) |
@@ -433,8 +468,8 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OCR_CHUNK_PAGES` | `50` | Pages per OCR request |
-| `OCR_CONCURRENCY` / `LLM_CONCURRENCY` | `3` / `4` | Parallel requests; `MISTRAL_MAX_RPS` still applies |
+| `OCR_CHUNK_PAGES` | `50` | Pages per OCR request; at most 5 with Claude |
+| `OCR_CONCURRENCY` / `LLM_CONCURRENCY` | `3` / `4` | Parallel requests; the provider's `*_MAX_RPS` still applies |
 | `QUEUE_WEBHOOK_URL` | — | Report queue counts here, see [below](#queue-webhook-home-assistant) |
 | `QUEUE_WEBHOOK_CHECK_SECONDS` | `10` | How often the queue is counted |
 | `QUEUE_WEBHOOK_HEARTBEAT_SECONDS` | `300` | Resend interval without changes |
@@ -540,21 +575,80 @@ template:
 Then set
 `QUEUE_WEBHOOK_URL=http://<home-assistant>:8123/api/webhook/scanbutler-queue-CHANGE-ME`.
 
+## Choosing a provider
+
+Scanbutler reads pages and asks a chat model through one of two providers:
+Mistral (`MISTRAL_API_KEY`) or Claude by Anthropic (`ANTHROPIC_API_KEY`).
+The provider follows the key you set:
+
+- Only `MISTRAL_API_KEY`: Mistral for everything, exactly as in earlier
+  versions.
+- Only `ANTHROPIC_API_KEY`: Claude for everything.
+- Both keys: say which provider does what. `LLM_PROVIDER` picks the chat
+  model, `STACKS_TEXT_SOURCE` and `SCANNER_TEXT_SOURCE` (or
+  `PAPERLESS_TEXT_SOURCE`) the OCR of each input, and `API_TEXT_SOURCE` the
+  reader of the HTTP API. If one that matters for your enabled inputs is
+  left unset, nothing is processed: the container stops at start with
+  `ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set, …`, naming
+  the settings to set. With all of them set, both
+  providers can run side by side, for example Claude for stacks and Mistral
+  for the HTTP API.
+
+The `starting` log line names the provider of each input, for example
+`"providers": {"stacks": {"text": "claude", "llm": "claude"}, "scanner":
+{"text": "tesseract", "llm": "claude"}}`.
+
+Each provider keeps its own request rate (`MISTRAL_MAX_RPS`,
+`ANTHROPIC_MAX_RPS`) and its own pause, see
+[Spending limit](#spending-limit-and-paused-processing).
+
+**How they compared.** One test stack was put together from 21 real
+documents (203 pages of scanned German letters, statements and medical
+paperwork; several files held more than one letter). The boundaries between
+the 21 files were known; extra splits inside a file are mostly the letters
+it bundles, so they show how finely each run cut, not how many errors it
+made.
+
+| | Mistral OCR + Mistral Large 4 | Claude Haiku 5.5 for both | Tesseract + Claude Haiku 5.5 | Claude Haiku 5.5 + Claude Sonnet 5.5 |
+|---|---|---|---|---|
+| Boundaries between files found | 21 of 21 | 21 of 21 | 21 of 21 | 21 of 21 |
+| Documents in all | 103 | 96 | 98 | 100 |
+| Flagged for review | 1 | 14 | 17 | 7 |
+| Cost of the run, batch OCR, prices as of 2026-12-03 | about $0.85 | about $0.15 | about $0.08 | about $1.55 |
+
+Every run found all 21 boundaries. Mistral cut a little finer and flagged
+fewer documents in `review.md`; with Claude, more documents are flagged, which
+costs a look, not a wrong split. Splitting and naming took about 13 minutes
+with Mistral Large 4 and between one and two minutes with Claude.
+
+Reading the pages, Claude Haiku 5.5 agreed with the majority of three
+readings on 99.8 % of numbers and words in a check of 24 pages. In an
+earlier comparison of 238 pages it was at least as accurate as Mistral OCR;
+unlike Mistral OCR, it also read the text of pages that are mostly a
+picture, such as copies, and it returned nothing for empty
+pages. Handwriting: see [HTTP API](#http-api). One household's documents,
+German only, little handwriting: treat these numbers as a hint, not a
+benchmark.
+
 ## Spending limit and paused processing
 
-Mistral can refuse an account, for example because its spending limit is
-reached, its quota is used up or its API key is rejected. In that case,
-processing pauses instead of moving file after file to `failed/`.
+Mistral or Anthropic can refuse an account, for example because its
+spending limit is reached, its credit is used up or its API key is
+rejected. In that case, processing pauses instead of moving file after file
+to `failed/`.
 
 A refusal is an HTTP 401, 402 or 403, or a 429 that is not the ordinary
-per-second rate limit. Mistral does not document how a reached spending
-limit is answered, so this errs on the side of pausing.
+per-second rate limit. From Anthropic, a 400 or 429 that speaks of the
+credit balance, billing or a usage limit counts as well. Neither provider
+documents every way a reached spending limit is answered, so this errs on
+the side of pausing.
 
-While paused:
+Each provider pauses on its own: only the inputs that use the refused
+provider wait, the others carry on. While paused:
 
 - Files stay in their inboxes, including the one that hit the limit.
-- The log shows `processing paused` with Mistral's error text, and the
-  webhook reports `"paused": true`.
+- The log shows `processing paused` with the provider's name and error
+  text, and the webhook reports `"paused": true`.
 - Every `PAUSE_RETRY_MINUTES`, one file is tried as a probe. Once it goes
   through, processing resumes on its own and the log shows
   `processing resumed`. That happens, for example, after you raise the limit
@@ -563,19 +657,20 @@ While paused:
 ## Choosing the text source
 
 Splitting and naming read the text of each page. Per input, it can come from
-Mistral OCR (`mistral`) or from the Tesseract text layer (`tesseract`). The
-Tesseract layer is added to every output PDF either way. By default, stacks
-use `mistral` and scanner files use `tesseract`.
+Mistral OCR (`mistral`), from Claude (`claude`) or from the Tesseract text
+layer (`tesseract`). The Tesseract layer is added to every output PDF either
+way. By default, stacks use the provider whose key is set and scanner files
+use `tesseract`.
 
-| | `mistral` | `tesseract` |
-|---|---|---|
-| Cost | about $1 per 500 pages (batch) | none |
-| Extra waiting time | about a minute per batch job | none |
-| Tables, headers, footers | structured; headers and footers separate | plain text |
-| Poor scans, handwriting | expected to be better (not measured) | expected to be weaker |
+| | `mistral` | `claude` | `tesseract` |
+|---|---|---|---|
+| Cost per 1,000 pages, batch, prices as of 2026-12-03 | about $1 | about $0.35 | none |
+| Extra waiting time | about a minute per batch job | a few minutes per batch job | none |
+| Tables, headers, footers | structured; headers and footers separate | structured; headers and footers separate | plain text |
+| Poor scans, handwriting | better than Tesseract | better than Tesseract; better than Mistral on handwriting in one test | weaker |
 
-A comparison on one test stack used the same text layer for both sources.
-The stack held 80 real documents (156 pages of mostly clean office and
+A comparison of Mistral OCR with Tesseract on one test stack used the same
+text layer for both sources. The stack held 80 real documents (156 pages of mostly clean office and
 medical scans):
 
 | | `mistral` | `tesseract` |
@@ -591,9 +686,10 @@ X-ray views of the same examination that had been filed as two documents.
 In short: Mistral OCR splits somewhat better. For naming alone, as with
 scanner files, the difference was not measurable. That is why the defaults
 are what they are. If your scanner files are handwritten or of poor quality,
-`SCANNER_TEXT_SOURCE=mistral` may be worth the cost.
+`SCANNER_TEXT_SOURCE=mistral` (or `claude`) may be worth the cost. For
+Claude, see the comparison under [Choosing a provider](#choosing-a-provider).
 
-## OCR only, without Mistral
+## OCR only, without an API key
 
 Sometimes all a document scanner needs is a searchable PDF under the name it
 gave the file. With `SCANNER_NAMING=off` the scanner input does just that:
@@ -604,7 +700,7 @@ scanner/inbox/Office/03102026104645.pdf
 scanner/output/Office/03102026104645.pdf   (Tesseract text layer added)
 ```
 
-- Only Tesseract (ocrmypdf) runs: no Mistral OCR, no chat model, no cost.
+- Only Tesseract (ocrmypdf) runs: no cloud OCR, no chat model, no cost.
 - Blank pages are dropped as usual (`DROP_BLANK_PAGES`), recognised by the
   ink on the page.
 - A second file with the same name in the same folder becomes
@@ -612,7 +708,7 @@ scanner/output/Office/03102026104645.pdf   (Tesseract text layer added)
 - It needs `OCRMYPDF_ENABLED=true` (the default); `SCANNER_TEXT_SOURCE`
   doesn't apply.
 
-`MISTRAL_API_KEY` is only required when an enabled input calls Mistral. To
+An API key is only required when an enabled input calls its provider. To
 run without any key, switch the stacks off and the scanner's naming off:
 
 ```
@@ -621,9 +717,9 @@ SCANNER_NAMING=off
 ```
 
 A Paperless input with the default `PAPERLESS_TEXT_SOURCE=tesseract` needs
-no key either. Splitting stacks always needs Mistral: finding where one
+no key either. Splitting stacks always needs a provider: finding where one
 document ends and the next begins takes the chat model. Without a key,
-nothing pauses for Mistral's spending limit, since nothing calls it.
+nothing pauses for a spending limit, since nothing calls a provider.
 
 ## Paperless-ngx input
 
@@ -634,29 +730,30 @@ and tag itself, for example with an AI tagger such as
 
 1. ocrmypdf adds the Tesseract text layer, with the same settings as for the
    other inputs. By default, no paid service is involved; see
-   [Content from Mistral OCR](#content-from-mistral-ocr) for the option.
+   [Content from cloud OCR](#content-from-cloud-ocr) for the option.
 2. Blank pages are left out of the upload (`DROP_BLANK_PAGES`), recognised
    by the ink on the page, as for the other inputs. The original in
    `archive/` keeps every page. A file with nothing but blank pages is not
    uploaded; it moves to `failed/`.
    A digitally signed PDF is uploaded byte for byte, without a text layer
    and with every page, so its signature stays valid. Paperless keeps such a
-   file as it is and uses its own text. With `PAPERLESS_TEXT_SOURCE=mistral`,
-   Mistral reads a copy of its pages, and the file itself is not changed.
+   file as it is and uses its own text. With `PAPERLESS_TEXT_SOURCE=mistral`
+   or `claude`, the provider reads a copy of its pages, and the file itself
+   is not changed.
 3. The PDF is uploaded through `POST /api/documents/post_document/`, keeping
    its file name and adding `PAPERLESS_TAGS`, if set.
 4. The container follows Paperless's consumption task until a document has
    been created. Only then does the original move to `archive/`, and the work
    copy is deleted.
 
-### Content from Mistral OCR
+### Content from cloud OCR
 
 By default, the content field Paperless shows and searches comes from the
 Tesseract text layer. In that text, tables lose their structure. Set
-`PAPERLESS_TEXT_SOURCE=mistral`, and Mistral OCR reads each file before the
-upload, through the batch API. Right after Paperless confirms the new
-document, its content is replaced with Mistral's Markdown text. A lab report
-then reads:
+`PAPERLESS_TEXT_SOURCE=mistral` or `claude`, and that provider reads each
+file before the upload, through its batch API (`OCR_MODE=direct` skips it).
+Right after Paperless confirms the new document, its content is replaced
+with the provider's Markdown text. A lab report then reads:
 
 ```
 Laborbefund vom 30.09.2026
@@ -671,15 +768,20 @@ line per row, with no columns.
 
 - The PDF's own text layer stays Tesseract's, because only that one has word
   positions for search and selection in the file.
-- Cost: Mistral OCR at batch price, about $1 per 500 pages. No chat model is
-  involved.
+- Cost per 1,000 pages at batch price, as of 2026-12-03: about $1 with
+  Mistral OCR, about $0.35 with Claude Haiku 5.5. No chat model is involved.
+  Claude reads 5 pages per request, so no request comes near the
+  100,000-token mark above which Haiku costs more.
+- A page Claude refuses to read, or leaves out of its answer, keeps
+  Tesseract's text in the content. The log shows
+  `ocr pages unread, using tesseract text` with the page numbers.
 - An AI tagger such as Zettelrobbe should see the better text. The content is
   replaced a few seconds after the document appears, and taggers usually poll
   less often. If yours reacts instantly, it may read Tesseract's text first.
 - If replacing the content fails, the document stays in Paperless with
   Tesseract's text. A warning is logged, and the file is not uploaded again.
-- A Mistral pause (see [Spending limit](#spending-limit-and-paused-processing))
-  holds this input too, because it uses Mistral. With the default
+- A pause of the provider (see [Spending limit](#spending-limit-and-paused-processing))
+  holds this input too, because it uses that provider. With the default
   `tesseract`, the input keeps uploading during a pause.
 
 Failure handling:
@@ -781,15 +883,29 @@ recipe app sending a photo of a handwritten recipe card, for example. With
 `API_ENABLED=true` the container answers on port 8080.
 
 The text layer of these PDFs is made for handwriting. Tesseract reads the
-page as usual, and Mistral OCR reads the same page image. Mistral's text is
-lined up with the lines Tesseract found. A line both read alike keeps
-Tesseract's words, which sit exactly on the printed words, so a search hit
-or a selection fits word by word. Every other line (handwriting, faint
-print) gets Mistral's reading instead, on the same line; lines Tesseract
-didn't find at all are put into the gap where they belong. Search then finds
-handwritten words too; their highlight covers about the right part of the
-line. API jobs use Mistral's direct OCR, not the batch API: a page takes
-seconds and costs the full OCR price (well under a cent).
+page as usual, and the provider set by `API_TEXT_SOURCE` reads the same page
+image:
+
+- **Mistral** (`mistral`): Mistral OCR's text is lined up with the lines
+  Tesseract found.
+- **Claude** (`claude`): Claude gets the page image together with
+  Tesseract's lines, numbered, and answers with each line corrected, plus
+  the lines Tesseract missed and the line each one follows. It returns no
+  positions; those stay Tesseract's.
+
+Either way, a line both read alike keeps Tesseract's words, which sit
+exactly on the printed words, so a search hit or a selection fits word by
+word. Every other line (handwriting, faint print) gets the provider's
+reading instead, on the same line; lines Tesseract didn't find at all are
+put into the gap where they belong. Search then finds handwritten words too;
+their highlight covers about the right part of the line. API jobs use direct
+requests, not the batch API: a page takes seconds and costs well under a
+cent.
+
+On three photos of handwritten recipe cards, checked against a hand-made
+transcription, Claude's line correction put 93 % of the reference words
+into the text layer and Mistral 89 %; both placed 32 of 33 lines on the
+right line.
 
 **Tokens.** Every calling program gets its own token. Create it in the
 container; it is shown once:
@@ -811,7 +927,7 @@ apply without a restart. A program sees only the jobs it created.
 | `GET /api/v1/jobs` | the program's jobs |
 | `GET /api/v1/jobs/{id}` | `status`: `queued`, `running`, `done` or `failed` (with `error`) |
 | `GET /api/v1/jobs/{id}/result.pdf` | the searchable PDF (`409` until `done`) |
-| `GET /api/v1/jobs/{id}/result.json` | per page: `text` (the text layer), `markdown` (Mistral's reading, with headings and lists), `lines_from_mistral` |
+| `GET /api/v1/jobs/{id}/result.json` | per page: `text` (the text layer), `markdown` (the provider's reading, with headings and lists), `lines_from_mistral` (lines that took the provider's text; the name stays for compatibility) |
 | `DELETE /api/v1/jobs/{id}` | `204`; removes the job and its files at once |
 
 The body is the file itself (no form encoding): a PDF, JPEG, PNG, TIFF or
@@ -821,11 +937,11 @@ to 200 frames (pages) and 4000 megapixels in all; a bigger one is refused
 with `413` before anything is decoded, and so is a file that isn't a
 readable image (`422`). With `callback_url`, Scanbutler posts
 `{"id", "status": "ok"|"failed", "message", "links"}` there when the job is
-finished; the program then fetches the results with its token. If Mistral
-can't read a page (an outage, the spending limit), the job fails with
-Mistral's error; a page is never sent twice. Jobs run one after the other,
-ahead of stacks waiting for OCR, keep to `MISTRAL_MAX_RPS` together with
-the folder inputs, and survive a restart. With the API on, the container's
+finished; the program then fetches the results with its token. If the
+provider can't read a page (an outage, the spending limit), the job fails
+with the provider's error; a page is never sent twice. Jobs run one after
+the other, ahead of stacks waiting for OCR, keep to the provider's
+`*_MAX_RPS` together with the folder inputs, and survive a restart. With the API on, the container's
 health check also asks `/api/v1/health`.
 Finished jobs are removed after `API_RESULT_HOURS`.
 
@@ -842,13 +958,16 @@ reverse proxy with HTTPS in front of it.
 
 ## Rate limits and cost
 
-Mistral limits requests per second and tokens per minute. The limits depend
-on the model and the account tier, and they are not published. Look yours up
-in Mistral's console under **API › Limits** and set `MISTRAL_MAX_RPS` a
-little below the requests-per-second limit of your `MISTRAL_LLM_MODEL`. If a
-request still runs into the limit, all workers pause together and retry.
-Requests for scanner and Paperless files take the next free slot, ahead of
-those for a stack.
+Both providers limit requests and tokens per minute; the limits depend on
+the model and the account tier. Look yours up in Mistral's console under
+**API › Limits**, or on the Limits page of the
+[Claude Console](https://platform.claude.com/) (see Anthropic's
+[rate limits](https://platform.claude.com/docs/en/api/rate-limits)). Set
+`MISTRAL_MAX_RPS` or `ANTHROPIC_MAX_RPS` a little below the
+requests-per-second limit of your chat model. If a request still runs into
+the limit, all workers of that provider pause together and retry. Requests
+for scanner and Paperless files take the next free slot, ahead of those for
+a stack.
 
 Splitting needs one request per 6 pages, and naming one request per document.
 A 500-page stack holding about 200 documents takes roughly 280 requests.
@@ -859,19 +978,50 @@ it was tested with), so a higher `LLM_CONCURRENCY` shortens this. A scanner
 file needs a single request and, with the default text source, no OCR. Every
 answer is cached in the work directory.
 
-At the prices published in November 2026, a 500-page stack costs about
-US$2.50 to 3: about $1.00 for batch OCR and about $1.50 to 2 for the chat
-model, most of it for the reasoning. A named scanner file costs well under a
-cent.
-Check [Mistral's pricing](https://docs.mistral.ai/inference/pricing) for
-current figures.
+With Claude Haiku 5.5 a request takes a few seconds; the 203-page test
+stack under [Choosing a provider](#choosing-a-provider) was split and named
+in under two minutes.
+
+Cost per 1,000 pages, prices as of 2026-12-03, rounded from the runs
+described under [Choosing a provider](#choosing-a-provider):
+
+| | Mistral | Claude (Haiku 5.5) |
+|---|---|---|
+| OCR, batch (the default) | about $1 | about $0.35 |
+| OCR, direct (`OCR_MODE=direct`, HTTP API) | about $2 | about $0.70 |
+| Splitting and naming a stack | about $3 | about $0.40 |
+| Naming scanner files (Tesseract text) | well under a cent per file | well under a cent per file |
+
+Neither provider has a free tier for this use. Haiku 5.5 costs more for a
+request above 100,000 prompt tokens; Scanbutler's requests stay far below.
+`ANTHROPIC_INFERENCE_GEO=us` adds 10 %. Check
+[Mistral's pricing](https://docs.mistral.ai/inference/pricing) and
+[Anthropic's pricing](https://platform.claude.com/docs/en/about-claude/pricing)
+for current figures.
 
 ## Privacy
 
-Every page is sent to Mistral's API, first for OCR, then for splitting and
-naming. Only use this for documents you are entitled to process that way. If
-the documents belong to someone else, get their consent first, especially for
-health or financial records.
+Every page of a stack is sent to the provider's API, first for OCR, then
+for splitting and naming. Stacks and named scanner files always send text
+to the chat model, even with `tesseract` as the text source. Only use this
+for documents you are entitled to process that way. If the documents belong
+to someone else, get their consent first, especially for health or
+financial records.
+
+Where the provider processes and keeps your pages:
+
+| | Mistral | Claude (Anthropic) |
+|---|---|---|
+| Where it runs | `api.mistral.ai` (the default) is not tied to a region. The EU endpoint (`MISTRAL_API_BASE=https://api.eu.mistral.ai/v1`) keeps processing in data centres in EU and EFTA countries, at 1.1 times the price; it has no batch API, so set `OCR_MODE=direct` with it (not tested with Scanbutler) | Anywhere Anthropic runs it (`ANTHROPIC_INFERENCE_GEO=global`), or only in the US (`us`); there is no EU option. Data at rest is stored in the US |
+| Batch jobs | uploads and results are deleted by Scanbutler after each job | kept by Anthropic for up to 29 days; Scanbutler deletes each batch as soon as its results are fetched |
+| Direct requests | see Mistral's terms | deleted by Anthropic within 30 days |
+| Flagged by the provider's safety checks | see Mistral's terms | kept for up to 2 years |
+
+EU processing is only possible with Mistral's EU endpoint or with Tesseract
+alone (see [OCR only, without an API key](#ocr-only-without-an-api-key)).
+Details: Mistral's [regional inference](https://docs.mistral.ai/inference/regional-inference) and
+Anthropic's [data residency](https://platform.claude.com/docs/en/manage-claude/data-residency)
+and [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
 
 - The work directories hold the full OCR text of every input file and a
   searchable copy of it. They are deleted `WORK_RETENTION_DAYS` (30) days
@@ -887,7 +1037,7 @@ health or financial records.
 - The Paperless input keeps no copy once a document is confirmed in
   Paperless (a failed upload keeps its work folder, see the first point). Only the register of uploaded originals remains: checksum, file
   name, document id and date.
-- API jobs keep the uploaded file, Mistral's reading and the results in
+- API jobs keep the uploaded file, the provider's reading and the results in
   `/config/api/jobs/` until `API_RESULT_HOURS` (24) after they finished, or
   until the program deletes the job.
 - The queue webhook sends counts only.
@@ -911,7 +1061,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 docker build -t scanbutler:dev .
 ```
 
-The tests replace Mistral with a fake and need no API key. A smoke test
+The tests replace Mistral and Claude with fakes and need no API key. A smoke test
 checks the built image itself (watcher, health check, OCR models, file
 owners), also without a key:
 
@@ -941,7 +1091,7 @@ add a test for new behaviour, and add a line to the changelog.
 ## Disclaimer
 
 This is an independent project, not affiliated with or endorsed by Mistral
-AI, Paperless-ngx or any scanner manufacturer. Product names belong to their
+AI, Anthropic, Paperless-ngx or any scanner manufacturer. Product names belong to their
 owners.
 
 Splitting and naming are automated and can be wrong. Check `review.md` and

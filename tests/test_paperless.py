@@ -389,9 +389,9 @@ def test_paperless_content_layout():
 
 def test_paperless_text_source_setting(monkeypatch, paperless_settings):
     assert paperless_settings.profile("paperless").text_source == "tesseract"
-    assert not paperless_settings.profile("paperless").uses_mistral
+    assert not paperless_settings.profile("paperless").providers
     monkeypatch.setenv("PAPERLESS_TEXT_SOURCE", "Mistral")
-    assert Settings.from_env().profile("paperless").uses_mistral
+    assert Settings.from_env().profile("paperless").providers == ("mistral",)
     monkeypatch.setenv("PAPERLESS_TEXT_SOURCE", "azure")
     with pytest.raises(ConfigError):
         Settings.from_env()

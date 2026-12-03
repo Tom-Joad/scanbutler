@@ -2,7 +2,7 @@
 image, wait for the job, and print the result PDF's text layer.
 
 Usage: api_roundtrip.py TOKEN [refused|keep]
-With "refused" the job must fail with Mistral's error instead; with "keep"
+With "refused" the job must fail with the provider's error instead; with "keep"
 the job is kept and its id printed last.
 """
 
@@ -45,7 +45,7 @@ for _ in range(180):
         break
     time.sleep(1)
 if refused:
-    assert job["status"] == "failed" and "Mistral OCR failed on page 1" in job["error"], job
+    assert job["status"] == "failed" and "failed on page 1" in job["error"], job
     print(job["error"])
     sys.exit(0)
 assert job["status"] == "done", job

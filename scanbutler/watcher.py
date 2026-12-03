@@ -24,7 +24,7 @@ from .config import Profile, Settings
 from .pdfops import looks_complete
 from .naming import unique_path
 from .notify import QueueReporter
-from .pause import PauseGate, limit_error_in, unavailable_error_in
+from .pause import PauseGates, limit_error_in, unavailable_error_in
 from .paperless import DuplicateFile, PaperlessClient, PaperlessUnavailable, client_for
 from .pipeline import AlreadyInProgress, UploadRecovered, mark_archived, process_for_paperless, process_stack, sha256
 from .sharing import Sharer
@@ -33,9 +33,9 @@ log = logging.getLogger(__name__)
 
 HEARTBEAT = Path("/tmp/scanbutler.heartbeat")
 PAPERLESS_RETRY_SECONDS = 300
-MISTRAL_RETRY_SECONDS = 300
+PROVIDER_RETRY_SECONDS = 300
 # On shutdown, how long the workers get to notice the stop before the
-# Mistral client is closed under them.
+# provider clients are closed under them.
 SHUTDOWN_GRACE_SECONDS = 15
 HEARTBEAT_SECONDS = 30
 FOLDER_RETRY_SECONDS = 60
@@ -58,7 +58,7 @@ class InboxWatcher:
         backend,
         stop: threading.Event,
         reporter: QueueReporter | None = None,
-        gate: PauseGate | None = None,
+        gate: PauseGates | None = None,
         paperless=None,
     ) -> None:
         self.settings = settings
@@ -66,7 +66,9 @@ class InboxWatcher:
         self.backend = backend
         self.stop = stop
         self.reporter = reporter
-        self.gate = gate or PauseGate(settings.pause_retry_minutes * 60)
+        self.all_gates = gate or PauseGates.per_provider(settings.pause_retry_minutes * 60)
+        # The gates of the providers this input calls; none for a plain upload.
+        self.gates = self.all_gates.of(profile.providers)
         self.paperless = paperless
         # While Paperless is unreachable, files wait in the inbox until then.
         self._retry_after = 0.0
@@ -141,9 +143,14 @@ class InboxWatcher:
         return target
 
     def _skip_probe(self) -> None:
-        """The file said nothing about the Mistral account: let another one probe."""
-        if self.profile.uses_mistral:
-            self.gate.skip_probe()
+        """The file said nothing about the accounts: let another one probe."""
+        for gate in self.gates:
+            gate.skip_probe()
+
+    def _done(self) -> None:
+        """A file finished without a limit error: its providers' accounts work."""
+        for gate in self.gates:
+            gate.done()
 
     def _archive(self, path: Path, folder: PurePosixPath, digest: str | None) -> None:
         """Move a processed original to archive/ and, for an upload, close its ledger entry."""
@@ -192,9 +199,9 @@ class InboxWatcher:
         except DuplicateFile as exc:
             # Nothing to fix and nothing to read: no error file, no traceback.
             if exc.checked_before_upload:
-                self.gate.skip_probe()  # Mistral was never asked
-            elif self.profile.uses_mistral:
-                self.gate.done()
+                self._skip_probe()  # no provider was asked
+            else:
+                self._done()
             self._move(path, self.profile.duplicates, folder)
             log.info(
                 "duplicate",
@@ -217,21 +224,25 @@ class InboxWatcher:
             if limit := limit_error_in(exc):
                 # Not this file's fault: leave it in the inbox and stop
                 # sending more until the account accepts work again.
-                self.gate.pause(str(limit))
+                refused = self.all_gates.get(limit.provider)
+                refused.pause(str(limit))
+                for gate in self.gates:
+                    if gate is not refused:
+                        gate.skip_probe()
                 return
             if outage := unavailable_error_in(exc):
-                # Mistral or the network is down: not this file's fault. Keep
-                # it in the inbox, like for an unreachable Paperless.
+                # The provider or the network is down: not this file's fault.
+                # Keep it in the inbox, like for an unreachable Paperless.
                 self._skip_probe()
-                self._retry_after = time.monotonic() + MISTRAL_RETRY_SECONDS
+                self._retry_after = time.monotonic() + PROVIDER_RETRY_SECONDS
                 log.warning(
-                    "mistral unavailable, retrying later",
-                    extra={"error": str(outage)[:300], "retry_minutes": MISTRAL_RETRY_SECONDS // 60},
+                    f"{outage.provider} unavailable, retrying later",
+                    extra={"error": str(outage)[:300], "retry_minutes": PROVIDER_RETRY_SECONDS // 60},
                 )
                 return
             if self.stop.is_set():
-                # The service is stopping and may have closed the Mistral
-                # client under this file: whatever failed, it is not broken.
+                # The service is stopping and may have closed the provider
+                # clients under this file: whatever failed, it is not broken.
                 self._skip_probe()
                 log.info("interrupted by shutdown, file stays in the inbox", extra={"profile": self.profile.name, "source": (folder / path.name).as_posix()})
                 return
@@ -243,17 +254,16 @@ class InboxWatcher:
                 )
                 return
             if isinstance(exc, EmptyFile):
-                self.gate.skip_probe()  # Mistral was never asked
-            elif self.profile.uses_mistral:  # a plain Paperless upload says nothing about Mistral
-                self.gate.done()
+                self._skip_probe()  # no provider was asked
+            else:  # a plain Paperless upload has no gates: it says nothing about an account
+                self._done()
             log.exception("stack failed", extra={"profile": self.profile.name, "source": (folder / path.name).as_posix()})
             target = self._move(path, self.profile.failed, folder)
             target.with_name(target.name + ".error.txt").write_text(
                 f"{type(exc).__name__}: {exc}\n\n{traceback.format_exc()}", encoding="utf-8"
             )
         else:
-            if self.profile.uses_mistral:
-                self.gate.done()
+            self._done()
             self._archive(path, folder, None)
         finally:
             self._seen.pop(path, None)
@@ -280,17 +290,27 @@ class InboxWatcher:
         self._waiting_logged &= set(self._seen)
 
     def _may_start(self) -> bool:
-        # Plain Paperless uploads need no Mistral, so a Mistral pause doesn't stop them.
-        return not self.profile.uses_mistral or self.gate.may_process()
+        # Plain Paperless uploads call no provider, so a pause doesn't stop them.
+        allowed = [gate.may_process() for gate in self.gates]
+        if all(allowed):
+            return True
+        # A probe granted by one gate is given back while another one waits.
+        for gate, granted in zip(self.gates, allowed):
+            if granted:
+                gate.skip_probe()
+        return False
+
+    def _paused(self) -> bool:
+        return any(gate.paused for gate in self.gates)
 
     def _process_parallel(self, ready: list[Path]) -> None:
         """Work on several scans at once; their OCR shares the job budget."""
-        if self.profile.uses_mistral and self.gate.paused:
+        if self._paused():
             # One probe on its own first; the rest only once it got through.
-            if not self.gate.may_process():
+            if not self._may_start():
                 return
             self.process(ready[0])
-            if self.gate.paused or len(ready) == 1:
+            if self._paused() or len(ready) == 1:
                 return
             ready = ready[1:]
         submitted = []
@@ -356,7 +376,7 @@ def run_all(settings: Settings, backend) -> None:
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
 
-    gate = PauseGate(settings.pause_retry_minutes * 60)
+    gate = PauseGates.per_provider(settings.pause_retry_minutes * 60)
     reporter = None
     helpers: list[threading.Thread] = []  # side threads the loop below watches too
     if settings.queue_webhook_url:
@@ -425,7 +445,7 @@ def run_all(settings: Settings, backend) -> None:
     if not stop.is_set():
         log.error("stopped: an input or the API is no longer running", extra={"threads": ended()})
         stop.set()
-    # The caller closes the Mistral client next; give the workers a moment to
+    # The caller closes the provider clients next; give the workers a moment to
     # leave their current file first (they are daemons, so a long OCR is not waited for).
     deadline = time.monotonic() + SHUTDOWN_GRACE_SECONDS
     for thread in workers:
