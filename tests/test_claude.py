@@ -326,15 +326,16 @@ def test_a_claude_limit_pauses_only_inputs_that_call_claude(env, monkeypatch):
     assert scanner.gates == [] and scanner._may_start()
 
 
-def test_mistral_for_page_text_or_naming_logs_one_warning(env, monkeypatch, capsys):
+def test_mistral_for_page_text_or_naming_logs_one_warning(env, monkeypatch, caplog):
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
-    cli.main(["process", "/nonexistent.pdf"])
-    lines = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
-    warnings = [line for line in lines if line["level"] == "WARNING" and "unsupported" in line["event"]]
-    assert len(warnings) == 1 and "stacks" in warnings[0]["inputs"]
+    cli.warn_unsupported(Settings.from_env())
+    warnings = [r for r in caplog.records if "unsupported" in r.message]
+    assert len(warnings) == 1 and "stacks" in warnings[0].inputs
 
 
-def test_claude_logs_no_unsupported_warning(env, capsys):
-    cli.main(["process", "/nonexistent.pdf"])
-    assert "unsupported" not in capsys.readouterr().err
+def test_claude_logs_no_unsupported_warning(env, caplog):
+    settings = Settings.from_env()
+    assert settings.profile("stacks").providers == ("claude",)
+    cli.warn_unsupported(settings)
+    assert not caplog.records

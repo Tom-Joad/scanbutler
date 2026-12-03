@@ -31,6 +31,7 @@ body:
         Named in the `providers` field of the `starting` line. Mistral for page
         text and naming is unsupported: reports about it may stay open until
         someone sends a fix, and get the label `unsupported`.
+      multiple: true
       options: [Claude, Mistral, Tesseract only (no API key), not provider-specific]
     validations:
       required: true

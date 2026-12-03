@@ -53,6 +53,20 @@ def _clients(settings: Settings) -> Providers:
     return clients
 
 
+def warn_unsupported(settings: Settings) -> None:
+    """One WARNING when an input reads page text or names files with Mistral.
+
+    It still works; it is only no longer tuned or measured. The HTTP API's
+    line correction is not affected.
+    """
+    inputs = [p.name for p in settings.profiles if "mistral" in p.providers]
+    if inputs:
+        log.warning(
+            "Mistral is unsupported: it works, but is no longer tuned, measured or extended",
+            extra={"inputs": inputs},
+        )
+
+
 def provider_summary(settings: Settings) -> dict:
     """Which provider each input calls, for the `starting` line."""
     summary: dict = {}
@@ -226,14 +240,8 @@ def _main(argv: list[str] | None) -> int:
             "providers": provider_summary(settings),
         },
     )
-    unsupported = [p.name for p in settings.profiles if "mistral" in p.providers]
-    if unsupported:
-        # Mistral for page text and naming still works; it is only no longer
-        # tuned or measured. The HTTP API's line correction is not affected.
-        log.warning(
-            "Mistral is unsupported: it works, but is no longer tuned, measured or extended",
-            extra={"inputs": unsupported},
-        )
+    if command == "run":
+        warn_unsupported(settings)
 
     prepare_tmpdir(settings.work_dir)
     if settings.ocrmypdf_enabled and command != "rebuild":

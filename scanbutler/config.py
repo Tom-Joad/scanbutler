@@ -423,7 +423,7 @@ class Settings:
         llm_provider = (
             provider_setting("LLM_PROVIDER", default_provider, PROVIDERS)
             if any(naming for *_, naming in enabled) or os.environ.get("LLM_PROVIDER", "").strip()
-            else default_provider or PROVIDERS[0]
+            else default_provider or "claude"
         )
         profiles = [
             Profile(
@@ -485,7 +485,7 @@ class Settings:
             if profile.text_source == "tesseract" and not profile.upload and not _bool("OCRMYPDF_ENABLED", True):
                 raise ConfigError(f"{profile.env_prefix}_TEXT_SOURCE=tesseract needs OCRMYPDF_ENABLED=true")
         api_enabled = _bool("API_ENABLED", False)
-        api_provider = provider_setting("API_TEXT_SOURCE", default_provider, PROVIDERS) if api_enabled else "mistral"
+        api_provider = provider_setting("API_TEXT_SOURCE", default_provider, PROVIDERS) if api_enabled else default_provider or "claude"
         # Less than an hour would remove results before a program polling now and then fetches them.
         result_hours = _float("API_RESULT_HOURS", 24.0, minimum=1)
         log_level = _str("LOG_LEVEL", "INFO").upper()

@@ -102,11 +102,14 @@ provider its key names; nothing switches on its own.
 - **No key set** (OCR only): nothing changes. If you switch on an input that
   needs a provider, the error now asks for `ANTHROPIC_API_KEY` instead of
   `MISTRAL_API_KEY`.
-- **Both keys set:** nothing changes; the settings already say which provider
-  does what.
+- **Both keys set:** the settings already say which provider does what. An
+  input that uses Mistral logs the `Mistral is unsupported` warning at
+  start.
 
-Work folders read by Mistral stay valid. A `rebuild` after switching to
-Claude reads the pages again with Claude, at Claude's price.
+Work folders read by Mistral stay valid: `rebuild` re-cuts them from the
+text already stored and reads nothing again. Only a title you cleared in
+such a work folder's `plan.json` needs `MISTRAL_API_KEY`, because the
+pages' text is asked for again from the provider that read them.
 
 ## Supported architectures and tags
 
@@ -226,25 +229,25 @@ the same owner as everything else.
 
 ## How it works
 
-1. **OCR** (stacks by default). Pages go to Mistral OCR in chunks of 50
-   through the
-   [batch API](https://docs.mistral.ai/capabilities/batch/). A job takes
-   minutes instead of seconds and costs half as much. Job ids and results are
-   stored as soon as they exist, so an interrupted run never pays for a page
-   twice. Uploads and results are deleted from Mistral's file storage
-   afterwards; if the container dies in between, the next run of that file
-   deletes what was recorded. An upload whose answer was lost to a timeout may
-   remain in Mistral's file storage, because the request is not repeated
-   blindly: check the Files page of the Mistral console if that matters to you.
-   A chunk that fails inside a batch is retried directly.
-   `OCR_MODE=direct` skips the batch API.
+1. **OCR** (stacks by default). Pages go to Claude in chunks of 5 through
+   Anthropic's
+   [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing).
+   A job takes minutes instead of seconds and costs half as much. Job ids
+   and results are stored as soon as they exist, so an interrupted run never
+   pays for a page twice. A batch, with its results, is deleted at Anthropic
+   as soon as its results are fetched. A chunk that fails inside a batch is
+   retried directly. A page Claude refuses or leaves out gets Tesseract's
+   text instead; the log shows `ocr pages unread, using the text layer` with
+   the page numbers. `OCR_MODE=direct` skips the batch API.
 
-   With Claude, pages go in chunks of 5 through Anthropic's
-   [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing),
-   with the same resume rules. A batch, with its results, is deleted at
-   Anthropic as soon as its results are fetched. A page Claude refuses or
-   leaves out gets Tesseract's text instead; the log shows
-   `ocr pages unread, using the text layer` with the page numbers.
+   With Mistral (unsupported), pages go to Mistral OCR in chunks of 50
+   through its [batch API](https://docs.mistral.ai/capabilities/batch/), with
+   the same resume rules. Uploads and results are deleted from Mistral's file
+   storage afterwards; if the container dies in between, the next run of that
+   file deletes what was recorded. An upload whose answer was lost to a
+   timeout may remain in Mistral's file storage, because the request is not
+   repeated blindly: check the Files page of the Mistral console if that
+   matters to you.
 
    Scanner files skip this step by default. Their text comes from the
    Tesseract layer that step 5 adds anyway. Either input can be switched with
@@ -385,7 +388,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | — | Required by inputs that call Claude, as for `MISTRAL_API_KEY` |
+| `ANTHROPIC_API_KEY` | — | Required by inputs that call Claude: stacks and named scanner files when Claude is their provider (the default), a Paperless input with `TEXT_SOURCE=claude`, the HTTP API with `API_TEXT_SOURCE=claude`. See [OCR only, without an API key](#ocr-only-without-an-api-key) |
 | `ANTHROPIC_LLM_MODEL` | `claude-haiku-5-5` | Model for splitting and naming |
 | `ANTHROPIC_OCR_MODEL` | `claude-haiku-5-5` | Model that reads the pages |
 | `ANTHROPIC_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`; `low` is enough for reading, splitting and naming |
