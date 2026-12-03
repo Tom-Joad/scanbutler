@@ -242,6 +242,19 @@ def test_correct_puts_lines_on_a_page_tesseract_read_nothing_on():
     assert 0 < first.bbox.top < first.bbox.bottom <= second.bbox.top < 1000
 
 
+def test_correct_keeps_lines_above_the_first_on_the_page():
+    near_top = line(word("Ofen", 100, 10, 200, 50), word("vorheizen", 210, 10, 400, 50))
+    merged, _ = hybrid.correct(page(near_top), {}, {0: ["Rührkuchen", "Für 12 Stück"]})
+    assert hybrid.text_of(merged) == "Rührkuchen\nFür 12 Stück\nOfen vorheizen\n"
+    assert all(l.bbox.top >= 0 for l in merged.lines)
+
+
+def test_correct_leaves_an_emptied_line_out_when_a_missed_line_joins_it():
+    tight = line(word("Mehl", 100, 400, 200, 440))
+    merged, _ = hybrid.correct(page(SCRIBBLE, tight), {1: ""}, {1: ["Zucker"]})
+    assert "Ei@r" not in hybrid.text_of(merged) and "Zucker" in hybrid.text_of(merged)
+
+
 def test_correct_unchanged_page_is_returned_as_is():
     tree = page(PRINTED)
     assert hybrid.correct(tree, {1: "Zutaten: 500 g Mehl"}, {})[0] is tree
@@ -267,4 +280,6 @@ def test_claude_page_is_asked_once_per_image(tmp_path):
 
     assert len(asked) == 1 and again == reading
     assert reading["markdown"] == "Eier verquirlen\nZucker"
-    assert ocr_plugin.corrections(reading) == ({1: "Eier verquirlen"}, {1: ["Zucker"]})
+    assert ocr_plugin.corrections(reading, 1) == ({1: "Eier verquirlen"}, {1: ["Zucker"]})
+    # A line "after" a number beyond the page follows the last line.
+    assert ocr_plugin.corrections({"missing": [{"after": 7, "text": "Salz"}]}, 1) == ({}, {1: ["Salz"]})

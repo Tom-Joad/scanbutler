@@ -133,7 +133,7 @@ def _numbered(pages: list[dict], start: int, expected: int) -> list[dict]:
     missing = [number for number in range(1, expected + 1) if number not in by_number]
     if missing:
         log.warning(
-            "ocr pages unread, using tesseract text",
+            "ocr pages unread, using the text layer",
             extra={"pages": [start + number for number in missing]},
         )
     return [by_number.get(number, {"markdown": "", "unread": True}) for number in range(1, expected + 1)]

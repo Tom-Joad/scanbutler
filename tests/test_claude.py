@@ -247,7 +247,7 @@ def test_a_refused_chunk_is_marked_unread_not_failed(tmp_path, caplog):
 
     assert [p.index for p in pages if p.unread] == [5, 6, 7, 8, 9, 11]
     assert pages[4].markdown == TEXTS[4] and pages[10].markdown == TEXTS[10]
-    assert sum("ocr pages unread, using tesseract text" in r.message for r in caplog.records) == 2
+    assert sum("ocr pages unread, using the text layer" in r.message for r in caplog.records) == 2
 
 
 def test_paperless_with_claude_replaces_the_content_and_falls_back_to_tesseract(env, monkeypatch):

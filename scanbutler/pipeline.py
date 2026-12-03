@@ -356,8 +356,9 @@ def read_text(src: Path, work: Path, settings: Settings, backend, text_source: s
     cache = work / ("ocr" if text_source == "mistral" else f"ocr-{text_source}")
     pages = run_ocr(src, cache, pick(backend, text_source), settings.ocr_chunk_pages, settings.ocr_concurrency, batch)
     if any(page.unread for page in pages):
-        # Claude refused or cut off these pages: Tesseract's reading is
-        # better than none, and failing the whole file would lose the rest.
+        # Claude refused or cut off these pages: the text layer (Tesseract's,
+        # or the scan's own with OCRMYPDF_ENABLED=false) is better than none,
+        # and failing the whole file would lose the rest.
         fallback = _tesseract_pages(work)
         pages = [fallback[page.index] if page.unread else page for page in pages]
     return pages

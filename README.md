@@ -222,7 +222,7 @@ the same owner as everything else.
    with the same resume rules. A batch, with its results, is deleted at
    Anthropic as soon as its results are fetched. A page Claude refuses or
    leaves out gets Tesseract's text instead; the log shows
-   `ocr pages unread, using tesseract text` with the page numbers.
+   `ocr pages unread, using the text layer` with the page numbers.
 
    Scanner files skip this step by default. Their text comes from the
    Tesseract layer that step 5 adds anyway. Either input can be switched with
@@ -378,7 +378,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `ANTHROPIC_API_KEY` | — | Required by inputs that call Claude, as for `MISTRAL_API_KEY` |
 | `ANTHROPIC_LLM_MODEL` | `claude-haiku-5-5` | Model for splitting and naming |
 | `ANTHROPIC_OCR_MODEL` | `claude-haiku-5-5` | Model that reads the pages |
-| `ANTHROPIC_EFFORT` | `low` | `low`, `medium` or `high`; `low` is enough for reading, splitting and naming |
+| `ANTHROPIC_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`; `low` is enough for reading, splitting and naming |
 | `ANTHROPIC_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
 | `ANTHROPIC_INFERENCE_GEO` | `global` | `us` keeps processing in the US, at 1.1 times the price; see [Privacy](#privacy) |
 | `ANTHROPIC_API_BASE` | `https://api.anthropic.com/v1` | API endpoint |
@@ -774,7 +774,7 @@ line per row, with no columns.
   100,000-token mark above which Haiku costs more.
 - A page Claude refuses to read, or leaves out of its answer, keeps
   Tesseract's text in the content. The log shows
-  `ocr pages unread, using tesseract text` with the page numbers.
+  `ocr pages unread, using the text layer` with the page numbers.
 - An AI tagger such as Zettelrobbe should see the better text. The content is
   replaced a few seconds after the document appears, and taggers usually poll
   less often. If yours reacts instantly, it may read Tesseract's text first.

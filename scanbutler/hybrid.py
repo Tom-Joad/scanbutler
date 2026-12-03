@@ -521,7 +521,7 @@ def correct(
     stats = MergeStats()
     lines = _text_lines(page)
     if not lines:
-        return _onto_empty(page, missing.get(0, []), stats)
+        return _onto_empty(page, [text for after in sorted(missing) for text in missing[after]], stats)
     boxes = [line.bbox for line in lines]
     pitch = _pitch(boxes)
     right_edge = max(b.right for b in boxes)
@@ -542,7 +542,8 @@ def correct(
             if below - box.top < pitch * 1.5:
                 # No room for a line of its own: the text joins this line, so
                 # it can still be found.
-                new = [_line_of_words(" ".join([text or reading, *extra]), box)]
+                # A line Claude emptied stays out.
+                new = [_line_of_words(" ".join([t for t in (text, *extra) if t]), box)]
             else:
                 new += _gap_lines(extra, box, below, max(box.right, right_edge))
         if new != [line]:
@@ -550,8 +551,11 @@ def correct(
     first = [t for t in (" ".join(t.split()) for t in missing.get(0, [])) if t]
     if first:
         top = boxes[0]
-        # One pitch per line, upwards from the first line Tesseract found.
+        # One pitch per line, upwards from the first line Tesseract found,
+        # but not above the page.
         start = top.top - pitch * (len(first) + 1)
+        if page.bbox is not None:
+            start = max(start, page.bbox.top)
         above = _gap_lines(first, BoundingBox(top.left, start, right_edge, start + top.height), top.top, right_edge)
         swap[id(lines[0])] = above + swap.get(id(lines[0]), [lines[0]])
         stats.lines_added += len(first)

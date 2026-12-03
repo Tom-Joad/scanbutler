@@ -149,18 +149,19 @@ def mistral_page(image_file: Path, folder: Path, ocr=None) -> tuple[dict, str]:
 def claude_page(image_file: Path, folder: Path, numbered: list[str], ask=None) -> tuple[dict, str]:
     """Claude's corrections of Tesseract's lines on one page image; asked once per image.
 
-    The image decides the lines Tesseract finds, so its hash keys the cache.
+    The image decides the lines Tesseract finds, so its hash keys the cache,
+    with a prefix: a Mistral reading of the same image is no answer here.
     Stored with a `markdown` text (the corrected lines) for the API's result.json.
     """
     data = image_file.read_bytes()
-    digest = hashlib.sha256(data).hexdigest()
+    digest = "claude-" + hashlib.sha256(data).hexdigest()
     cached = folder / f"{digest}.json"
     if cached.exists():
         return json.loads(cached.read_text(encoding="utf-8")), digest
     with Image.open(io.BytesIO(data)) as image:
         jpeg = _jpeg(image, CLAUDE_MAX_SIDE)
     answer = (ask or (lambda data, lines: _client().correct_lines(data, lines)))(jpeg, numbered)
-    fixed, missing = corrections(answer)
+    fixed, missing = corrections(answer, len(numbered))
     text = []
     for number in range(len(numbered) + 1):
         if number:
@@ -172,8 +173,11 @@ def claude_page(image_file: Path, folder: Path, numbered: list[str], ask=None) -
     return reading, digest
 
 
-def corrections(answer: dict) -> tuple[dict[int, str], dict[int, list[str]]]:
-    """Claude's answer as {line: text} and {after line: [texts]}; malformed entries are skipped."""
+def corrections(answer: dict, lines: int) -> tuple[dict[int, str], dict[int, list[str]]]:
+    """Claude's answer as {line: text} and {after line: [texts]}; malformed entries are skipped.
+
+    A missed line "after" a number beyond the page's `lines` follows the last line.
+    """
     fixed = {
         item["line"]: str(item.get("text") or "")
         for item in answer.get("lines") or []
@@ -182,7 +186,7 @@ def corrections(answer: dict) -> tuple[dict[int, str], dict[int, list[str]]]:
     missing: dict[int, list[str]] = {}
     for item in answer.get("missing") or []:
         if isinstance(item, dict) and isinstance(item.get("after"), int) and str(item.get("text") or "").strip():
-            missing.setdefault(max(0, item["after"]), []).append(str(item["text"]))
+            missing.setdefault(min(max(0, item["after"]), lines), []).append(str(item["text"]))
     return fixed, missing
 
 
@@ -206,8 +210,9 @@ class HybridOcrEngine(TesseractOcrEngine):
         record_path = folder / f"page-{page_number + 1:04d}.json"
         try:
             if os.environ.get(HYBRID_PROVIDER) == "claude":
-                reading, digest = claude_page(Path(input_file), folder, hybrid.numbered_lines(page))
-                merged, stats = hybrid.correct(page, *corrections(reading))
+                numbered = hybrid.numbered_lines(page)
+                reading, digest = claude_page(Path(input_file), folder, numbered)
+                merged, stats = hybrid.correct(page, *corrections(reading, len(numbered)))
             else:
                 reading, digest = mistral_page(Path(input_file), folder)
                 with Image.open(input_file) as image:
@@ -219,9 +224,10 @@ class HybridOcrEngine(TesseractOcrEngine):
             # the page again (a differently prepared image, so no cache hit):
             # paid again, to fail again. This covers the request and a
             # malformed answer alike. The page keeps Tesseract's reading; the
-            # record tells the caller that Mistral failed.
+            # record tells the caller that the provider failed.
             write_json(record_path, {"page": page_number + 1, "error": f"{type(exc).__name__}: {exc}"[:500]})
-            log.warning("page mistral ocr failed", extra={"page": page_number + 1, "error": str(exc)[:300]})
+            provider = os.environ.get(HYBRID_PROVIDER) or "mistral"
+            log.warning(f"page {provider} ocr failed", extra={"page": page_number + 1, "error": str(exc)[:300]})
             return page, hybrid.text_of(page)
         record = {
             "page": page_number + 1,
@@ -235,7 +241,12 @@ class HybridOcrEngine(TesseractOcrEngine):
         write_json(record_path, record)
         log.info(
             "page merged",
-            extra={"page": page_number + 1, "lines_from_mistral": stats.lines_replaced, "lines_kept": stats.lines_kept},
+            extra={
+                "page": page_number + 1,
+                "provider": os.environ.get(HYBRID_PROVIDER) or "mistral",
+                "lines_from_mistral": stats.lines_replaced,
+                "lines_kept": stats.lines_kept,
+            },
         )
         return merged, hybrid.text_of(merged)
 
