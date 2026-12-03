@@ -324,3 +324,17 @@ def test_a_claude_limit_pauses_only_inputs_that_call_claude(env, monkeypatch):
     # The scanner without naming calls no provider: it is not held up.
     scanner = InboxWatcher(settings, settings.profile("scanner"), backend, threading.Event(), gate=gates)
     assert scanner.gates == [] and scanner._may_start()
+
+
+def test_mistral_for_page_text_or_naming_logs_one_warning(env, monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+    cli.main(["process", "/nonexistent.pdf"])
+    lines = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    warnings = [line for line in lines if line["level"] == "WARNING" and "unsupported" in line["event"]]
+    assert len(warnings) == 1 and "stacks" in warnings[0]["inputs"]
+
+
+def test_claude_logs_no_unsupported_warning(env, capsys):
+    cli.main(["process", "/nonexistent.pdf"])
+    assert "unsupported" not in capsys.readouterr().err

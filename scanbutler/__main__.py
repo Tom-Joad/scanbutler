@@ -226,6 +226,14 @@ def _main(argv: list[str] | None) -> int:
             "providers": provider_summary(settings),
         },
     )
+    unsupported = [p.name for p in settings.profiles if "mistral" in p.providers]
+    if unsupported:
+        # Mistral for page text and naming still works; it is only no longer
+        # tuned or measured. The HTTP API's line correction is not affected.
+        log.warning(
+            "Mistral is unsupported: it works, but is no longer tuned, measured or extended",
+            extra={"inputs": unsupported},
+        )
 
     prepare_tmpdir(settings.work_dir)
     if settings.ocrmypdf_enabled and command != "rebuild":

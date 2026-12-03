@@ -360,9 +360,9 @@ class Settings:
         api_key = os.environ.get("MISTRAL_API_KEY", "").strip()
         anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
         # The provider follows the key that is set. With both, every setting
-        # that picks one has to be explicit (checked below); without any, it
-        # is Mistral, as before Claude was added.
-        default_provider = None if api_key and anthropic_key else "claude" if anthropic_key else "mistral"
+        # that picks one has to be explicit (checked below). Without any key it
+        # is Claude, the supported provider; Mistral only with its key alone.
+        default_provider = None if api_key and anthropic_key else "mistral" if api_key else "claude"
         # Settings left to the default provider while both keys are set.
         undecided: list[str] = []
 

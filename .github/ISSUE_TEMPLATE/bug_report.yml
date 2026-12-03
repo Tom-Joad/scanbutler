@@ -23,6 +23,17 @@ body:
       options: [stacks, scanner, paperless, paperless 2, http api, not input-specific]
     validations:
       required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      description: |
+        Named in the `providers` field of the `starting` line. Mistral for page
+        text and naming is unsupported: reports about it may stay open until
+        someone sends a fix, and get the label `unsupported`.
+      options: [Claude, Mistral, Tesseract only (no API key), not provider-specific]
+    validations:
+      required: true
   - type: textarea
     id: what
     attributes:

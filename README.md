@@ -55,9 +55,9 @@ Under the hood:
 - [ocrmypdf](https://ocrmypdf.readthedocs.io/) with Tesseract adds a fresh,
   invisible text layer, so every output PDF is searchable.
 - A cloud OCR model reads stacks through its provider's batch API, at half
-  the regular price: [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
-  or [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
-  by Anthropic. Its structured text makes splitting more reliable. Scanner
+  the regular price: [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
+  by Anthropic, or [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
+  (unsupported). Its structured text makes splitting more reliable. Scanner
   files are read from the Tesseract layer instead, which costs nothing and
   adds no waiting time.
 - A chat model of the same provider decides where documents begin and names
@@ -66,6 +66,7 @@ Under the hood:
 
 ## Contents
 
+- [Upgrading from the previous major version](#upgrading-from-the-previous-major-version)
 - [Supported architectures and tags](#supported-architectures-and-tags)
 - [System requirements](#system-requirements)
 - [Quick start](#quick-start)
@@ -85,6 +86,27 @@ Under the hood:
 - [Unraid](#unraid)
 - [Development](#development)
 - [Contributing](#contributing)
+
+## Upgrading from the previous major version
+
+Version 2.0.0 makes Claude the documented default. An installation keeps the
+provider its key names; nothing switches on its own.
+
+- **Only `MISTRAL_API_KEY` set:** it keeps working as before. The log shows
+  one `Mistral is unsupported` warning at start. To move to Claude, replace
+  the key with `ANTHROPIC_API_KEY`, and set any of `STACKS_TEXT_SOURCE`,
+  `SCANNER_TEXT_SOURCE`, `PAPERLESS_TEXT_SOURCE`, `PAPERLESS_2_TEXT_SOURCE`,
+  `LLM_PROVIDER` and `API_TEXT_SOURCE` that say `mistral` to `claude`, or
+  remove them. On Unraid, a container made from an older template has
+  `STACKS_TEXT_SOURCE=mistral` in the advanced view.
+- **No key set** (OCR only): nothing changes. If you switch on an input that
+  needs a provider, the error now asks for `ANTHROPIC_API_KEY` instead of
+  `MISTRAL_API_KEY`.
+- **Both keys set:** nothing changes; the settings already say which provider
+  does what.
+
+Work folders read by Mistral stay valid. A `rebuild` after switching to
+Claude reads the pages again with Claude, at Claude's price.
 
 ## Supported architectures and tags
 
@@ -158,14 +180,14 @@ there, as with any linuxserver.io container.
 
 ## Quick start
 
-You need Docker and an API key: from [Mistral](https://console.mistral.ai/)
-or from [Anthropic](https://platform.claude.com/) for Claude. See
-[Choosing a provider](#choosing-a-provider) for the difference.
+You need Docker and an API key from [Anthropic](https://platform.claude.com/)
+for Claude. A [Mistral](https://console.mistral.ai/) key works too, but
+Mistral is unsupported; see [Choosing a provider](#choosing-a-provider).
 
 ```bash
 git clone https://github.com/Tom-Joad/scanbutler.git
 cd scanbutler
-cp .env.example .env        # set MISTRAL_API_KEY or ANTHROPIC_API_KEY, and DATA_PATH, PUID, PGID, TZ if needed
+cp .env.example .env        # set ANTHROPIC_API_KEY, and DATA_PATH, PUID, PGID, TZ if needed
 docker compose up -d --build
 docker compose logs -f
 ```
@@ -359,18 +381,6 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `BATCH_MAX_WAIT_HOURS` | `24` | A job still running after this is cancelled; its chunks are retried directly |
 | `PAUSE_RETRY_MINUTES` | `30` | Probe interval while paused, see [Spending limit](#spending-limit-and-paused-processing) |
 
-**Mistral**
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `MISTRAL_API_KEY` | — | Required by inputs that call Mistral: stacks and named scanner files when Mistral is their provider, a Paperless input with `TEXT_SOURCE=mistral`, the HTTP API with `API_TEXT_SOURCE=mistral`. See [OCR only, without an API key](#ocr-only-without-an-api-key) |
-| `MISTRAL_LLM_MODEL` | `mistral-large-4-0` | Model for splitting and naming |
-| `MISTRAL_REASONING_EFFORT` | `low` for Mistral Large 4, else unset | For reasoning models: `low`, `medium` or `high`. `low` is enough for splitting and naming. Not sent unless set for other models, as Mistral Large 3 rejects it |
-| `MISTRAL_OCR_MODEL` | `mistral-ocr-latest` | OCR model |
-| `MISTRAL_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
-| `MISTRAL_API_BASE` | `https://api.mistral.ai/v1` | API endpoint; see [Privacy](#privacy) for the EU endpoint |
-| `MISTRAL_TIMEOUT` | `300` | Seconds per request |
-
 **Claude**
 
 | Variable | Default | Purpose |
@@ -383,6 +393,18 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `ANTHROPIC_INFERENCE_GEO` | `global` | `us` keeps processing in the US, at 1.1 times the price; see [Privacy](#privacy) |
 | `ANTHROPIC_API_BASE` | `https://api.anthropic.com/v1` | API endpoint |
 | `ANTHROPIC_TIMEOUT` | `300` | Seconds per request |
+
+**Mistral** (unsupported, see [Choosing a provider](#choosing-a-provider))
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `MISTRAL_API_KEY` | — | Required by inputs that call Mistral: stacks and named scanner files when Mistral is their provider, a Paperless input with `TEXT_SOURCE=mistral`, the HTTP API with `API_TEXT_SOURCE=mistral`. See [OCR only, without an API key](#ocr-only-without-an-api-key) |
+| `MISTRAL_LLM_MODEL` | `mistral-large-4-0` | Model for splitting and naming |
+| `MISTRAL_REASONING_EFFORT` | `low` for Mistral Large 4, else unset | For reasoning models: `low`, `medium` or `high`. `low` is enough for splitting and naming. Not sent unless set for other models, as Mistral Large 3 rejects it |
+| `MISTRAL_OCR_MODEL` | `mistral-ocr-latest` | OCR model |
+| `MISTRAL_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
+| `MISTRAL_API_BASE` | `https://api.mistral.ai/v1` | API endpoint; see [Privacy](#privacy) for the EU endpoint |
+| `MISTRAL_TIMEOUT` | `300` | Seconds per request |
 
 **Folders and inputs**
 
@@ -578,12 +600,15 @@ Then set
 ## Choosing a provider
 
 Scanbutler reads pages and asks a chat model through one of two providers:
-Mistral (`MISTRAL_API_KEY`) or Claude by Anthropic (`ANTHROPIC_API_KEY`).
+Claude by Anthropic (`ANTHROPIC_API_KEY`) or Mistral (`MISTRAL_API_KEY`).
 The provider follows the key you set:
 
-- Only `MISTRAL_API_KEY`: Mistral for everything, exactly as in earlier
-  versions.
 - Only `ANTHROPIC_API_KEY`: Claude for everything.
+- Only `MISTRAL_API_KEY`: Mistral for everything, as in earlier versions.
+  The log shows one warning at start that Mistral is unsupported.
+- No key: Tesseract only, see
+  [OCR only, without an API key](#ocr-only-without-an-api-key). An input
+  that needs a provider asks for `ANTHROPIC_API_KEY`.
 - Both keys: say which provider does what. `LLM_PROVIDER` picks the chat
   model, `STACKS_TEXT_SOURCE` and `SCANNER_TEXT_SOURCE` (or
   `PAPERLESS_TEXT_SOURCE`) the OCR of each input, and `API_TEXT_SOURCE` the
@@ -598,6 +623,13 @@ The provider follows the key you set:
 The `starting` log line names the provider of each input, for example
 `"providers": {"stacks": {"text": "claude", "llm": "claude"}, "scanner":
 {"text": "tesseract", "llm": "claude"}}`.
+
+**Mistral (unsupported).** Unsupported: works, but is no longer tuned,
+measured or extended. Fixes come from pull requests. This covers Mistral OCR
+for page text and Mistral's chat model for splitting and naming. Security and
+privacy problems are still fixed (see [SECURITY.md](SECURITY.md)). The HTTP
+API's line correction with Mistral (`API_TEXT_SOURCE=mistral`) is not
+affected.
 
 Each provider keeps its own request rate (`MISTRAL_MAX_RPS`,
 `ANTHROPIC_MAX_RPS`) and its own pause, see

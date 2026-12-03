@@ -38,19 +38,20 @@ def test_scanner_without_naming_needs_no_key(env):
 
 
 @pytest.mark.parametrize(
-    "setup,needed",
+    "setup,key,needed",
     [
-        ({}, "stacks, scanner"),  # defaults: both inputs name documents
-        ({"STACKS_ENABLED": "false"}, "scanner"),
-        ({"SCANNER_NAMING": "off"}, "stacks"),
+        # Without any key, the provider is Claude.
+        ({}, "ANTHROPIC_API_KEY", "stacks, scanner"),  # defaults: both inputs name documents
+        ({"STACKS_ENABLED": "false"}, "ANTHROPIC_API_KEY", "scanner"),
+        ({"SCANNER_NAMING": "off"}, "ANTHROPIC_API_KEY", "stacks"),
         ({"STACKS_ENABLED": "false", "SCANNER_ENABLED": "false", "PAPERLESS_URL": "http://p",
-          "PAPERLESS_TOKEN": "t", "PAPERLESS_TEXT_SOURCE": "mistral"}, "paperless"),
+          "PAPERLESS_TOKEN": "t", "PAPERLESS_TEXT_SOURCE": "mistral"}, "MISTRAL_API_KEY", "paperless"),
     ],
 )
-def test_key_is_required_by_inputs_that_call_mistral(env, setup, needed):
+def test_key_is_required_by_inputs_that_call_a_provider(env, setup, key, needed):
     for name, value in setup.items():
         env.setenv(name, value)
-    with pytest.raises(ConfigError, match=f"MISTRAL_API_KEY is not set; needed by: {needed}$"):
+    with pytest.raises(ConfigError, match=f"{key} is not set; needed by: {needed}$"):
         Settings.from_env()
 
 
