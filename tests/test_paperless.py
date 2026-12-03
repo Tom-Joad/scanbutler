@@ -14,6 +14,7 @@ from scanbutler.pipeline import UPLOAD
 from scanbutler.watcher import InboxWatcher
 
 from .conftest import FakeBackend, make_pdf, make_scan
+from .test_text_layer import sign
 
 
 class FakePaperless:
@@ -22,6 +23,7 @@ class FakePaperless:
         self.uploads: list[tuple[str, list[int]]] = []
         self.contents: list[tuple[int, str]] = []
         self.page_counts: list[int] = []
+        self.bodies: list[bytes] = []
         self.finished = True
 
     def upload(self, pdf, filename, tags):
@@ -29,6 +31,7 @@ class FakePaperless:
             raise PaperlessUnavailable("ConnectError: connection refused")
         self.uploads.append((filename, tags))
         self.page_counts.append(page_count(pdf))
+        self.bodies.append(pdf.read_bytes())
         return f"task-{len(self.uploads)}"
 
     def set_content(self, document_id, content):
@@ -293,6 +296,25 @@ def test_blank_pages_are_not_uploaded(paperless_settings, caplog):
     record = next(r for r in caplog.records if r.getMessage() == "blank pages detected")
     assert record.dropped_pages == "2, 4"  # the only place that names them
     assert page_count(profile.archive / "duplex.pdf") == 4  # the original stays whole
+
+
+def test_signed_pdf_is_uploaded_byte_for_byte(paperless_settings, monkeypatch, caplog):
+    monkeypatch.setenv("PAPERLESS_TEXT_SOURCE", "mistral")
+    settings = replace(Settings.from_env(), blank_max_ink=0.002, ocrmypdf_enabled=True)
+    client = FakePaperless()
+    watcher, profile, backend = watcher_for(settings, client, ["Terms", ""])
+    make_pdf(profile.inbox / "terms.pdf", 2)  # empty pages: unsigned, the upload would fail as all blank
+    sign(profile.inbox / "terms.pdf")
+    original = (profile.inbox / "terms.pdf").read_bytes()
+    caplog.set_level("INFO", logger="scanbutler")
+
+    watcher.poll_once()
+
+    assert client.bodies == [original]  # no text layer, no page left out: the signature stays valid
+    assert backend.jobs  # Mistral still reads it, from a copy
+    assert client.contents == [(42, "Terms")]
+    assert (profile.archive / "terms.pdf").read_bytes() == original
+    assert any(r.getMessage() == "blank pages kept" for r in caplog.records)
 
 
 def test_blank_pages_stay_with_drop_blank_pages_off(paperless_settings):

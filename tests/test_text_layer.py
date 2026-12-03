@@ -225,3 +225,44 @@ def test_other_errors_next_to_inherited_ones_are_not_accepted(tmp_path):
     other = UNDECODABLE.replace("without /DecodeParms", "with unsupported /K")
     assert pdfops.inherited_problems(other, src) is None  # a problem the input doesn't have
     assert pdfops.inherited_problems("Output file: The generated PDF is INVALID\n", src) is None
+
+
+def sign(path, flags=3):
+    """Mark `path` as digitally signed the way ocrmypdf checks it (AcroForm /SigFlags bit 1)."""
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        pdf.Root.AcroForm = pdf.make_indirect(pikepdf.Dictionary(Fields=pikepdf.Array(), SigFlags=flags))
+        pdf.save(path)
+
+
+def test_signed_pdf_is_passed_on_unchanged(tmp_path, monkeypatch, caplog):
+    src = tmp_path / "terms.pdf"
+    make_text_pdf(src, ["General terms and conditions"])
+    sign(src)
+    assert pdfops.is_signed(src)
+    calls = fake_ocrmypdf(monkeypatch, [])
+    caplog.set_level("INFO", logger="scanbutler.pdfops")
+
+    pdfops.make_searchable(src, tmp_path / "out.pdf", "deu+eng", "", chunk_pages=1)
+
+    assert not calls  # ocrmypdf would refuse it with DigitalSignatureError
+    assert (tmp_path / "out.pdf").read_bytes() == src.read_bytes()
+    record = next(r for r in caplog.records if r.getMessage() == "text layer skipped")
+    assert (record.reason, record.has_text) == ("digitally signed", True)
+
+
+def test_signed_pdf_is_ocrd_when_signatures_may_be_invalidated(tmp_path, monkeypatch):
+    src = tmp_path / "terms.pdf"
+    make_text_pdf(src, ["General terms and conditions"])
+    sign(src)
+    calls = fake_ocrmypdf(monkeypatch, [(0, "")])
+
+    pdfops.make_searchable(src, tmp_path / "out.pdf", "deu+eng", "--invalidate-digital-signatures")
+
+    assert len(calls) == 1 and "--invalidate-digital-signatures" in calls[0]
+
+
+def test_unsigned_form_is_not_taken_for_signed(tmp_path):
+    src = tmp_path / "form.pdf"
+    make_text_pdf(src, ["Form"])
+    sign(src, flags=2)  # "append only", without a signature
+    assert not pdfops.is_signed(src)

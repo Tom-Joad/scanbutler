@@ -246,6 +246,12 @@ the same owner as everything else.
      These are born-digital files such as office documents or online bank
      statements. Their text is the original, and re-OCR would discard the
      structure.
+   - **Digitally signed PDFs**: passed on unchanged, without a new text
+     layer, because any change would break the signature. ocrmypdf refuses
+     them anyway. They are born digital and normally carry their own text.
+     A stack that is split, or a scan that is renamed, is written as new
+     PDFs, and those no longer carry the signature. To OCR signed files
+     anyway, add `--invalidate-digital-signatures` to `OCRMYPDF_EXTRA_ARGS`.
    - **Other PDFs that already contain text**, such as scans that carry the
      scanner's own OCR: `--redo-ocr`. An old OCR layer is replaced, while real
      digital text stays as it is. Forcing OCR would turn such pages into
@@ -633,6 +639,10 @@ and tag itself, for example with an AI tagger such as
    by the ink on the page, as for the other inputs. The original in
    `archive/` keeps every page. A file with nothing but blank pages is not
    uploaded; it moves to `failed/`.
+   A digitally signed PDF is uploaded byte for byte, without a text layer
+   and with every page, so its signature stays valid. Paperless keeps such a
+   file as it is and uses its own text. With `PAPERLESS_TEXT_SOURCE=mistral`,
+   Mistral reads a copy of its pages, and the file itself is not changed.
 3. The PDF is uploaded through `POST /api/documents/post_document/`, keeping
    its file name and adding `PAPERLESS_TAGS`, if set.
 4. The container follows Paperless's consumption task until a document has

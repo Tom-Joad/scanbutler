@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import threading
@@ -292,6 +293,22 @@ def is_tagged(path: Path) -> bool:
         return "/StructTreeRoot" in pdf.Root or marked
 
 
+def is_signed(path: Path) -> bool:
+    """Whether the PDF carries a digital signature, by the same test ocrmypdf uses.
+
+    ocrmypdf refuses such a file (DigitalSignatureError): any change to it,
+    a text layer included, would break the signature.
+    """
+    with pikepdf.open(path) as pdf:
+        acroform = pdf.Root.get("/AcroForm")
+        if not isinstance(acroform, pikepdf.Dictionary):
+            return False
+        try:
+            return bool(int(acroform.get("/SigFlags", 0)) & 1)
+        except (TypeError, ValueError):
+            return False
+
+
 def _ocrmypdf_error(returncode: int, stderr: str) -> str:
     """The lines of ocrmypdf's output that say what went wrong."""
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
@@ -347,8 +364,22 @@ def make_searchable(
         pages = page_count(src)
         has_text = any(text.strip() for text in page_texts(src))
         tagged = has_text and is_tagged(src)
+        signed = is_signed(src)
     except Exception:  # noqa: BLE001 - an unreadable file fails in ocrmypdf with a clearer message
-        pages, has_text, tagged = 1, False, False
+        pages, has_text, tagged, signed = 1, False, False, False
+    if signed and "--invalidate-digital-signatures" not in shlex.split(extra_args):
+        # Passed on byte for byte, so the signature stays valid. Such files
+        # are born digital and normally carry their text already; Paperless
+        # also leaves them as they are and uses their own text.
+        log.info("text layer skipped", extra={"file": src.name, "reason": "digitally signed", "has_text": has_text})
+        tmp = dst.with_name(dst.name + ".tmp.pdf")
+        try:
+            shutil.copyfile(src, tmp)
+            tmp.replace(dst)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return
     # Tagged PDFs only get the quick plain mode, and a piece would lose the tags.
     if chunk_pages and pages > chunk_pages and not tagged:
         _searchable_in_chunks(src, dst, languages, extra_args, limits, pages, chunk_pages)

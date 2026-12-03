@@ -571,15 +571,24 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
     # Mistral is paid for a scan of nothing.
     blank: set[int] = set()
     if settings.drop_blank_pages and settings.blank_max_ink > 0:
-        ink = _ink(src, searchable, work)
-        blank = {index for index, page in enumerate(ink) if page.empty(settings.blank_max_ink)}
-        if blank and len(blank) == len(ink):
-            raise RuntimeError("every page of the scan is blank")
-        # No review file here: the log is where the left-out pages are named.
-        log.info(
-            "blank pages detected",
-            extra={"blank": len(blank), "content": len(ink) - len(blank), "dropped_pages": format_pages(list(blank))},
-        )
+        if pdfops.is_signed(searchable):
+            # Uploaded byte for byte: removing a page would break the
+            # signature, and such files are born digital, not scans.
+            log.info("blank pages kept", extra={"source": source, "reason": "digitally signed"})
+        else:
+            ink = _ink(src, searchable, work)
+            blank = {index for index, page in enumerate(ink) if page.empty(settings.blank_max_ink)}
+            if blank and len(blank) == len(ink):
+                raise RuntimeError("every page of the scan is blank")
+            # No review file here: the log is where the left-out pages are named.
+            log.info(
+                "blank pages detected",
+                extra={
+                    "blank": len(blank),
+                    "content": len(ink) - len(blank),
+                    "dropped_pages": format_pages(list(blank)),
+                },
+            )
 
     content = None
     if profile.text_source == "mistral":
