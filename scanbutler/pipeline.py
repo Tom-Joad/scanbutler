@@ -570,7 +570,12 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
     # on, so BLANK_MAX_INK_PERCENT=0 leaves every page in. Checked before
     # Mistral is paid for a scan of nothing.
     blank: set[int] = set()
-    if settings.drop_blank_pages and settings.blank_max_ink > 0:
+    # A signed file is uploaded byte for byte: removing a page would break
+    # its signature, and such files are born digital, not scans.
+    signed = settings.drop_blank_pages and settings.blank_max_ink > 0 and pdfops.is_signed(searchable)
+    if signed:
+        log.info("blank pages kept", extra={"source": source, "reason": "digitally signed"})
+    elif settings.drop_blank_pages and settings.blank_max_ink > 0:
         ink = _ink(src, searchable, work)
         blank = {index for index, page in enumerate(ink) if page.empty(settings.blank_max_ink)}
         if blank and len(blank) == len(ink):

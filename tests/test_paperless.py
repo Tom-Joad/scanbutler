@@ -14,6 +14,7 @@ from scanbutler.pipeline import UPLOAD
 from scanbutler.watcher import InboxWatcher
 
 from .conftest import FakeBackend, make_pdf, make_scan
+from .test_text_layer import sign
 
 
 class FakePaperless:
@@ -293,6 +294,28 @@ def test_blank_pages_are_not_uploaded(paperless_settings, caplog):
     record = next(r for r in caplog.records if r.getMessage() == "blank pages detected")
     assert record.dropped_pages == "2, 4"  # the only place that names them
     assert page_count(profile.archive / "duplex.pdf") == 4  # the original stays whole
+
+
+def test_signed_pdf_is_uploaded_byte_for_byte(paperless_settings, monkeypatch, caplog):
+    monkeypatch.setenv("PAPERLESS_TEXT_SOURCE", "mistral")
+    settings = replace(Settings.from_env(), blank_max_ink=0.002, ocrmypdf_enabled=True)
+    client = FakePaperless()
+    uploaded = []
+    upload = client.upload
+    client.upload = lambda pdf, filename, tags: (uploaded.append(pdf.read_bytes()), upload(pdf, filename, tags))[1]
+    watcher, profile, backend = watcher_for(settings, client, ["Terms", ""])
+    make_pdf(profile.inbox / "terms.pdf", 2)  # empty pages: unsigned, the upload would fail as all blank
+    sign(profile.inbox / "terms.pdf")
+    original = (profile.inbox / "terms.pdf").read_bytes()
+    caplog.set_level("INFO", logger="scanbutler")
+
+    watcher.poll_once()
+
+    assert uploaded == [original]  # no text layer, no page left out: the signature stays valid
+    assert backend.jobs  # Mistral still reads it, from a copy
+    assert client.contents == [(42, "Terms")]
+    assert (profile.archive / "terms.pdf").read_bytes() == original
+    assert any(r.getMessage() == "blank pages kept" for r in caplog.records)
 
 
 def test_blank_pages_stay_with_drop_blank_pages_off(paperless_settings):

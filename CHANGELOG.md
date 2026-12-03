@@ -5,6 +5,18 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Fixed
+- Digitally signed PDFs failed in every input: ocrmypdf refuses them with
+  `DigitalSignatureError`, because a text layer would break the signature.
+  They are now passed on unchanged, without a new text layer. In the
+  Paperless input, no blank page is left out of them either, so Paperless
+  gets the file byte for byte, with a valid signature. Mistral OCR still
+  reads a copy of the pages. A split or renamed output is a new PDF and no
+  longer carries the signature. With `--invalidate-digital-signatures` in
+  `OCRMYPDF_EXTRA_ARGS`, they are OCR'd as before and lose the signature.
+
 ## [1.10.3] - 2026-12-03
 
 ### Changed

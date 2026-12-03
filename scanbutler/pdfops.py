@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import threading
@@ -292,6 +293,22 @@ def is_tagged(path: Path) -> bool:
         return "/StructTreeRoot" in pdf.Root or marked
 
 
+def is_signed(path: Path) -> bool:
+    """Whether the PDF carries a digital signature, by the same test ocrmypdf uses.
+
+    ocrmypdf refuses such a file (DigitalSignatureError): any change to it,
+    a text layer included, would break the signature.
+    """
+    with pikepdf.open(path) as pdf:
+        acroform = pdf.Root.get("/AcroForm")
+        if not isinstance(acroform, pikepdf.Dictionary):
+            return False
+        try:
+            return bool(int(acroform.get("/SigFlags", 0)) & 1)
+        except (TypeError, ValueError):
+            return False
+
+
 def _ocrmypdf_error(returncode: int, stderr: str) -> str:
     """The lines of ocrmypdf's output that say what went wrong."""
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
@@ -343,6 +360,16 @@ def make_searchable(
     each with its own share of the job budget, so priority runs can get in
     between. Finished pieces survive a restart.
     """
+    if "--invalidate-digital-signatures" not in shlex.split(extra_args) and _signed(src):
+        # Passed on byte for byte, so the signature stays valid. Such files
+        # are born digital and normally carry their text already; Paperless
+        # also leaves them as they are and uses their own text.
+        has_text = any(text.strip() for text in page_texts(src))
+        log.info("text layer skipped", extra={"file": src.name, "reason": "digitally signed", "has_text": has_text})
+        tmp = dst.with_name(dst.name + ".tmp.pdf")
+        shutil.copyfile(src, tmp)
+        tmp.replace(dst)
+        return
     try:
         pages = page_count(src)
         has_text = any(text.strip() for text in page_texts(src))
@@ -354,6 +381,13 @@ def make_searchable(
         _searchable_in_chunks(src, dst, languages, extra_args, limits, pages, chunk_pages)
     else:
         _searchable(src, src.name, dst, languages, extra_args, limits, priority, pages, has_text, tagged, env)
+
+
+def _signed(path: Path) -> bool:
+    try:
+        return is_signed(path)
+    except Exception:  # noqa: BLE001 - an unreadable file fails in ocrmypdf with a clearer message
+        return False
 
 
 def _searchable_in_chunks(
