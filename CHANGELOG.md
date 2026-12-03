@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
-## [1.11.0] - Unreleased
+## [1.11.0] - 2026-12-03
 
 ### Added
 - Claude by Anthropic as a second provider, next to Mistral. Set
@@ -863,6 +863,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[1.11.0]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.4...v1.11.0
 [1.10.4]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.3...v1.10.4
 [1.10.3]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.1...v1.10.2
