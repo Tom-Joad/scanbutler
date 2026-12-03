@@ -4,8 +4,8 @@ POST /api/v1/jobs takes a PDF or an image as the request body and answers at onc
 the caller asks for the status, or names a `callback_url` that is told when
 the job is done, and then downloads result.pdf and result.json. Each job
 lives in its own folder under WORK_DIR/api/jobs, so queued jobs survive a
-restart. The text layer comes from Tesseract and Mistral OCR together (see
-hybrid.py), with Mistral's direct API: a caller is waiting.
+restart. The text layer comes from Tesseract, corrected by Mistral OCR or
+Claude (see hybrid.py), with the provider's direct API: a caller is waiting.
 """
 
 import json
@@ -28,7 +28,8 @@ from starlette.concurrency import run_in_threadpool
 from . import __version__, images, logging_setup, pdfops, priority
 from .config import Settings
 from .fileio import write_json
-from .ocr_plugin import HYBRID_DIR, HYBRID_RATE
+from .provider import NAMES
+from .ocr_plugin import HYBRID_DIR, HYBRID_PROVIDER, HYBRID_RATE
 from .tokens import TokensUnreadable, TokenStore
 
 log = logging.getLogger(__name__)
@@ -199,7 +200,11 @@ def public(job: dict) -> dict:
 
 
 def _result_json(job: dict, folder: Path, pdf: Path) -> dict:
-    """Per page: the PDF's text layer, and Mistral's markdown where Mistral read the page."""
+    """Per page: the PDF's text layer, and the provider's markdown where it read the page.
+
+    The folder and the `lines_from_mistral` field keep their names from
+    before Claude was added: callers read the field.
+    """
     mistral = folder / "mistral"
     texts = pdfops.page_texts(pdf)
     pages = []
@@ -217,7 +222,7 @@ def _result_json(job: dict, folder: Path, pdf: Path) -> dict:
 
 
 def mistral_errors(mistral: Path) -> list[tuple[int, str]]:
-    """Pages Mistral couldn't read in this run, from the plugin's page records."""
+    """Pages the provider couldn't read in this run, from the plugin's page records."""
     errors = []
     for record in sorted(mistral.glob("page-*.json")):
         info = json.loads(record.read_text(encoding="utf-8"))
@@ -237,10 +242,12 @@ def process(job: dict, folder: Path, settings: Settings) -> int:
     for record in mistral.glob("page-*.json"):  # from an attempt before a restart
         record.unlink()
     result = folder / "result.pdf"
+    provider = settings.api_provider
     env = {
         **os.environ,
         HYBRID_DIR: str(mistral),
-        HYBRID_RATE: str(settings.work_dir / "api" / "mistral.rate"),
+        HYBRID_PROVIDER: provider,
+        HYBRID_RATE: str(settings.rate_file(provider)),
         # The validated values, not whatever the container's environment holds:
         # an empty MISTRAL_TIMEOUT would crash the plugin on every page, and
         # an untrimmed key would reach the Authorization header as it is.
@@ -249,6 +256,13 @@ def process(job: dict, folder: Path, settings: Settings) -> int:
         "MISTRAL_OCR_MODEL": settings.ocr_model,
         "MISTRAL_TIMEOUT": str(settings.request_timeout),
         "MISTRAL_MAX_RPS": str(settings.max_rps),
+        "ANTHROPIC_API_KEY": settings.anthropic_api_key,
+        "ANTHROPIC_API_BASE": settings.anthropic_api_base,
+        "ANTHROPIC_OCR_MODEL": settings.anthropic_ocr_model,
+        "ANTHROPIC_EFFORT": settings.anthropic_effort,
+        "ANTHROPIC_INFERENCE_GEO": settings.anthropic_inference_geo,
+        "ANTHROPIC_TIMEOUT": str(settings.anthropic_timeout),
+        "ANTHROPIC_MAX_RPS": str(settings.anthropic_max_rps),
     }
     pdfops.make_searchable(
         pdf,
@@ -261,7 +275,8 @@ def process(job: dict, folder: Path, settings: Settings) -> int:
     )
     failed = mistral_errors(mistral)
     if failed:
-        raise RuntimeError(f"Mistral OCR failed on page {failed[0][0]}: {failed[0][1]}")
+        name = NAMES[provider]
+        raise RuntimeError(f"{name} failed on page {failed[0][0]}: {failed[0][1]}")
     data = _result_json(job, folder, result)
     write_json(folder / "result.json", data, ensure_ascii=False)
     return len(data["pages"])

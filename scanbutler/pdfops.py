@@ -13,6 +13,7 @@ import threading
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import pikepdf
 import pypdfium2 as pdfium
@@ -44,7 +45,7 @@ _WORD = re.compile(r"[^\W\d_]{4,}")
 _PDFIUM = threading.Lock()
 
 
-def page_count(path: Path) -> int:
+def page_count(path: Path | BinaryIO) -> int:
     with pikepdf.open(path) as pdf:
         return len(pdf.pages)
 

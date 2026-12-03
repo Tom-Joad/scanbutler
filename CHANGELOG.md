@@ -5,6 +5,36 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [1.11.0] - Unreleased
+
+### Added
+- Claude by Anthropic as a second provider, next to Mistral. Set
+  `ANTHROPIC_API_KEY` instead of `MISTRAL_API_KEY`, and Claude Haiku 5.5
+  reads the pages (through Anthropic's batch API) and splits and names the
+  documents. New settings: `ANTHROPIC_API_KEY`, `ANTHROPIC_LLM_MODEL`,
+  `ANTHROPIC_OCR_MODEL`, `ANTHROPIC_EFFORT`, `ANTHROPIC_MAX_RPS`,
+  `ANTHROPIC_TIMEOUT`, `ANTHROPIC_API_BASE`, `ANTHROPIC_INFERENCE_GEO`,
+  `LLM_PROVIDER` and `API_TEXT_SOURCE`; every `*_TEXT_SOURCE` accepts
+  `claude`.
+- The provider follows the key that is set. With both keys, `LLM_PROVIDER`
+  and the text sources of the enabled inputs must say which provider does
+  what; otherwise the container stops at start with an error naming the
+  settings to set, and processes nothing. The `starting` log line names the provider of each
+  input.
+- `PAPERLESS_TEXT_SOURCE=claude` (and `PAPERLESS_2_TEXT_SOURCE`): Claude's
+  Markdown replaces the document's content in Paperless. A page Claude
+  refuses or leaves out keeps Tesseract's text, with a warning in the log.
+- HTTP API with `API_TEXT_SOURCE=claude`: Claude corrects Tesseract's lines
+  on the page image and adds the lines Tesseract missed; positions stay
+  Tesseract's.
+- README: provider comparison, cost per 1,000 pages for both providers, and
+  where each provider processes and keeps the pages.
+
+### Changed
+- Each provider has its own request rate and its own pause: when one
+  provider refuses the account, only the inputs that use it wait.
+- Existing installations with only `MISTRAL_API_KEY` work exactly as before.
+
 ## [1.10.4] - 2026-12-03
 
 ### Fixed

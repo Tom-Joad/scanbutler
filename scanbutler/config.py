@@ -20,6 +20,17 @@ class ConfigError(RuntimeError):
     """Raised when a required setting is missing or malformed."""
 
 
+class AmbiguousProvider(ConfigError):
+    """Both providers' keys are set and a setting that picks one is missing."""
+
+
+# The cloud services; the settings name them in lower case.
+PROVIDERS = ("mistral", "claude")
+TEXT_SOURCES = (*PROVIDERS, "tesseract")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+INFERENCE_GEOS = ("global", "us")
+
+
 def _str(name: str, default: str) -> str:
     value = os.environ.get(name, "").strip()
     return value or default
@@ -205,13 +216,16 @@ class Profile:
     root: Path
     split: bool
     # Where the text for splitting and naming comes from: "mistral" (Mistral
-    # OCR, paid) or "tesseract" (the text layer ocrmypdf adds anyway, free).
+    # OCR) or "claude" (both paid), or "tesseract" (the text layer ocrmypdf
+    # adds anyway, free).
     text_source: str = "mistral"
     # Hand the result to Paperless-ngx instead of writing it to output/.
     paperless: PaperlessTarget | None = None
     # Name documents after their content. Off (scanner only): the output
     # keeps the input's file name, and no model is asked.
     naming: bool = True
+    # The provider whose chat model splits and names (LLM_PROVIDER).
+    chat: str = "mistral"
 
     @property
     def upload(self) -> bool:
@@ -228,13 +242,14 @@ class Profile:
         return not self.split
 
     @property
-    def uses_mistral(self) -> bool:
-        """Whether files of this input call Mistral (and so obey its pause)."""
+    def providers(self) -> tuple[str, ...]:
+        """The cloud providers files of this input call (and whose pause they obey)."""
         # Stacks and a naming scanner ask the chat model for names; the
-        # Paperless input only calls Mistral when it fetches Mistral OCR.
-        if self.upload:
-            return self.text_source == "mistral"
-        return self.naming
+        # Paperless input only calls one when it fetches its page text.
+        used = [self.text_source] if self.text_source in PROVIDERS else []
+        if not self.upload and self.naming:
+            used.append(self.chat)
+        return tuple(dict.fromkeys(used))
 
     @property
     def inbox(self) -> Path:
@@ -318,6 +333,20 @@ class Settings:
 
     log_level: str
 
+    # Claude (Anthropic), next to the Mistral settings above.
+    anthropic_api_key: str = field(default="", repr=False)
+    anthropic_api_base: str = "https://api.anthropic.com/v1"
+    anthropic_ocr_model: str = "claude-haiku-5-5"
+    anthropic_llm_model: str = "claude-haiku-5-5"
+    anthropic_effort: str = "low"
+    anthropic_timeout: float = 300.0
+    anthropic_max_rps: float = 1.0
+    anthropic_inference_geo: str = "global"
+    # Who splits and names: "mistral" or "claude".
+    llm_provider: str = "mistral"
+    # Who corrects Tesseract's text layer in the HTTP API.
+    api_provider: str = "mistral"
+
     # HTTP API for other programs (api.py); off unless API_ENABLED.
     api_enabled: bool = False
     api_port: int = 8080
@@ -329,6 +358,24 @@ class Settings:
     @classmethod
     def from_env(cls, require_api_key: bool = True) -> "Settings":
         api_key = os.environ.get("MISTRAL_API_KEY", "").strip()
+        anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        # The provider follows the key that is set. With both, every setting
+        # that picks one has to be explicit (checked below); without any, it
+        # is Mistral, as before Claude was added.
+        default_provider = None if api_key and anthropic_key else "claude" if anthropic_key else "mistral"
+        # Settings left to the default provider while both keys are set.
+        undecided: list[str] = []
+
+        def provider_setting(name: str, fallback: str | None, allowed: tuple[str, ...]) -> str:
+            value = os.environ.get(name, "").strip().lower()
+            if not value:
+                if fallback is None:
+                    undecided.append(name)
+                    return PROVIDERS[0]  # placeholder; the settings are refused below
+                value = fallback
+            if value not in allowed:
+                raise ConfigError(f"{name} must be {', '.join(allowed[:-1])} or {allowed[-1]}, got {value!r}")
+            return value
 
         window = _int("BOUNDARY_WINDOW", 12, minimum=3)
         step = _int("BOUNDARY_STEP", max(1, window // 2), minimum=1)
@@ -353,29 +400,41 @@ class Settings:
         # scanner file showed no measurable difference (README > Choosing the
         # text source), so scanner files skip the paid OCR by default. Without
         # ocrmypdf there is no Tesseract layer to read, so fall back to Mistral.
-        scanner_default = "tesseract" if _bool("OCRMYPDF_ENABLED", True) else "mistral"
+        scanner_default = "tesseract" if _bool("OCRMYPDF_ENABLED", True) else default_provider
         scanner_naming = _naming("SCANNER_NAMING")
         if not scanner_naming:
             # Only the Tesseract text layer: the output is the searchable PDF
             # under the scanner's own file name.
             if not _bool("OCRMYPDF_ENABLED", True):
                 raise ConfigError("SCANNER_NAMING=off needs OCRMYPDF_ENABLED=true: the text layer is all it adds")
-            if _str("SCANNER_TEXT_SOURCE", "tesseract").lower() == "mistral":
-                raise ConfigError("SCANNER_TEXT_SOURCE=mistral has no use with SCANNER_NAMING=off")
+            source = _str("SCANNER_TEXT_SOURCE", "tesseract").lower()
+            if source in PROVIDERS:
+                raise ConfigError(f"SCANNER_TEXT_SOURCE={source} has no use with SCANNER_NAMING=off")
             scanner_default = "tesseract"
+        enabled = [
+            (name, split, default_source, naming)
+            for name, split, default_source, naming in (
+                ("stacks", True, default_provider, True),
+                ("scanner", False, scanner_default, scanner_naming),
+            )
+            if _bool(f"{name.upper()}_ENABLED", True)
+        ]
+        # Only asked for when an input names documents.
+        llm_provider = (
+            provider_setting("LLM_PROVIDER", default_provider, PROVIDERS)
+            if any(naming for *_, naming in enabled) or os.environ.get("LLM_PROVIDER", "").strip()
+            else default_provider or PROVIDERS[0]
+        )
         profiles = [
             Profile(
                 name,
                 Path(_str(f"{name.upper()}_DIR", str(data / name))),
                 split,
-                _str(f"{name.upper()}_TEXT_SOURCE", default_source).lower(),
+                provider_setting(f"{name.upper()}_TEXT_SOURCE", default_source, TEXT_SOURCES),
                 naming=naming,
+                chat=llm_provider,
             )
-            for name, split, default_source, naming in (
-                ("stacks", True, "mistral", True),
-                ("scanner", False, scanner_default, scanner_naming),
-            )
-            if _bool(f"{name.upper()}_ENABLED", True)
+            for name, split, default_source, naming in enabled
         ]
         paperless_url = os.environ.get("PAPERLESS_URL", "").strip()
         paperless_token = os.environ.get("PAPERLESS_TOKEN", "").strip()
@@ -404,10 +463,11 @@ class Settings:
                     name,
                     Path(_str(f"{prefix}_DIR", str(data / name))),
                     False,
-                    # mistral: Mistral OCR's text (with tables) replaces the
-                    # document's content in Paperless after upload.
-                    _str(f"{prefix}_TEXT_SOURCE", "tesseract").lower(),
+                    # mistral or claude: the provider's text (with tables)
+                    # replaces the document's content in Paperless after upload.
+                    provider_setting(f"{prefix}_TEXT_SOURCE", "tesseract", TEXT_SOURCES),
                     PaperlessTarget(url, token, tags, f"{prefix}_TOKEN"),
+                    chat=llm_provider,
                 )
             )
         share_tags = _bool("PAPERLESS_SHARE_TAGS", False)
@@ -422,13 +482,10 @@ class Settings:
                 raise ConfigError(f"{name} needs PAPERLESS_URL and PAPERLESS_TOKEN")
         share_minutes = _float("PAPERLESS_SHARE_TAGS_MINUTES", 1.0, above=0)
         for profile in profiles:
-            if profile.text_source not in {"mistral", "tesseract"}:
-                raise ConfigError(
-                    f"{profile.env_prefix}_TEXT_SOURCE must be mistral or tesseract, got {profile.text_source!r}"
-                )
             if profile.text_source == "tesseract" and not profile.upload and not _bool("OCRMYPDF_ENABLED", True):
                 raise ConfigError(f"{profile.env_prefix}_TEXT_SOURCE=tesseract needs OCRMYPDF_ENABLED=true")
         api_enabled = _bool("API_ENABLED", False)
+        api_provider = provider_setting("API_TEXT_SOURCE", default_provider, PROVIDERS) if api_enabled else "mistral"
         # Less than an hour would remove results before a program polling now and then fetches them.
         result_hours = _float("API_RESULT_HOURS", 24.0, minimum=1)
         log_level = _str("LOG_LEVEL", "INFO").upper()
@@ -439,12 +496,26 @@ class Settings:
             raise ConfigError("STACKS_ENABLED and SCANNER_ENABLED are both off")
         if api_enabled and not _bool("OCRMYPDF_ENABLED", True):
             raise ConfigError("API_ENABLED=true needs OCRMYPDF_ENABLED=true: the API returns a searchable PDF")
-        # The key is only needed by inputs that call Mistral: stacks always,
-        # the scanner when it names files, Paperless with TEXT_SOURCE=mistral,
+        if undecided:
+            raise AmbiguousProvider(
+                "MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set, but nothing says which provider to use, so nothing is processed: "
+                f"set {', '.join(undecided)} to mistral or claude"
+            )
+        # A key is only needed by inputs that call its provider: stacks always,
+        # the scanner when it names files, Paperless with a cloud TEXT_SOURCE,
         # and the API, which reads every page with Mistral OCR.
-        needing = [p.name for p in profiles if p.uses_mistral] + (["api"] if api_enabled else [])
-        if require_api_key and needing and not api_key:
-            raise ConfigError(f"MISTRAL_API_KEY is not set; needed by: {', '.join(needing)}")
+        for provider, setting, key in (("mistral", "MISTRAL_API_KEY", api_key), ("claude", "ANTHROPIC_API_KEY", anthropic_key)):
+            needing = [p.name for p in profiles if provider in p.providers]
+            if api_enabled and provider == api_provider:
+                needing.append("api")
+            if require_api_key and needing and not key:
+                raise ConfigError(f"{setting} is not set; needed by: {', '.join(needing)}")
+        effort = _str("ANTHROPIC_EFFORT", "low").lower()
+        if effort not in EFFORTS:
+            raise ConfigError(f"ANTHROPIC_EFFORT must be one of {', '.join(EFFORTS)}, got {effort!r}")
+        geo = _str("ANTHROPIC_INFERENCE_GEO", "global").lower()
+        if geo not in INFERENCE_GEOS:
+            raise ConfigError(f"ANTHROPIC_INFERENCE_GEO must be global or us, got {geo!r}")
         llm_model = _str("MISTRAL_LLM_MODEL", "mistral-large-4-0")
         return cls(
             api_key=api_key,
@@ -510,6 +581,16 @@ class Settings:
             queue_webhook_heartbeat_seconds=_int("QUEUE_WEBHOOK_HEARTBEAT_SECONDS", 300, minimum=10),
             work_retention_days=_retention_days(notes),
             log_level=log_level,
+            anthropic_api_key=anthropic_key,
+            anthropic_api_base=_str("ANTHROPIC_API_BASE", "https://api.anthropic.com/v1").rstrip("/"),
+            anthropic_ocr_model=_str("ANTHROPIC_OCR_MODEL", "claude-haiku-5-5"),
+            anthropic_llm_model=_str("ANTHROPIC_LLM_MODEL", "claude-haiku-5-5"),
+            anthropic_effort=effort,
+            anthropic_timeout=_float("ANTHROPIC_TIMEOUT", 300.0, above=0),
+            anthropic_max_rps=_float("ANTHROPIC_MAX_RPS", 1.0, minimum=0),
+            anthropic_inference_geo=geo,
+            llm_provider=llm_provider,
+            api_provider=api_provider,
             api_enabled=api_enabled,
             api_port=_int("API_PORT", 8080, minimum=1, maximum=65535),
             api_max_upload_mb=_int("API_MAX_UPLOAD_MB", 100, minimum=1),
@@ -529,6 +610,10 @@ class Settings:
             )
             if on
         )
+
+    def rate_file(self, provider: str) -> Path:
+        """The request slots of one provider, shared with the API's OCR processes."""
+        return self.work_dir / "api" / f"{provider}.rate"
 
     def profile(self, name: str) -> Profile:
         for profile in self.profiles:

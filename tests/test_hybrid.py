@@ -191,3 +191,95 @@ def test_stripes_go_in_by_height():
     blocks = hybrid.blocks_from_page({"blocks": [block("text", 100, 500, 900, 600, "nur Mistral")]}, 1000, 1000)
     merged, _ = hybrid.merge(tree, blocks)
     assert hybrid.text_of(merged) == "Rezept\nnur Mistral\nSeite 2\n"
+
+
+# --- Line correction (Claude) ---------------------------------------------------
+
+
+LAST = line(word("Ofen", 100, 600, 180, 640), word("vorheizen", 190, 600, 330, 640))
+
+
+def test_numbered_lines():
+    assert hybrid.numbered_lines(page(PRINTED, SCRIBBLE)) == ["1: Zutaten: 500 g Mehl", "2: Ei@r vcrq;"]
+
+
+def test_correct_replaces_misread_lines_on_their_own_place():
+    merged, stats = hybrid.correct(page(PRINTED, SCRIBBLE), {1: "Zutaten: 500 g Mehl", 2: "Eier verquirlen"}, {})
+    assert hybrid.text_of(merged) == "Zutaten: 500 g Mehl\nEier verquirlen\n"
+    assert (stats.lines_kept, stats.lines_replaced) == (1, 1)
+    replaced = merged.lines[1]
+    assert (replaced.bbox.top, replaced.bbox.bottom) == (300, 350)
+    # The printed line keeps Tesseract's words and their exact boxes.
+    assert merged.lines[0].words[0].bbox == PRINTED.words[0].bbox
+
+
+def test_correct_puts_a_missed_line_into_the_gap_below_its_line():
+    merged, stats = hybrid.correct(page(PRINTED, SCRIBBLE, LAST), {2: "Eier verquirlen"}, {2: ["Zucker unterheben"]})
+    assert hybrid.text_of(merged) == "Zutaten: 500 g Mehl\nEier verquirlen\nZucker unterheben\nOfen vorheizen\n"
+    added = merged.lines[2]
+    assert 350 <= added.bbox.top < 600 and added.bbox.bottom <= 600
+    assert stats.lines_added == 1
+
+
+def test_correct_without_room_joins_the_missed_text_to_its_line():
+    close = line(word("Ofen", 100, 360, 180, 400))
+    merged, _ = hybrid.correct(page(SCRIBBLE, close), {1: "Eier verquirlen"}, {1: ["sofort"]})
+    assert hybrid.text_of(merged) == "Eier verquirlen sofort\nOfen\n"
+
+
+def test_correct_adds_lines_above_the_first_and_drops_empty_ones():
+    merged, stats = hybrid.correct(page(SCRIBBLE, LAST), {1: ""}, {0: ["Rührkuchen"]})
+    assert hybrid.text_of(merged) == "Rührkuchen\nOfen vorheizen\n"
+    assert merged.lines[0].bbox.bottom <= 300
+
+
+def test_correct_puts_lines_on_a_page_tesseract_read_nothing_on():
+    empty = OcrElement(ocr_class=OcrClass.PAGE, bbox=BoundingBox(0, 0, 1000, 1000), children=[])
+    merged, stats = hybrid.correct(empty, {}, {0: ["Rührkuchen", "Ofen vorheizen"]})
+    assert hybrid.text_of(merged) == "Rührkuchen\nOfen vorheizen\n"
+    assert stats.lines_added == 2
+    first, second = merged.lines
+    assert 0 < first.bbox.top < first.bbox.bottom <= second.bbox.top < 1000
+
+
+def test_correct_keeps_lines_above_the_first_on_the_page():
+    near_top = line(word("Ofen", 100, 10, 200, 50), word("vorheizen", 210, 10, 400, 50))
+    merged, _ = hybrid.correct(page(near_top), {}, {0: ["Rührkuchen", "Für 12 Stück"]})
+    assert hybrid.text_of(merged) == "Rührkuchen\nFür 12 Stück\nOfen vorheizen\n"
+    assert all(l.bbox.top >= 0 for l in merged.lines)
+
+
+def test_correct_leaves_an_emptied_line_out_when_a_missed_line_joins_it():
+    tight = line(word("Mehl", 100, 400, 200, 440))
+    merged, _ = hybrid.correct(page(SCRIBBLE, tight), {1: ""}, {1: ["Zucker"]})
+    assert "Ei@r" not in hybrid.text_of(merged) and "Zucker" in hybrid.text_of(merged)
+
+
+def test_correct_unchanged_page_is_returned_as_is():
+    tree = page(PRINTED)
+    assert hybrid.correct(tree, {1: "Zutaten: 500 g Mehl"}, {})[0] is tree
+
+
+def test_claude_page_is_asked_once_per_image(tmp_path):
+    from PIL import Image
+
+    from scanbutler import ocr_plugin
+
+    image = tmp_path / "page.png"
+    Image.new("L", (40, 60), 255).save(image)
+    asked = []
+
+    def ask(jpeg, numbered):
+        asked.append(numbered)
+        assert jpeg[:2] == b"\xff\xd8"
+        return {"lines": [{"line": 1, "text": "Eier verquirlen"}, {"line": "x", "text": "?"}],
+                "missing": [{"after": 1, "text": "Zucker"}, {"after": 1, "text": " "}]}
+
+    reading, _ = ocr_plugin.claude_page(image, tmp_path, ["1: Ei@r vcrq;"], ask=ask)
+    again, _ = ocr_plugin.claude_page(image, tmp_path, ["1: Ei@r vcrq;"], ask=ask)
+
+    assert len(asked) == 1 and again == reading
+    assert reading["markdown"] == "Eier verquirlen\nZucker"
+    assert ocr_plugin.corrections(reading, 1) == ({1: "Eier verquirlen"}, {1: ["Zucker"]})
+    # A line "after" a number beyond the page follows the last line.
+    assert ocr_plugin.corrections({"missing": [{"after": 7, "text": "Salz"}]}, 1) == ({}, {1: ["Salz"]})

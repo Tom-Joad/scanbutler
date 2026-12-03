@@ -5,8 +5,9 @@ import threading
 import httpx
 import pytest
 
-from scanbutler.mistral import MistralClient, MistralError, MistralLimitError, MistralUnavailable, is_limit_response
-from scanbutler.pause import PauseGate, limit_error_in
+from scanbutler.mistral import MistralClient, is_limit_response
+from scanbutler.provider import ApiError as MistralError, ApiLimitError as MistralLimitError, ApiUnavailable as MistralUnavailable
+from scanbutler.pause import PauseGate, PauseGates, limit_error_in
 from scanbutler.watcher import InboxWatcher
 
 from .conftest import FakeBackend, make_pdf
@@ -91,7 +92,7 @@ def test_watcher_pauses_keeps_files_and_resumes_after_probe(settings):
     now = [0.0]
     gate = PauseGate(retry_seconds=1800, clock=lambda: now[0])
     backend = RefusingBackend(texts)
-    watcher = InboxWatcher(settings, scanner, backend, threading.Event(), gate=gate)
+    watcher = InboxWatcher(settings, scanner, backend, threading.Event(), gate=PauseGates.shared(gate))
 
     watcher.poll_once()
 

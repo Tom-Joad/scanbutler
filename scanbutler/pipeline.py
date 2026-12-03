@@ -27,6 +27,7 @@ from .ocr import BatchOptions, Page, run_ocr
 from .pdfops import Ink
 from .paperless import DuplicateFile, PaperlessError, PaperlessUnavailable, duplicate_of, task_document_id, task_message, task_status
 from .plan import Plan, PlannedDocument, format_pages, parse_pages
+from .provider import pick
 
 log = logging.getLogger(__name__)
 
@@ -234,10 +235,10 @@ def _retitle(plan: Plan, work: Path, settings: Settings, backend) -> None:
     if plan.keep_name:
         raise RuntimeError("this file keeps its name (SCANNER_NAMING=off); set the title in plan.json by hand")
     if backend is None:
-        raise RuntimeError("documents without a title need the Mistral API, but no API key is configured")
-    # Mistral OCR chunks are cached already, so this costs no OCR calls.
+        raise RuntimeError("documents without a title need a provider's API, but no API key is configured")
+    # The provider's page text is cached already, so this costs no OCR calls.
     pages = read_text(work / SEARCHABLE, work, settings, backend, plan.text_source)
-    chat = CachedChat(backend, work / LLM_CACHE)
+    chat = CachedChat(pick(backend, settings.llm_provider), work / LLM_CACHE)
     for doc in missing:
         selected = [pages[i] for i in parse_pages(doc.pages, plan.page_count)]
         meta = metadata.describe(selected, chat, settings.title_language, settings.metadata_max_chars)
@@ -331,22 +332,36 @@ def write_review(plan: Plan, work: Path) -> None:
     (work / REVIEW).write_text("\n".join(lines), encoding="utf-8")
 
 
+def _tesseract_pages(work: Path) -> list[Page]:
+    # Free and immediate, but plain text: no tables, no separate running
+    # header/footer. Page markers are still found at the page edges.
+    texts = pdfops.page_texts(work / SEARCHABLE)
+    # Tesseract can't tell a photo or an X-ray from an empty page; both
+    # yield no text. has_images=True leaves the blank decision to the
+    # page's ink coverage alone, so image-only pages are never dropped.
+    return [Page(index=i, markdown=text, header="", footer="", has_images=True) for i, text in enumerate(texts)]
+
+
 def read_text(src: Path, work: Path, settings: Settings, backend, text_source: str) -> list[Page]:
     """Per-page text for splitting and naming, from the configured source."""
     if text_source == "tesseract":
-        # Free and immediate, but plain text: no tables, no separate running
-        # header/footer. Page markers are still found at the page edges.
-        texts = pdfops.page_texts(work / SEARCHABLE)
-        # Tesseract can't tell a photo or an X-ray from an empty page; both
-        # yield no text. has_images=True leaves the blank decision to the
-        # page's ink coverage alone, so image-only pages are never dropped.
-        return [Page(index=i, markdown=text, header="", footer="", has_images=True) for i, text in enumerate(texts)]
+        return _tesseract_pages(work)
     batch = (
         BatchOptions(settings.batch_poll_seconds, settings.batch_max_wait_hours * 3600)
         if settings.ocr_mode == "batch"
         else None
     )
-    return run_ocr(src, work / "ocr", backend, settings.ocr_chunk_pages, settings.ocr_concurrency, batch)
+    # Each provider caches in its own folder ("ocr" is Mistral's, as before):
+    # a changed TEXT_SOURCE must not read the other one's chunks or batch jobs.
+    cache = work / ("ocr" if text_source == "mistral" else f"ocr-{text_source}")
+    pages = run_ocr(src, cache, pick(backend, text_source), settings.ocr_chunk_pages, settings.ocr_concurrency, batch)
+    if any(page.unread for page in pages):
+        # Claude refused or cut off these pages: the text layer (Tesseract's,
+        # or the scan's own with OCRMYPDF_ENABLED=false) is better than none,
+        # and failing the whole file would lose the rest.
+        fallback = _tesseract_pages(work)
+        pages = [fallback[page.index] if page.unread else page for page in pages]
+    return pages
 
 
 def process_stack(src: Path, folder: PurePosixPath, settings: Settings, backend, profile: Profile) -> Path:
@@ -400,7 +415,7 @@ def _process_stack(
         plan.text_source = profile.text_source
         plan.save(plan_path)
     else:
-        chat = CachedChat(backend, work / LLM_CACHE)
+        chat = CachedChat(pick(backend, profile.chat), work / LLM_CACHE)
         plan = build_plan(pages, settings, chat, source, digest, folder, work / DECISIONS, split=profile.split)
         plan.profile = profile.name
         plan.text_source = profile.text_source
@@ -433,7 +448,7 @@ def rebuild(work: Path, settings: Settings, backend) -> list[Path]:
 
 
 def paperless_content(pages: list[Page]) -> str:
-    """Mistral OCR pages as one text for Paperless: Markdown, tables kept, images left out."""
+    """The provider's pages as one text for Paperless: Markdown, tables kept, images left out."""
     blocks = []
     for page in pages:
         parts = [page.header, _IMAGE_REF.sub("", page.markdown), page.footer]
@@ -448,11 +463,11 @@ def process_for_paperless(
 ) -> int | None:
     """Add the Tesseract text layer and hand the file to Paperless-ngx.
 
-    With text_source "mistral", Mistral OCR reads the file before the upload,
-    and its text replaces the document's content in Paperless right after
-    the document is created: tables and layout survive far better than in
-    Tesseract's plain text. The PDF's own text layer stays Tesseract's,
-    because only that one has word positions.
+    With text_source "mistral" or "claude", the provider reads the file
+    before the upload, and its text replaces the document's content in
+    Paperless right after the document is created: tables and layout survive
+    far better than in Tesseract's plain text. The PDF's own text layer stays
+    Tesseract's, because only that one has word positions.
 
     Returns the new Paperless document id. The task id is stored right after
     the upload, so a restart waits for that task instead of uploading the
@@ -568,7 +583,7 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
 
     # Blank pages go by their ink alone: there is no text rule to fall back
     # on, so BLANK_MAX_INK_PERCENT=0 leaves every page in. Checked before
-    # Mistral is paid for a scan of nothing.
+    # the provider is paid for a scan of nothing.
     blank: set[int] = set()
     if settings.drop_blank_pages and settings.blank_max_ink > 0:
         if pdfops.is_signed(searchable):
@@ -591,11 +606,11 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
             )
 
     content = None
-    if profile.text_source == "mistral":
+    if profile.text_source != "tesseract":
         # Fetched before the upload, so the content can be replaced within
         # seconds of the document appearing: before a tagger watching
         # Paperless is likely to read it.
-        pages = read_text(src, work, settings, backend, "mistral")
+        pages = read_text(src, work, settings, backend, profile.text_source)
         content = paperless_content([page for page in pages if page.index not in blank])
 
     state = work / UPLOAD

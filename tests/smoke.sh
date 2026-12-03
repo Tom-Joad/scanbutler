@@ -7,7 +7,9 @@
 # the built-in ones is downloaded (or left out when it can't be), and a scan
 # with fax images pikepdf can't decode still gets its text layer. The API
 # takes an image and returns a searchable PDF, against a fake Mistral in the
-# container (tests/fake_mistral.py); the real Mistral is never called.
+# container (tests/fake_mistral.py) and a fake Claude (tests/fake_claude.py);
+# the real services are never called. Both keys without a chosen provider
+# stop the container.
 # Usage: tests/smoke.sh <image>
 # SMOKE_TESSDATA_URL replaces the tessdata_best download URL, e.g. a local
 # mirror where GitHub isn't reachable.
@@ -79,6 +81,16 @@ echo "== without MISTRAL_API_KEY the container stops with a configuration error"
 docker run -d --name "$NAME" "$IMAGE" >/dev/null
 wait_stopped || fail "the container keeps running without MISTRAL_API_KEY"
 in_log '^ERROR: MISTRAL_API_KEY' || fail "no ERROR message without MISTRAL_API_KEY"
+docker rm -f "$NAME" >/dev/null
+
+echo "== both keys and no provider chosen: the container stops with a configuration error"
+docker run -d --name "$NAME" -e MISTRAL_API_KEY="$SECRET" -e ANTHROPIC_API_KEY="$SECRET-claude" "$IMAGE" >/dev/null
+wait_stopped || fail "the container keeps running with both keys and no provider chosen"
+# The init step's settings check warns and stops the container; the error
+# names the settings to set.
+in_log '^WARNING: provider not chosen, nothing is processed' || fail "no WARNING with both keys"
+in_log '^ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set.*nothing is processed.*LLM_PROVIDER' \
+    || fail "no ERROR naming LLM_PROVIDER with both keys"
 docker rm -f "$NAME" >/dev/null
 
 echo "== OCR only: no key needed with the stacks off and SCANNER_NAMING=off"
@@ -238,6 +250,24 @@ docker exec "$NAME" sh -c 'rm -f /tmp/fake-mistral-calls; touch /tmp/fake-mistra
 text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" refused 2>&1) || fail "refused round trip: $text"
 calls=$(docker exec "$NAME" sh -c 'wc -l < /tmp/fake-mistral-calls')
 [[ $calls == 1 ]] || fail "Mistral was asked $calls times for one refused page"
+
+echo "== the API with Claude: Tesseract's lines corrected, a missing line added"
+docker rm -f "$NAME" >/dev/null
+CLAUDE_SECRET=smoke-test-anthropic-key-$$
+docker run -d --name "$NAME" -e PUID="$PUID" -e PGID="$PGID" -e API_ENABLED=true -e ANTHROPIC_API_KEY="$CLAUDE_SECRET" \
+    -e ANTHROPIC_API_BASE=http://127.0.0.1:8998/v1 -e STACKS_ENABLED=false -e SCANNER_ENABLED=false \
+    -e OCRMYPDF_LANGUAGES=deu -v "$TESTS:/tests:ro" "$IMAGE" >/dev/null
+docker exec -d "$NAME" python3 /tests/fake_claude.py
+for _ in $(seq 60); do in_log '"event":"api listening"' && break; sleep 1; done
+in_log '"api":\{"text":"tesseract\+claude"\}' || fail "the starting line doesn't name Claude for the API"
+token=$(docker exec "$NAME" scanbutler token add smoke) || fail "token add failed"
+text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" 2>&1) || fail "api round trip with Claude: $text"
+grep -q "Zimtschnecken" <<<"$text" || fail "the result's text layer lacks Claude's line: $text"
+if in_log "$CLAUDE_SECRET"; then fail "the Anthropic key is in the log"; fi
+docker exec "$NAME" sh -c 'rm -f /tmp/fake-claude-calls; touch /tmp/fake-claude-refuse'
+text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" refused 2>&1) || fail "refused round trip with Claude: $text"
+calls=$(docker exec "$NAME" sh -c 'wc -l < /tmp/fake-claude-calls')
+[[ $calls == 1 ]] || fail "Claude was asked $calls times for one refused page"
 
 echo "== a taken API port stops the service instead of leaving it half running"
 docker rm -f "$NAME" >/dev/null

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from .config import Profile
-from .pause import PauseGate
+from .pause import PauseGates
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ class QueueReporter:
     check_seconds: float = 10.0
     heartbeat_seconds: float = 300.0
     timeout: float = 10.0
-    gate: PauseGate | None = None
+    gate: PauseGates | None = None
     _processing: dict[str, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _last_sent: dict | None = None

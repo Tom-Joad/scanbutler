@@ -44,7 +44,12 @@ if [[ -z ${LSIO_NON_ROOT_USER} ]]; then
 else
     check=(python3 -m scanbutler check-config)
 fi
-if ! reason=$(HOME=/config "${check[@]}" 2>&1); then
+# Exit code 3: both API keys are set and nothing says which provider to use.
+if reason=$(HOME=/config "${check[@]}" 2>&1); then status=0; else status=$?; fi
+if [[ ${status} != 0 ]]; then
+    if [[ ${status} == 3 ]]; then
+        echo "WARNING: provider not chosen, nothing is processed"
+    fi
     echo "ERROR: ${reason}"
     exit 1
 fi

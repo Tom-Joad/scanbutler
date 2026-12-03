@@ -12,32 +12,58 @@ import traceback
 from pathlib import Path, PurePosixPath
 
 from . import __version__, languages, logging_setup, pdfops
-from .config import ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
+from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
+from .claude import ClaudeClient
 from .mistral import MistralClient
 from .paperless import client_for
 from .pipeline import mark_archived, process_for_paperless, process_stack, rebuild, sha256
+from .provider import Providers
 from .tokens import TokenError, TokenStore
 from .watcher import run_all
 
 log = logging.getLogger("scanbutler")
 
 
-def _client(settings: Settings) -> MistralClient:
-    return MistralClient(
-        settings.api_key,
-        settings.api_base,
-        settings.ocr_model,
-        settings.llm_model,
-        settings.request_timeout,
-        max_rps=settings.max_rps,
-        reasoning_effort=settings.reasoning_effort,
-        rate_file=rate_file(settings) if settings.api_enabled else None,
-    )
+def _clients(settings: Settings) -> Providers:
+    """A client for each provider whose key is set."""
+    clients = Providers()
+    if settings.api_key:
+        clients["mistral"] = MistralClient(
+            settings.api_key,
+            settings.api_base,
+            settings.ocr_model,
+            settings.llm_model,
+            settings.request_timeout,
+            max_rps=settings.max_rps,
+            reasoning_effort=settings.reasoning_effort,
+            rate_file=settings.rate_file("mistral") if settings.api_enabled else None,
+        )
+    if settings.anthropic_api_key:
+        clients["claude"] = ClaudeClient(
+            settings.anthropic_api_key,
+            settings.anthropic_api_base,
+            settings.anthropic_ocr_model,
+            settings.anthropic_llm_model,
+            settings.anthropic_timeout,
+            max_rps=settings.anthropic_max_rps,
+            effort=settings.anthropic_effort,
+            inference_geo=settings.anthropic_inference_geo,
+            rate_file=settings.rate_file("claude") if settings.api_enabled else None,
+        )
+    return clients
 
 
-def rate_file(settings: Settings) -> Path:
-    """The request slots shared with the API's OCR processes."""
-    return settings.work_dir / "api" / "mistral.rate"
+def provider_summary(settings: Settings) -> dict:
+    """Which provider each input calls, for the `starting` line."""
+    summary: dict = {}
+    for profile in settings.profiles:
+        entry = {"text": profile.text_source}
+        if not profile.upload and profile.naming:
+            entry["llm"] = profile.chat
+        summary[profile.name] = entry
+    if settings.api_enabled:
+        summary["api"] = {"text": f"tesseract+{settings.api_provider}"}
+    return summary
 
 
 def prepare_tmpdir(work_dir: Path) -> None:
@@ -80,7 +106,7 @@ def prepare_languages(settings: Settings) -> Settings:
     return dataclasses.replace(settings, ocrmypdf_languages="+".join(ready.languages))
 
 
-def _process_one(args: argparse.Namespace, settings: Settings, client: MistralClient) -> None:
+def _process_one(args: argparse.Namespace, settings: Settings, client: Providers) -> None:
     profile = settings.profile(args.profile)
     if profile.upload:
         paperless = client_for(profile.paperless)
@@ -163,6 +189,9 @@ def _main(argv: list[str] | None) -> int:
     if command == "check-config":
         try:
             Settings.from_env()
+        except AmbiguousProvider as exc:
+            print(exc, file=sys.stderr)
+            return 3  # the init step adds a WARNING: nothing is processed
         except ConfigError as exc:
             print(exc, file=sys.stderr)
             return 2
@@ -173,6 +202,8 @@ def _main(argv: list[str] | None) -> int:
     except ConfigError as exc:
         # A JSON line like every other; LOG_LEVEL itself may be what's wrong.
         logging_setup.configure("INFO", stream)
+        if isinstance(exc, AmbiguousProvider):
+            log.warning("provider not chosen, nothing is processed", extra={"reason": str(exc)})
         log.error("config_invalid", extra={"reason": str(exc)})
         return 2
     logging_setup.configure(settings.log_level, stream)
@@ -192,6 +223,7 @@ def _main(argv: list[str] | None) -> int:
             "work_retention_days": settings.work_retention_days,
             "paperless_share": list(settings.paperless_share_kinds),
             "api": settings.api_port if settings.api_enabled else False,
+            "providers": provider_summary(settings),
         },
     )
 
@@ -203,13 +235,16 @@ def _main(argv: list[str] | None) -> int:
         work = Path(args.work_dir)
         if not work.is_absolute():
             work = settings.work_dir / work
-        backend = _client(settings) if settings.api_key else None
-        files = rebuild(work, settings, backend)
+        backend = _clients(settings)
+        try:
+            files = rebuild(work, settings, backend or None)
+        finally:
+            backend.close()
         for path in files:
             print(path)
         return 0
 
-    client = _client(settings)
+    client = _clients(settings)
     try:
         if command == "process":
             with logging_setup.working_on((PurePosixPath(args.folder) / args.pdf.name).as_posix()):

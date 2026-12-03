@@ -89,8 +89,8 @@ def test_a_file_that_is_processed_in_time_is_not_named(stable_settings, clock, c
 
 def test_an_empty_probe_does_not_end_a_pause(stable_settings, clock):
     watcher, profile = scanner_watcher(stable_settings)
-    watcher.gate.pause("spending limit reached")
-    watcher.gate._next_probe = 0  # probe allowed now
+    watcher.gates[0].pause("spending limit reached")
+    watcher.gates[0]._next_probe = 0  # probe allowed now
     (profile.inbox / "scan.pdf").write_bytes(b"")
 
     watcher.poll_once()
@@ -98,5 +98,5 @@ def test_an_empty_probe_does_not_end_a_pause(stable_settings, clock):
     watcher.poll_once()
 
     assert (profile.failed / "scan.pdf.error.txt").exists()
-    assert watcher.gate.paused  # nothing was learned about Mistral
-    assert watcher.gate.may_process()  # and the next file may probe
+    assert watcher.gates[0].paused  # nothing was learned about Mistral
+    assert watcher.gates[0].may_process()  # and the next file may probe

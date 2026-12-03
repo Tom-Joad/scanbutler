@@ -453,3 +453,123 @@ def _copy(node: OcrElement, children: list[OcrElement]) -> OcrElement:
 def text_of(page: OcrElement) -> str:
     """The page's text, one line per line, for ocrmypdf's text sidecar."""
     return "\n".join(" ".join(w.text for w in line.words if w.text) for line in page.lines) + "\n"
+
+
+# --- Line correction (Claude) -------------------------------------------------
+#
+# Claude gives no coordinates. It gets the page image and Tesseract's lines,
+# numbered, and returns the corrected text per line number plus lines
+# Tesseract missed, each "after line N". Positions stay Tesseract's; a
+# missed line goes into the gap below line N, as for Mistral's text above.
+
+
+def _text_lines(page: OcrElement) -> list[OcrElement]:
+    return [line for line in page.lines if line.bbox is not None and any(w.text for w in line.words)]
+
+
+def numbered_lines(page: OcrElement) -> list[str]:
+    """Tesseract's lines as Claude gets them: "N: text", N from 1."""
+    return [f"{number}: {' '.join(w.text for w in line.words if w.text)}" for number, line in enumerate(_text_lines(page), start=1)]
+
+
+def _gap_lines(texts: list[str], box: BoundingBox, below: float, right: float) -> list[OcrElement]:
+    """Lines Tesseract missed, spread evenly over the gap from `box` down to `below`."""
+    step = (below - box.top) / (len(texts) + 1)
+    lines = []
+    for slot, text in enumerate(texts, start=1):
+        top = box.top + slot * step
+        bottom = min(top + box.height, below)
+        if bottom <= top:
+            bottom = top + max(1.0, step / 2)
+        lines.append(_line_of_words(text, BoundingBox(box.left, top, right, bottom)))
+    return lines
+
+
+def _onto_empty(page: OcrElement, texts: list[str], stats: MergeStats) -> tuple[OcrElement, MergeStats]:
+    """Claude's lines on a page Tesseract read nothing on, one under the other from the top.
+
+    Without any line to go by, the positions are a guess: a usual line
+    height, inside the page's margins. Search still finds the words.
+    """
+    texts = [t for t in (" ".join(t.split()) for t in texts) if t]
+    if not texts or page.bbox is None:
+        return page, stats
+    box = page.bbox
+    height = box.height / 40
+    pitch = min(height * 1.6, box.height * 0.84 / len(texts))
+    left, right, top = box.left + box.width * 0.08, box.right - box.width * 0.08, box.top + box.height * 0.08
+    new = [
+        _line_of_words(text, BoundingBox(left, top + i * pitch, right, top + i * pitch + min(height, pitch)))
+        for i, text in enumerate(texts)
+    ]
+    stats.lines_added += len(new)
+    para = OcrElement(ocr_class=OcrClass.PARAGRAPH, bbox=_union([line.bbox for line in new]), children=new)
+    return _copy(page, [*page.children, para]), stats
+
+
+def correct(
+    page: OcrElement, fixed: dict[int, str], missing: dict[int, list[str]], keep_ratio: float = KEEP_RATIO
+) -> tuple[OcrElement, MergeStats]:
+    """`page` (Tesseract) with each line Claude read differently replaced, and its missed lines added.
+
+    `fixed` maps a line number (from 1, as in numbered_lines) to Claude's
+    text of that line; an empty text drops the line (a stain read as
+    letters). `missing` maps a line number to lines that follow it; 0 is
+    above the first line. New lines take the place of the old ones in the
+    page tree, so the text stays in reading order.
+    """
+    stats = MergeStats()
+    lines = _text_lines(page)
+    if not lines:
+        return _onto_empty(page, [text for after in sorted(missing) for text in missing[after]], stats)
+    boxes = [line.bbox for line in lines]
+    pitch = _pitch(boxes)
+    right_edge = max(b.right for b in boxes)
+    swap: dict[int, list[OcrElement]] = {}
+    for number, (line, box) in enumerate(zip(lines, boxes), start=1):
+        reading = " ".join(w.text for w in line.words if w.text)
+        text = " ".join(fixed.get(number, reading).split())
+        keep = bool(text) and agreement(reading, text) >= keep_ratio
+        if keep:
+            stats.lines_kept += 1
+        elif text:
+            stats.lines_replaced += 1
+        new = [line] if keep else [_line_of_words(text, box)] if text else []
+        extra = [t for t in (" ".join(t.split()) for t in missing.get(number, [])) if t]
+        if extra:
+            stats.lines_added += len(extra)
+            below = boxes[number].top if number < len(boxes) else box.bottom + pitch * (len(extra) + 1)
+            if below - box.top < pitch * 1.5:
+                # No room for a line of its own: the text joins this line, so
+                # it can still be found.
+                # A line Claude emptied stays out.
+                new = [_line_of_words(" ".join([t for t in (text, *extra) if t]), box)]
+            else:
+                new += _gap_lines(extra, box, below, max(box.right, right_edge))
+        if new != [line]:
+            swap[id(line)] = new
+    first = [t for t in (" ".join(t.split()) for t in missing.get(0, [])) if t]
+    if first:
+        top = boxes[0]
+        # One pitch per line, upwards from the first line Tesseract found,
+        # but not above the page.
+        start = top.top - pitch * (len(first) + 1)
+        if page.bbox is not None:
+            start = max(start, page.bbox.top)
+        above = _gap_lines(first, BoundingBox(top.left, start, right_edge, start + top.height), top.top, right_edge)
+        swap[id(lines[0])] = above + swap.get(id(lines[0]), [lines[0]])
+        stats.lines_added += len(first)
+    if not swap:
+        return page, stats
+
+    def rebuilt(node: OcrElement) -> list[OcrElement]:
+        if id(node) in swap:
+            return swap[id(node)]
+        if not node.children:
+            return [node]
+        children = [new for child in node.children for new in rebuilt(child)]
+        if not children and node.ocr_class != OcrClass.PAGE:
+            return []  # every line of it dropped
+        return [_copy(node, children)]
+
+    return rebuilt(page)[0], stats
