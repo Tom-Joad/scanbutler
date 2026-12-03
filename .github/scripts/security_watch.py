@@ -902,6 +902,30 @@ def new_changelog(text, lines, repo, updates=()):
     return text, old, new, body.strip()
 
 
+RELEASE_LINE = re.compile(r"^`([^`]+)` (\S+)(?: \((.+)\))?$")
+
+
+def merge_release_lines(lines):
+    """One line per package: the newest version with every advisory ID
+    (CVE, GHSA, Debian TEMP-…). Two open
+    findings for one package (an older update still open next to a newer
+    one) listed the package twice with different versions (ha-addon 1.2.5)."""
+    by_pkg, other = {}, []
+    for line in lines:
+        m = RELEASE_LINE.match(line)
+        if not m:
+            other.append(line)
+            continue
+        ver, cves = by_pkg.get(m.group(1), (m.group(2), set()))
+        if deb_cmp(m.group(2), ver) > 0:
+            ver = m.group(2)
+        ids = {x.strip() for x in (m.group(3) or "").split(",") if x.strip()}
+        by_pkg[m.group(1)] = (ver, cves | ids)
+    merged = [f"`{pkg}` {ver}" + (f" ({', '.join(sorted(cves))})" if cves else "")
+              for pkg, (ver, cves) in by_pkg.items()]
+    return sorted(merged + other)
+
+
 def bump_version_files(old, new):
     for path in VERSION_FILES:
         text = open(path).read()
@@ -936,7 +960,7 @@ def release_pr(items):
         print("Release pull request already open.")
         return
     text = open(CHANGELOG).read()
-    lines = sorted({i["line"] for i in items})
+    lines = merge_release_lines({i["line"] for i in items})
     updates = dependency_updates(text)
     if not lines:
         if not (unreleased_body(text) or updates):
