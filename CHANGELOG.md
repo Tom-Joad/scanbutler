@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2026-12-03
 
 ### Changed
 - Claude is the documented default provider. The README, `.env.example`
@@ -879,6 +879,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.0.0]: https://github.com/Tom-Joad/scanbutler/compare/v1.11.0...v2.0.0
 [1.11.0]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.4...v1.11.0
 [1.10.4]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.3...v1.10.4
 [1.10.3]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.2...v1.10.3
