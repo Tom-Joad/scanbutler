@@ -19,6 +19,8 @@ env:
   # Spelled out rather than derived from github.repository_owner: container
   # registries reject upper case in an image name, and the owner has it.
   IMAGE: ghcr.io/tom-joad/scanbutler
+  # No update pings from pip (no telemetry from CI).
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 # Actions are pinned to commit SHAs, not tags: a tag is mutable, so `@v7`
 # means "whatever that repo points it at today" — which is a straight path
@@ -135,6 +137,10 @@ jobs:
 
       - name: Scan the built image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # Otherwise every scan asks check.trivy.dev, with an identifier.
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
         with:
           image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           format: table

@@ -17,6 +17,9 @@ env:
   # Same values as in security-watch.yml.
   CHANGELOG: CHANGELOG.md
   TAG_PREFIX: v
+  # No telemetry from gh.
+  GH_TELEMETRY: "false"
+  GH_NO_UPDATE_NOTIFIER: "1"
 
 jobs:
   release:

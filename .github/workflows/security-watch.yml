@@ -27,6 +27,12 @@ env:
   CHANGELOG: CHANGELOG.md
   VERSION_FILES: "scanbutler/__init__.py"
   TAG_PREFIX: v
+  # No telemetry: gh reports to GitHub and Trivy asks check.trivy.dev unless
+  # switched off.
+  GH_TELEMETRY: "false"
+  GH_NO_UPDATE_NOTIFIER: "1"
+  TRIVY_DISABLE_TELEMETRY: "true"
+  TRIVY_SKIP_VERSION_CHECK: "true"
 
 jobs:
   watch:
