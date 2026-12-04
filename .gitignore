@@ -1,4 +1,4 @@
-# Local configuration: holds the Mistral API key and other tokens
+# Local configuration: holds the API keys and other tokens
 .env
 .env.*
 !.env.example

@@ -14,7 +14,7 @@
     Turns scanned paper into searchable PDFs, one per document, named by topic and date. The
     Stacks input splits large scans (hundreds of pages, no separator sheets) into documents by
     content. The Scanner input takes files from a document scanner, one document per file, and
-    gives them the same OCR and naming. Uses Claude (Anthropic) for OCR (batch API) and naming, or Mistral (not tested by the maintainer);
+    gives them the same OCR and naming. Uses Claude (Anthropic) for OCR (batch API) and naming, or Mistral;
     the text layer comes from a fresh Tesseract pass. No web UI: progress is in the container
     log, and a review.md per stack in the Work folder lists uncertain splits. An optional third
     input only adds the text layer and uploads to Paperless-ngx. Optionally reports the queue to
@@ -32,7 +32,7 @@
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group for new files (users)" Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="UMASK" Target="UMASK" Default="002" Mode="" Description="002: new files are writable for the users group, e.g. over SMB" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="ANTHROPIC_API_KEY" Target="ANTHROPIC_API_KEY" Default="" Mode="" Description="Claude API key (Anthropic). Not needed when the stacks are off and SCANNER_NAMING is off (OCR only). With both keys, set LLM_PROVIDER and the TEXT_SOURCE settings" Type="Variable" Display="always" Required="false" Mask="true"/>
-  <Config Name="MISTRAL_API_KEY" Target="MISTRAL_API_KEY" Default="" Mode="" Description="Mistral API key, instead of ANTHROPIC_API_KEY (not tested by the maintainer). Not needed when the stacks are off and SCANNER_NAMING is off (OCR only)" Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="MISTRAL_API_KEY" Target="MISTRAL_API_KEY" Default="" Mode="" Description="Mistral API key, instead of ANTHROPIC_API_KEY. Not needed when the stacks are off and SCANNER_NAMING is off (OCR only)" Type="Variable" Display="advanced" Required="false" Mask="true"/>
   <Config Name="MISTRAL_LLM_MODEL" Target="MISTRAL_LLM_MODEL" Default="mistral-large-4-0" Mode="" Description="Model for splitting and naming" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="MISTRAL_REASONING_EFFORT" Target="MISTRAL_REASONING_EFFORT" Default="" Mode="" Description="For reasoning models: low, medium or high. Empty: low for mistral-large-4-0, not sent for other models (Mistral Large 3 rejects it)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="MISTRAL_MAX_RPS" Target="MISTRAL_MAX_RPS" Default="1" Mode="" Description="Requests per second, slightly below your account's limit for MISTRAL_LLM_MODEL (Mistral console: API &gt; Limits)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
@@ -49,7 +49,7 @@
   <Config Name="OCRMYPDF_JOBS" Target="OCRMYPDF_JOBS" Default="auto" Mode="" Description="Parallel OCR pages. auto: as many as the container's memory allows (--memory in Extra Parameters), at most one per CPU the container may use. Scanner and Paperless files go ahead of stacks" Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="PAPERLESS_URL" Target="PAPERLESS_URL" Default="" Mode="" Description="Optional: Paperless-ngx base URL, e.g. http://NAS-IP:8000. Enables the Paperless input." Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="PAPERLESS_TOKEN" Target="PAPERLESS_TOKEN" Default="" Mode="" Description="API token of the Paperless user that should own the uploaded documents" Type="Variable" Display="always" Required="false" Mask="true"/>
-  <Config Name="PAPERLESS_TEXT_SOURCE" Target="PAPERLESS_TEXT_SOURCE" Default="tesseract" Mode="" Description="tesseract: Paperless content from the text layer (free). mistral or claude: content replaced with that provider's OCR text, tables kept (about $1 or $0.35 per 1,000 pages)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="PAPERLESS_TEXT_SOURCE" Target="PAPERLESS_TEXT_SOURCE" Default="tesseract" Mode="" Description="tesseract: Paperless content from the text layer (free). mistral or claude: content replaced with that provider's OCR text, tables kept (about $1 or $0.35 per 1,000 pages, prices as of 2026-12-03)." Type="Variable" Display="always" Required="false" Mask="false"/>
   <Config Name="PAPERLESS_TAGS" Target="PAPERLESS_TAGS" Default="" Mode="" Description="Optional: comma-separated Paperless tag ids to add on upload, e.g. 3,7" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="PAPERLESS_2_TOKEN" Target="PAPERLESS_2_TOKEN" Default="" Mode="" Description="Optional: API token of a second Paperless user. Enables the second input (Paperless 2 path); its uploads belong to that user" Type="Variable" Display="advanced" Required="false" Mask="true"/>
   <Config Name="PAPERLESS_2_URL" Target="PAPERLESS_2_URL" Default="" Mode="" Description="Optional: Paperless URL for the second input. Empty: same as PAPERLESS_URL" Type="Variable" Display="advanced" Required="false" Mask="false"/>

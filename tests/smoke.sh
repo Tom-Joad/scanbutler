@@ -267,6 +267,9 @@ token=$(docker exec "$NAME" scanbutler token add smoke) || fail "token add faile
 text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" 2>&1) || fail "api round trip with Claude: $text"
 grep -q "Zimtschnecken" <<<"$text" || fail "the result's text layer lacks Claude's line: $text"
 if in_log "$CLAUDE_SECRET"; then fail "the Anthropic key is in the log"; fi
+if docker exec "$NAME" grep -rqs "$CLAUDE_SECRET" /config /data /tmp /app; then
+    fail "the Anthropic key was written to a file"
+fi
 docker exec "$NAME" sh -c 'rm -f /tmp/fake-claude-calls; touch /tmp/fake-claude-refuse'
 text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" refused 2>&1) || fail "refused round trip with Claude: $text"
 calls=$(docker exec "$NAME" sh -c 'wc -l < /tmp/fake-claude-calls')
