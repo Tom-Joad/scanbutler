@@ -229,8 +229,14 @@ def _main(argv: list[str] | None) -> int:
     # A rejected key or an unknown model would fail every file alike: stop
     # (exit code 2, like a wrong setting; the service's finish script then
     # stops the container) instead of moving file after file aside.
-    if command == "run" and not keycheck.check(settings):
-        return 2
+    if command == "run":
+        clients = _clients(settings)
+        try:
+            ok = keycheck.check(settings, clients)
+        finally:
+            clients.close()
+        if not ok:
+            return 2
     prepare_tmpdir(settings.work_dir)
     if settings.ocrmypdf_enabled and command != "rebuild":
         settings = prepare_languages(settings)

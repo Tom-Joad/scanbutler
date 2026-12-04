@@ -19,24 +19,33 @@ def no_wait(monkeypatch):
     monkeypatch.setattr(keycheck.time, "sleep", lambda _: None)
 
 
-def claude_settings(monkeypatch, tmp_path, **env) -> Settings:
-    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+def make_settings(monkeypatch, tmp_path, provider="claude", **env) -> Settings:
+    used, other = ("ANTHROPIC_API_KEY", "MISTRAL_API_KEY") if provider == "claude" else ("MISTRAL_API_KEY", "ANTHROPIC_API_KEY")
+    monkeypatch.delenv(other, raising=False)
+    monkeypatch.setenv(used, KEY)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("WORK_DIR", str(tmp_path / "work"))
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     return Settings.from_env()
+
+
+def claude_settings(monkeypatch, tmp_path, **env) -> Settings:
+    return make_settings(monkeypatch, tmp_path, "claude", **env)
 
 
 def mistral_settings(monkeypatch, tmp_path, **env) -> Settings:
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setenv("MISTRAL_API_KEY", KEY)
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("WORK_DIR", str(tmp_path / "work"))
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    return Settings.from_env()
+    return make_settings(monkeypatch, tmp_path, "mistral", **env)
+
+
+def clients(settings, handler):
+    """The service's own clients, talking to `handler` instead of the network."""
+    built = cli._clients(settings)
+    for client in built.values():
+        http = client._http
+        client._http = httpx.Client(base_url=http.base_url, headers=http.headers, transport=httpx.MockTransport(handler))
+        http.close()
+    return built
 
 
 def events(caplog) -> list[tuple[str, str, dict]]:
@@ -50,7 +59,7 @@ def events(caplog) -> list[tuple[str, str, dict]]:
 
 def run(settings, handler, caplog) -> bool:
     caplog.set_level(logging.INFO, logger="scanbutler")
-    ok = keycheck.check(settings, httpx.MockTransport(handler))
+    ok = keycheck.check(settings, clients(settings, handler))
     assert KEY not in caplog.text
     return ok
 
@@ -212,7 +221,8 @@ def test_the_timeout_is_ten_seconds(monkeypatch, tmp_path):
         seen.append(request.extensions["timeout"])
         return httpx.Response(200, json={"id": "x"})
 
-    keycheck.check(claude_settings(monkeypatch, tmp_path), httpx.MockTransport(handler))
+    settings = claude_settings(monkeypatch, tmp_path)
+    keycheck.check(settings, clients(settings, handler))
     assert seen[0] == {"connect": 10.0, "read": 10.0, "write": 10.0, "pool": 10.0}
 
 
@@ -275,7 +285,7 @@ def test_mistral_server_error_and_timeout_warn(monkeypatch, tmp_path, caplog):
 def test_only_providers_in_use_are_checked(monkeypatch, tmp_path, caplog):
     # OCR only: no input names files, no API, so no provider is called.
     settings = claude_settings(monkeypatch, tmp_path, STACKS_ENABLED="false", SCANNER_NAMING="off")
-    assert keycheck.models_in_use(settings) == {}
+    assert settings.calls == ()
 
     def handler(request):
         raise AssertionError("no request expected")
@@ -296,12 +306,22 @@ def test_models_in_use_follow_the_settings(monkeypatch, tmp_path):
         ANTHROPIC_OCR_MODEL="claude-ocr",
         ANTHROPIC_LLM_MODEL="claude-llm",
     )
-    assert keycheck.models_in_use(settings) == {"mistral": ["mistral-ocr-latest"], "claude": ["claude-llm", "claude-ocr"]}
+    assert settings.calls == (("mistral", "ocr"), ("claude", "llm"), ("claude", "ocr"))
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.path)
+        if request.url.host == "api.mistral.ai":
+            return httpx.Response(200, json={"data": [{"id": "mistral-ocr-latest"}]})
+        return httpx.Response(200, json={"id": "x"})
+
+    assert keycheck.check(settings, clients(settings, handler))
+    assert seen == ["/v1/models", "/v1/models/claude-llm", "/v1/models/claude-ocr"]
 
 
 def test_a_rejected_key_stops_run_after_the_starting_line(monkeypatch, tmp_path, caplog):
     claude_settings(monkeypatch, tmp_path)
-    monkeypatch.setattr(cli.keycheck, "check", lambda settings: False)
+    monkeypatch.setattr(cli.keycheck, "check", lambda settings, clients: False)
     monkeypatch.setattr(cli, "run_all", lambda *a: pytest.fail("the watcher must not start"))
     monkeypatch.setattr(cli.logging_setup, "configure", lambda *a: None)
     caplog.set_level(logging.INFO, logger="scanbutler")

@@ -142,7 +142,7 @@ def no_key_check(monkeypatch):
 
     tests/test_keycheck.py tests the check itself against a fake.
     """
-    monkeypatch.setattr("scanbutler.__main__.keycheck", SimpleNamespace(check=lambda settings: True))
+    monkeypatch.setattr("scanbutler.__main__.keycheck", SimpleNamespace(check=lambda settings, clients: True))
 
 
 @pytest.fixture(autouse=True)

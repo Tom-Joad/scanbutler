@@ -20,8 +20,8 @@ from urllib.parse import quote
 import httpx
 
 from . import __version__
-from .claude import ANTHROPIC_VERSION
 from .config import Settings
+from .provider import ApiClient, Providers
 
 log = logging.getLogger("scanbutler")
 
@@ -29,53 +29,34 @@ TIMEOUT = 10.0
 RETRY_DELAY = 2.0
 
 
-def models_in_use(settings: Settings) -> dict[str, list[str]]:
-    """The models each provider is called with, for the inputs and the API that are on."""
-    models = {"mistral": (settings.ocr_model, settings.llm_model), "claude": (settings.anthropic_ocr_model, settings.anthropic_llm_model)}
-    used: dict[str, list[str]] = {}
-
-    def add(provider: str, which: int) -> None:
-        model = models[provider][which]
-        if model not in used.setdefault(provider, []):
-            used[provider].append(model)
-
-    for profile in settings.profiles:
-        if profile.text_source in models:
-            add(profile.text_source, 0)
-        if not profile.upload and profile.naming:
-            add(profile.chat, 1)
-    if settings.api_enabled:
-        # The API reads text with the provider's OCR model (Claude: line corrections).
-        add(settings.api_provider, 0)
-    return used
-
-
 class _Unchecked(Exception):
-    """No verdict on the key; the reason is short and never holds the key."""
+    """No verdict on the key; the reason is a short word, never the key."""
 
 
-def _get(http: httpx.Client, path: str) -> httpx.Response:
+class _Rejected(Exception):
+    """The key was refused (logged already)."""
+
+
+def _get(client: ApiClient, path: str) -> httpx.Response:
     """One attempt, and one more after a connect or DNS error. A timeout is
     not repeated, so a dead network costs one timeout at start."""
-    for attempt in (1, 2):
+    get = lambda: client._http.get(path, timeout=TIMEOUT, headers={"User-Agent": f"Scanbutler/{__version__}"})  # noqa: E731
+    try:
         try:
-            return http.get(path)
+            response = get()
         except httpx.ConnectError:
-            if attempt == 2:
-                raise _Unchecked("connect_error") from None
             time.sleep(RETRY_DELAY)
-        except httpx.TimeoutException:
-            raise _Unchecked("timeout") from None
-        except httpx.TransportError:
-            raise _Unchecked("network_error") from None
-    raise AssertionError("unreachable")
-
-
-def _rejected(response: httpx.Response, provider: str) -> bool:
+            response = get()
+    except httpx.ConnectError:
+        raise _Unchecked("connect_error") from None
+    except httpx.TimeoutException:
+        raise _Unchecked("timeout") from None
+    except httpx.TransportError:
+        raise _Unchecked("network_error") from None
     if response.status_code in (401, 403):
-        log.error("api_key_invalid", extra={"provider": provider, "status": response.status_code})
-        return True
-    return False
+        log.error("api_key_invalid", extra={"provider": client.provider, "status": response.status_code})
+        raise _Rejected
+    return response
 
 
 def _json(response: httpx.Response):
@@ -85,20 +66,16 @@ def _json(response: httpx.Response):
         raise _Unchecked("unexpected_answer") from None
 
 
-def _claude_model(http: httpx.Client, model: str) -> bool | None:
-    """True: usable; False: unknown or retired; None: the key was rejected."""
-    response = _get(http, f"/models/{quote(model, safe='')}")
-    if _rejected(response, "claude"):
-        return None
+def _claude_model(client: ApiClient, model: str) -> bool:
+    response = _get(client, f"/models/{quote(model, safe='')}")
     if response.status_code == 404:
         # Only Anthropic's own answer says the model doesn't exist; a proxy
         # behind ANTHROPIC_API_BASE that lacks /models answers 404 as well.
         try:
-            body = response.json()
-        except ValueError:
-            body = None
-        error = body.get("error") if isinstance(body, dict) else None
-        if not (isinstance(error, dict) and error.get("type") == "not_found_error"):
+            unknown = response.json()["error"]["type"] == "not_found_error"
+        except (ValueError, KeyError, TypeError):
+            unknown = False
+        if not unknown:
             raise _Unchecked("http_404")
         log.error("model_unknown", extra={"provider": "claude", "model": model})
         return False
@@ -121,30 +98,21 @@ def _claude_model(http: httpx.Client, model: str) -> bool | None:
     return True
 
 
-def _unchecked(provider: str, exc: _Unchecked) -> None:
-    log.warning("api_key_unchecked", extra={"provider": provider, "reason": str(exc)})
-
-
-def _check_claude(http: httpx.Client, models: list[str]) -> bool:
+def _check_claude(client: ApiClient, models: list[str]) -> bool:
     ok = True
     for model in models:
         try:
-            verdict = _claude_model(http, model)
+            ok = _claude_model(client, model) and ok
         except _Unchecked as exc:
             # A model found wrong before still stops; the next one would
             # only meet the same trouble.
             _unchecked("claude", exc)
-            return ok
-        if verdict is None:
-            return False
-        ok = verdict and ok
+            break
     return ok
 
 
-def _check_mistral(http: httpx.Client, models: list[str]) -> bool:
-    response = _get(http, "/models")
-    if _rejected(response, "mistral"):
-        return False
+def _check_mistral(client: ApiClient, models: list[str]) -> bool:
+    response = _get(client, "/models")
     if response.status_code != 200:
         raise _Unchecked(f"http_{response.status_code}")
     body = _json(response)
@@ -170,22 +138,24 @@ def _check_mistral(http: httpx.Client, models: list[str]) -> bool:
     return ok
 
 
-def check(settings: Settings, transport: httpx.BaseTransport | None = None) -> bool:
-    """Check each provider in use; False when the service must not start."""
+def _unchecked(provider: str, exc: _Unchecked) -> None:
+    log.warning("api_key_unchecked", extra={"provider": provider, "reason": str(exc)})
+
+
+def check(settings: Settings, clients: Providers) -> bool:
+    """Check each provider in use whose key is set; False when the service must not start."""
+    models: dict[str, list[str]] = {}
+    for provider, role in settings.calls:
+        if provider in clients:
+            model = getattr(clients[provider], f"{role}_model")
+            if model not in models.setdefault(provider, []):
+                models[provider].append(model)
     ok = True
-    for provider, models in models_in_use(settings).items():
-        if provider == "claude":
-            key, base, headers = settings.anthropic_api_key, settings.anthropic_api_base, {"x-api-key": settings.anthropic_api_key, "anthropic-version": ANTHROPIC_VERSION}
-            run = _check_claude
-        else:
-            key, base, headers = settings.api_key, settings.api_base, {"Authorization": f"Bearer {settings.api_key}"}
-            run = _check_mistral
-        if not key:
-            continue
-        headers["User-Agent"] = f"Scanbutler/{__version__}"
-        with httpx.Client(base_url=base, timeout=TIMEOUT, headers=headers, transport=transport) as http:
-            try:
-                ok = run(http, models) and ok
-            except _Unchecked as exc:
-                _unchecked(provider, exc)
+    for provider, names in models.items():
+        try:
+            ok = (_check_claude if provider == "claude" else _check_mistral)(clients[provider], names) and ok
+        except _Rejected:
+            ok = False
+        except _Unchecked as exc:
+            _unchecked(provider, exc)
     return ok

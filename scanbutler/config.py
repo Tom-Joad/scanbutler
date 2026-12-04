@@ -242,14 +242,19 @@ class Profile:
         return not self.split
 
     @property
-    def providers(self) -> tuple[str, ...]:
-        """The cloud providers files of this input call (and whose pause they obey)."""
+    def calls(self) -> tuple[tuple[str, str], ...]:
+        """(provider, "ocr" or "llm") for each model files of this input call."""
         # Stacks and a naming scanner ask the chat model for names; the
         # Paperless input only calls one when it fetches its page text.
-        used = [self.text_source] if self.text_source in PROVIDERS else []
+        used = [(self.text_source, "ocr")] if self.text_source in PROVIDERS else []
         if not self.upload and self.naming:
-            used.append(self.chat)
-        return tuple(dict.fromkeys(used))
+            used.append((self.chat, "llm"))
+        return tuple(used)
+
+    @property
+    def providers(self) -> tuple[str, ...]:
+        """The cloud providers files of this input call (and whose pause they obey)."""
+        return tuple(dict.fromkeys(provider for provider, _ in self.calls))
 
     @property
     def inbox(self) -> Path:
@@ -610,6 +615,15 @@ class Settings:
             )
             if on
         )
+
+    @property
+    def calls(self) -> tuple[tuple[str, str], ...]:
+        """(provider, "ocr" or "llm") for each model the inputs and the API call, without repeats."""
+        used = [call for profile in self.profiles for call in profile.calls]
+        if self.api_enabled:
+            # The API reads text with the provider's OCR model (Claude: line corrections).
+            used.append((self.api_provider, "ocr"))
+        return tuple(dict.fromkeys(used))
 
     def rate_file(self, provider: str) -> Path:
         """The request slots of one provider, shared with the API's OCR processes."""
