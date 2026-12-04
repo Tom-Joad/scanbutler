@@ -47,6 +47,8 @@ RUN set -eu; \
 # pip is only needed to build the image. It is removed afterwards: the
 # libraries it bundles (urllib3, msgpack, setuptools) lag behind and would
 # show up in every vulnerability scan, without ever running.
+# The ARG reaches the RUN steps of the build only: no update ping from pip.
+ARG PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements.txt /app/
 RUN python3 -m venv /lsiopy \
  && /lsiopy/bin/pip install --no-cache-dir --requirement /app/requirements.txt \

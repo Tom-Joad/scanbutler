@@ -57,7 +57,7 @@ Under the hood:
 - A cloud OCR model reads stacks through its provider's batch API, at half
   the regular price: [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
   by Anthropic, or [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
-  (not tested by the maintainer). Its structured text makes splitting more
+  (see [Mistral](#mistral-not-tested-by-the-maintainer)). Its structured text makes splitting more
   reliable. Scanner files are read from the Tesseract layer instead, which
   costs nothing and adds no waiting time.
 - A chat model of the same provider decides where documents begin and names
@@ -183,9 +183,8 @@ there, as with any linuxserver.io container.
 ## Quick start
 
 You need Docker and an API key from [Anthropic](https://platform.claude.com/)
-for Claude. A [Mistral](https://console.mistral.ai/) key works too; the
-maintainer doesn't test Mistral himself, see
-[Choosing a provider](#choosing-a-provider).
+for Claude. A [Mistral](https://console.mistral.ai/) key works too, see
+[Mistral](#mistral-not-tested-by-the-maintainer).
 
 ```bash
 git clone https://github.com/Tom-Joad/scanbutler.git
@@ -196,7 +195,17 @@ docker compose logs -f
 ```
 
 The prebuilt image `ghcr.io/tom-joad/scanbutler` can replace the
-local build, see `docker-compose.yml`.
+local build, see `docker-compose.yml`. Without Compose, the same container
+(replace the paths, the user and the key):
+
+```bash
+docker run -d --name scanbutler \
+  -e ANTHROPIC_API_KEY=your-anthropic-api-key \
+  -e PUID=1000 -e PGID=1000 -e TZ=Europe/Berlin \
+  -v /path/to/scanbutler/config:/config \
+  -v /path/to/scanbutler/data:/data \
+  ghcr.io/tom-joad/scanbutler:latest
+```
 
 On first start, the container creates this layout under `DATA_PATH`:
 
@@ -397,7 +406,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `ANTHROPIC_API_BASE` | `https://api.anthropic.com/v1` | API endpoint |
 | `ANTHROPIC_TIMEOUT` | `300` | Seconds per request |
 
-**Mistral** (not tested by the maintainer, see [Choosing a provider](#choosing-a-provider))
+**Mistral** (see [Mistral](#mistral-not-tested-by-the-maintainer))
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -626,7 +635,9 @@ The `starting` log line names the provider of each input, for example
 `"providers": {"stacks": {"text": "claude", "llm": "claude"}, "scanner":
 {"text": "tesseract", "llm": "claude"}}`.
 
-**Mistral (not tested by the maintainer).** Mistral is supported and gets
+### Mistral (not tested by the maintainer)
+
+Mistral is supported and gets
 fixes, but the maintainer doesn't use it and can't test it himself. This
 covers Mistral OCR for page text, Mistral's chat model for splitting and
 naming, and the HTTP API's line correction with Mistral
@@ -707,7 +718,8 @@ use `tesseract`.
 | Tables, headers, footers | structured; headers and footers separate | structured; headers and footers separate | plain text |
 | Poor scans, handwriting | better than Tesseract | better than Tesseract; better than Mistral on handwriting in one test | weaker |
 
-A comparison of Mistral OCR with Tesseract on one test stack used the same
+A comparison of Mistral OCR with Tesseract (measured with version 0.6.0 on
+2026-10-02, not repeated since) on one test stack used the same
 text layer for both sources. The stack held 80 real documents (156 pages of mostly clean office and
 medical scans):
 
