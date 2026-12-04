@@ -6,6 +6,8 @@ Used two ways:
 - in the smoke test (tests/smoke.sh) as a server on 127.0.0.1:8998, run with
   `python3 tests/fake_claude.py`. Line corrections there add one handwritten
   line Tesseract "missed". Each request adds a line to /tmp/fake-claude-calls.
+  While /tmp/fake-claude-refuse exists every request gets a 401, also the
+  key check at start; the model "unknown-model" doesn't exist.
 
 Page text: a PDF page with a /TestIndex number (tests/conftest.make_pdf) is
 read as `texts[index]`; any other page as "page text".
@@ -93,6 +95,11 @@ class FakeClaude:
         self.calls.append(route)
         if self.status != 200:
             return httpx.Response(self.status, json={"type": "error", "error": {"type": "api_error", "message": "fake"}})
+        model = re.fullmatch(r"GET /models/([\w.-]+)", route)
+        if model:
+            if model.group(1) == "unknown-model":
+                return httpx.Response(404, json={"type": "error", "error": {"type": "not_found_error", "message": "model"}})
+            return httpx.Response(200, json={"type": "model", "id": model.group(1), "lifecycle": "active"})
         if route == "POST /messages":
             return httpx.Response(200, json=self.answer(json.loads(request.read())))
         if route == "POST /messages/batches":

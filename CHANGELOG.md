@@ -7,6 +7,14 @@ layout, a changed webhook payload) only comes with a new major version.
 
 ## [Unreleased]
 
+### Added
+- The API keys are checked once at start, free of charge, right after the
+  `starting` line: `api_key_ok` when the key and model are fine. A rejected
+  key (`api_key_invalid`) or an unknown or retired model (`model_unknown`)
+  stops the container; a deprecated Claude model logs `model_deprecated`; no
+  answer (network, timeout, a busy service) only warns with
+  `api_key_unchecked`. Only the providers in use are checked.
+
 ### Changed
 - Dependabot waits 7 days after a release before it proposes it and opens
   one grouped pull request per ecosystem.
