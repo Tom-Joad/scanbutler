@@ -9,7 +9,8 @@
 # takes an image and returns a searchable PDF, against a fake Mistral in the
 # container (tests/fake_mistral.py) and a fake Claude (tests/fake_claude.py);
 # the real services are never called. Both keys without a chosen provider
-# stop the container.
+# stop the container, and so do a key or a model the key check at start
+# rejects; an unreachable service only warns.
 # Usage: tests/smoke.sh <image>
 # SMOKE_TESSDATA_URL replaces the tessdata_best download URL, e.g. a local
 # mirror where GitHub isn't reachable.
@@ -111,8 +112,8 @@ in_log "^ERROR: OCRMYPDF_LANGUAGES: unknown language 'ger' \\(did you mean 'deu'
 docker rm -f "$NAME" >/dev/null
 
 echo "== a language that can't be downloaded is left out"
-docker run -d --name "$NAME" -e MISTRAL_API_KEY="$SECRET" -e OCRMYPDF_LANGUAGES=deu+eng+por \
-    -e TESSDATA_URL=http://127.0.0.1:9 "$IMAGE" >/dev/null
+docker run -d --name "$NAME" -e MISTRAL_API_KEY="$SECRET" -e MISTRAL_API_BASE=http://127.0.0.1:9 \
+    -e OCRMYPDF_LANGUAGES=deu+eng+por -e TESSDATA_URL=http://127.0.0.1:9 "$IMAGE" >/dev/null
 for _ in $(seq 1 60); do
     in_log '"event":"languages ready"' && break
     sleep 1
@@ -122,14 +123,39 @@ in_log '"event":"languages ready","languages":"deu\+eng".*"missing":\["por"\]' |
 [[ $(docker inspect -f '{{.State.Status}}' "$NAME") == running ]] || fail "stopped without the language"
 docker rm -f "$NAME" >/dev/null
 
+echo "== the key check at start: a rejected key and an unknown model stop the container"
+# The fake Claude runs before /init, so it answers the check: with
+# /tmp/fake-claude-refuse every request gets a 401.
+start_fake_claude() {
+    docker run -d --name "$NAME" -e ANTHROPIC_API_KEY="$SECRET-claude" -e ANTHROPIC_API_BASE=http://127.0.0.1:8998/v1 \
+        -e OCRMYPDF_LANGUAGES=deu "$@" -v "$TESTS:/tests:ro" --entrypoint sh "$IMAGE" -c \
+        "${PRE:-true}; python3 /tests/fake_claude.py & exec /init" >/dev/null
+}
+PRE='touch /tmp/fake-claude-refuse' start_fake_claude
+wait_stopped || fail "the container keeps running with a rejected key"
+in_log '"event":"starting".*' || fail "no starting line before the key check"
+in_log '"level":"ERROR","event":"api_key_invalid","provider":"claude","status":401' || fail "no api_key_invalid ERROR"
+out=$(docker logs "$NAME" 2>&1)
+[[ $(grep -n '"event":"starting"' <<<"$out" | cut -d: -f1) -lt $(grep -n '"api_key_invalid"' <<<"$out" | cut -d: -f1) ]] \
+    || fail "the key check is logged before the starting line"
+if in_log '"event":"watching inbox"'; then fail "the watcher started with a rejected key"; fi
+if in_log "$SECRET-claude"; then fail "the Anthropic key is in the log"; fi
+docker rm -f "$NAME" >/dev/null
+start_fake_claude -e ANTHROPIC_LLM_MODEL=unknown-model
+wait_stopped || fail "the container keeps running with an unknown model"
+in_log '"level":"ERROR","event":"model_unknown","provider":"claude","model":"unknown-model"' || fail "no model_unknown ERROR"
+in_log '"level":"INFO","event":"api_key_ok","provider":"claude","model":"claude-haiku-5-5"' || fail "no api_key_ok for the OCR model"
+docker rm -f "$NAME" >/dev/null
+
 echo "== start (downloads fra; both Paperless inputs and tag sharing on)"
 mkdir -p "$WORK/config" "$WORK/data"
 DATA_MODE=$(stat -c %a "$WORK/data")
 # An input folder Docker would have created itself belongs to root; the
 # init must hand it to abc.
 docker run --rm --entrypoint sh -v "$WORK/data:/d" "$IMAGE" -c 'mkdir /d/paperless-2' >/dev/null
-# Nothing listens on port 9: Paperless counts as unreachable.
+# Nothing listens on port 9: Paperless and Mistral count as unreachable.
 docker run -d --name "$NAME" -e PUID="$PUID" -e PGID="$PGID" -e UMASK=002 -e MISTRAL_API_KEY="$SECRET" \
+    -e MISTRAL_API_BASE=http://127.0.0.1:9 \
     -e OCRMYPDF_LANGUAGES=deu+eng+fra ${TESSDATA_URL:+-e TESSDATA_URL="$TESSDATA_URL"} \
     -e PAPERLESS_URL=http://127.0.0.1:9 -e PAPERLESS_TOKEN="$PL_SECRET" \
     -e PAPERLESS_2_TOKEN="$PL2_SECRET" -e PAPERLESS_SHARE_TAGS=true \
@@ -140,9 +166,14 @@ for _ in $(seq 1 60); do
     sleep 2
 done
 in_log '"event":"starting".*"version"' || fail "no starting line with the version"
-# Only a Mistral key: the starting line names it, and nothing warns about it.
+# Only a Mistral key: the starting line names it, and nothing warns about it
+# but the key check, which couldn't reach Mistral and lets the container start.
 in_log '"event":"starting".*"stacks":\{"text":"mistral"' || fail "the starting line does not name Mistral"
-if in_log '"level":"WARNING".*[Mm]istral'; then fail "a warning about Mistral at start"; fi
+in_log '"level":"WARNING","event":"api_key_unchecked","provider":"mistral","reason":"connect_error"' \
+    || fail "no WARNING that the key could not be checked"
+if docker logs "$NAME" 2>&1 | grep -v '"api_key_unchecked"' | grep -qE '"level":"WARNING".*[Mm]istral'; then
+    fail "a warning about Mistral at start"
+fi
 in_log 'BASED ON IMAGES FROM LINUXSERVER\.IO' || fail "the startup banner is not ours"
 if in_log 'Based on images from linuxserver\.io'; then fail "the base image's banner is still shown"; fi
 in_log '"event":"watching inbox"' || fail "the watcher did not start"
@@ -267,6 +298,9 @@ token=$(docker exec "$NAME" scanbutler token add smoke) || fail "token add faile
 text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" 2>&1) || fail "api round trip with Claude: $text"
 grep -q "Zimtschnecken" <<<"$text" || fail "the result's text layer lacks Claude's line: $text"
 if in_log "$CLAUDE_SECRET"; then fail "the Anthropic key is in the log"; fi
+if docker exec "$NAME" grep -rqs "$CLAUDE_SECRET" /config /data /tmp /app; then
+    fail "the Anthropic key was written to a file"
+fi
 docker exec "$NAME" sh -c 'rm -f /tmp/fake-claude-calls; touch /tmp/fake-claude-refuse'
 text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" refused 2>&1) || fail "refused round trip with Claude: $text"
 calls=$(docker exec "$NAME" sh -c 'wc -l < /tmp/fake-claude-calls')
@@ -275,7 +309,7 @@ calls=$(docker exec "$NAME" sh -c 'wc -l < /tmp/fake-claude-calls')
 echo "== a taken API port stops the service instead of leaving it half running"
 docker rm -f "$NAME" >/dev/null
 docker run -d --name "$NAME" -e API_ENABLED=true -e API_PORT=8080 -e MISTRAL_API_KEY="$SECRET" \
-    -e STACKS_ENABLED=false -e SCANNER_ENABLED=false --entrypoint sh "$IMAGE" -c \
+    -e MISTRAL_API_BASE=http://127.0.0.1:9 -e STACKS_ENABLED=false -e SCANNER_ENABLED=false --entrypoint sh "$IMAGE" -c \
     'python3 -c "import socket,time; s=socket.socket(); s.bind((\"0.0.0.0\", 8080)); s.listen(); time.sleep(600)" &
      sleep 1; exec /init' >/dev/null
 for _ in $(seq 60); do in_log '"event":"stopped: an input or the API is no longer running"' && break; sleep 1; done

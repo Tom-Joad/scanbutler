@@ -47,6 +47,8 @@ RUN set -eu; \
 # pip is only needed to build the image. It is removed afterwards: the
 # libraries it bundles (urllib3, msgpack, setuptools) lag behind and would
 # show up in every vulnerability scan, without ever running.
+# The ARG reaches the RUN steps of the build only: no update ping from pip.
+ARG PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements.txt /app/
 RUN python3 -m venv /lsiopy \
  && /lsiopy/bin/pip install --no-cache-dir --requirement /app/requirements.txt \
@@ -56,7 +58,8 @@ COPY scanbutler /app/scanbutler
 # s6 services (init-scanbutler-config, svc-scanbutler) and the wrappers.
 COPY root/ /
 RUN chmod +x /usr/local/bin/scanbutler \
-      /etc/s6-overlay/s6-rc.d/init-scanbutler-config/run /etc/s6-overlay/s6-rc.d/svc-scanbutler/run \
+      /etc/s6-overlay/s6-rc.d/init-scanbutler-config/run \
+      /etc/s6-overlay/s6-rc.d/svc-scanbutler/run /etc/s6-overlay/s6-rc.d/svc-scanbutler/finish \
  && printf 'Scanbutler version: %s\n' "$(python3 -c 'import scanbutler; print(scanbutler.__version__)')" > /build_version
 
 # Plans, caches, the upload ledger and temporary page images; the input and

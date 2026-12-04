@@ -57,7 +57,7 @@ Under the hood:
 - A cloud OCR model reads stacks through its provider's batch API, at half
   the regular price: [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
   by Anthropic, or [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
-  (not tested by the maintainer). Its structured text makes splitting more
+  (see [Mistral](#mistral-not-tested-by-the-maintainer)). Its structured text makes splitting more
   reliable. Scanner files are read from the Tesseract layer instead, which
   costs nothing and adds no waiting time.
 - A chat model of the same provider decides where documents begin and names
@@ -76,6 +76,7 @@ Under the hood:
 - [Languages](#languages)
 - [Queue webhook (Home Assistant)](#queue-webhook-home-assistant)
 - [Choosing a provider](#choosing-a-provider)
+- [API key check at start](#api-key-check-at-start)
 - [Spending limit and paused processing](#spending-limit-and-paused-processing)
 - [Choosing the text source](#choosing-the-text-source)
 - [OCR only, without an API key](#ocr-only-without-an-api-key)
@@ -183,9 +184,8 @@ there, as with any linuxserver.io container.
 ## Quick start
 
 You need Docker and an API key from [Anthropic](https://platform.claude.com/)
-for Claude. A [Mistral](https://console.mistral.ai/) key works too; the
-maintainer doesn't test Mistral himself, see
-[Choosing a provider](#choosing-a-provider).
+for Claude. A [Mistral](https://console.mistral.ai/) key works too, see
+[Mistral](#mistral-not-tested-by-the-maintainer).
 
 ```bash
 git clone https://github.com/Tom-Joad/scanbutler.git
@@ -196,7 +196,17 @@ docker compose logs -f
 ```
 
 The prebuilt image `ghcr.io/tom-joad/scanbutler` can replace the
-local build, see `docker-compose.yml`.
+local build, see `docker-compose.yml`. Without Compose, the same container
+(replace the paths, the user and the key):
+
+```bash
+docker run -d --name scanbutler \
+  -e ANTHROPIC_API_KEY=your-anthropic-api-key \
+  -e PUID=1000 -e PGID=1000 -e TZ=Europe/Berlin \
+  -v /path/to/scanbutler/config:/config \
+  -v /path/to/scanbutler/data:/data \
+  ghcr.io/tom-joad/scanbutler:latest
+```
 
 On first start, the container creates this layout under `DATA_PATH`:
 
@@ -397,7 +407,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `ANTHROPIC_API_BASE` | `https://api.anthropic.com/v1` | API endpoint |
 | `ANTHROPIC_TIMEOUT` | `300` | Seconds per request |
 
-**Mistral** (not tested by the maintainer, see [Choosing a provider](#choosing-a-provider))
+**Mistral** (see [Mistral](#mistral-not-tested-by-the-maintainer))
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -626,7 +636,9 @@ The `starting` log line names the provider of each input, for example
 `"providers": {"stacks": {"text": "claude", "llm": "claude"}, "scanner":
 {"text": "tesseract", "llm": "claude"}}`.
 
-**Mistral (not tested by the maintainer).** Mistral is supported and gets
+### Mistral (not tested by the maintainer)
+
+Mistral is supported and gets
 fixes, but the maintainer doesn't use it and can't test it himself. This
 covers Mistral OCR for page text, Mistral's chat model for splitting and
 naming, and the HTTP API's line correction with Mistral
@@ -668,6 +680,34 @@ pages. Handwriting: see [HTTP API](#http-api). One household's documents,
 German only, little handwriting: treat these numbers as a hint, not a
 benchmark.
 
+## API key check at start
+
+Right after the `starting` line, the container checks the key of each
+provider it will call, once and free of charge: it asks the provider for the
+configured models (Claude: `GET /v1/models/<model>`, Mistral:
+`GET /v1/models`), which uses no tokens. Only providers that an enabled
+input or the HTTP API calls are checked; without a key (OCR only) there is
+no check. The result is one log line per model:
+
+| Log line | Meaning | Container |
+| --- | --- | --- |
+| `INFO api_key_ok` with `provider`, `model` | key accepted, model available | starts |
+| `ERROR api_key_invalid` with `provider`, `status` | the key was rejected (HTTP 401 or 403) | **stops** |
+| `ERROR model_unknown` with `provider`, `model` | the model doesn't exist (or, with Claude, is retired): check `ANTHROPIC_OCR_MODEL`, `ANTHROPIC_LLM_MODEL`, `MISTRAL_OCR_MODEL` or `MISTRAL_LLM_MODEL` | **stops** |
+| `WARNING model_deprecated` with `model` and `retires_at` | Claude still serves the model, but will retire it | starts |
+| `WARNING api_key_unchecked` with `provider`, `reason` | no answer to judge by: no network, a timeout, a busy service (`timeout`, `connect_error`, `http_503`, …) | starts |
+
+A wrong key or model stops the container instead of failing every file the
+same way; fix the setting and start it again. A network problem only warns:
+files wait as during any outage. A request gives up after 10 seconds
+without progress; only a failed connection (refused, or the name not
+found) is tried once more, after 2 seconds. After a timeout or a failed
+connection, a provider's other model isn't checked. The key and the
+provider's answer are never logged.
+
+The check can't tell whether credit is left: only a paid request shows
+that. An empty balance still shows up on the first file, as described next.
+
 ## Spending limit and paused processing
 
 Mistral or Anthropic can refuse an account, for example because its
@@ -707,7 +747,8 @@ use `tesseract`.
 | Tables, headers, footers | structured; headers and footers separate | structured; headers and footers separate | plain text |
 | Poor scans, handwriting | better than Tesseract | better than Tesseract; better than Mistral on handwriting in one test | weaker |
 
-A comparison of Mistral OCR with Tesseract on one test stack used the same
+A comparison of Mistral OCR with Tesseract (measured with version 0.6.0 on
+2026-10-02, not repeated since) on one test stack used the same
 text layer for both sources. The stack held 80 real documents (156 pages of mostly clean office and
 medical scans):
 

@@ -1,8 +1,8 @@
 name: Security release
 
-# Publishes the release that the security watch prepared, once its pull
-# request (branch `security-release`) is merged: tags the version from the
-# changelog and creates the GitHub release; the tag (or the release, for
+# Publishes the release that the daily security watch prepared, once its
+# pull request (branch `security-release`) is merged: tags the version from
+# the changelog and creates the GitHub release; the tag (or the release, for
 # Home Assistant add-ons) starts the build. Merging is the approval.
 
 on:
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  # Same values as in security-watch.yml.
+  # Where the version lives.
   CHANGELOG: CHANGELOG.md
   TAG_PREFIX: v
   # No telemetry from gh.
@@ -42,4 +42,29 @@ jobs:
       - name: Tag and publish
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        run: python3 .github/scripts/security_watch.py release
+        # The newest dated version in the changelog, its entry as the notes
+        # (without link definitions). A tag that exists is left alone.
+        run: |
+          python3 - <<'EOF'
+          import os, re, subprocess
+          text = open(os.environ["CHANGELOG"]).read()
+          m = re.search(r"^## \[?(\d+\.\d+\.\d+)\]? - \d{4}-\d{2}-\d{2}\s*$", text, re.M)
+          version = m.group(1)
+          end = re.compile(r"^## ", re.M).search(text, m.end())
+          notes = text[m.end():end.start() if end else len(text)]
+          notes = re.sub(r"^\[[^\]]+\]: \S+\s*$", "", notes, flags=re.M).strip()
+          tag = os.environ["TAG_PREFIX"] + version
+          if subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
+                            capture_output=True).returncode == 0:
+              print(f"{tag} exists already; nothing to do.")
+              raise SystemExit
+          subprocess.run(["git", "-c", "user.name=github-actions[bot]",
+                          "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                          "tag", "-a", tag, "-m", f"Release {version}"], check=True)
+          # The checkout's credentials are RELEASE_TOKEN's, so the tag starts the build.
+          subprocess.run(["git", "push", "origin", tag], check=True)
+          open("release-notes.md", "w").write(notes + "\n")
+          subprocess.run(["gh", "release", "create", tag, "--title", version,
+                          "--notes-file", "release-notes.md", "--verify-tag"], check=True)
+          print(f"Published {tag}")
+          EOF

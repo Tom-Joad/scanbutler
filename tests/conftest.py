@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import time
+from types import SimpleNamespace
 
 import pikepdf
 import pytest
@@ -133,6 +134,15 @@ def settings(tmp_path, monkeypatch) -> Settings:
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     return Settings.from_env()
+
+
+@pytest.fixture(autouse=True)
+def no_key_check(monkeypatch):
+    """`main(["run"])` checks the API keys over the network; tests never reach the real services.
+
+    tests/test_keycheck.py tests the check itself against a fake.
+    """
+    monkeypatch.setattr("scanbutler.__main__.keycheck", SimpleNamespace(check=lambda settings, clients: True))
 
 
 @pytest.fixture(autouse=True)
