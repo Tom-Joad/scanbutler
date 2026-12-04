@@ -91,6 +91,38 @@ def test_claude_unknown_model_stops(monkeypatch, tmp_path, caplog):
     ]
 
 
+def test_a_404_without_anthropics_answer_only_warns(monkeypatch, tmp_path, caplog):
+    # A proxy behind ANTHROPIC_API_BASE that serves /messages but not /models.
+    handler = lambda request: httpx.Response(404, text="Not Found")
+    assert run(claude_settings(monkeypatch, tmp_path), handler, caplog)
+    assert events(caplog) == [("WARNING", "api_key_unchecked", {"provider": "claude", "reason": "http_404"})]
+
+
+def test_an_unknown_model_still_stops_when_the_next_check_fails(monkeypatch, tmp_path, caplog):
+    def handler(request):
+        if request.url.path.endswith("/claude-typo"):
+            return httpx.Response(404, json={"type": "error", "error": {"type": "not_found_error"}})
+        return httpx.Response(529, json={"type": "error", "error": {"type": "overloaded_error"}})
+
+    settings = claude_settings(monkeypatch, tmp_path, ANTHROPIC_OCR_MODEL="claude-typo", ANTHROPIC_LLM_MODEL="claude-other")
+    assert not run(settings, handler, caplog)
+    assert events(caplog) == [
+        ("ERROR", "model_unknown", {"provider": "claude", "model": "claude-typo"}),
+        ("WARNING", "api_key_unchecked", {"provider": "claude", "reason": "http_529"}),
+    ]
+
+
+def test_the_model_name_is_one_path_segment(monkeypatch, tmp_path, caplog):
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.raw_path)
+        return httpx.Response(200, json={"id": "x"})
+
+    run(claude_settings(monkeypatch, tmp_path, ANTHROPIC_OCR_MODEL="../messages?x", ANTHROPIC_LLM_MODEL="m"), handler, caplog)
+    assert seen[0] == b"/v1/models/..%2Fmessages%3Fx"
+
+
 def test_claude_retired_model_stops(monkeypatch, tmp_path, caplog):
     handler = lambda request: httpx.Response(200, json={"id": "old", "lifecycle": "retired", "retires_at": "2026-01-01T00:00:00Z"})
     assert not run(claude_settings(monkeypatch, tmp_path), handler, caplog)

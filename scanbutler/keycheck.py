@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
+from urllib.parse import quote
 
 import httpx
 
@@ -55,7 +56,7 @@ class _Unchecked(Exception):
 
 def _get(http: httpx.Client, path: str) -> httpx.Response:
     """One attempt, and one more after a connect or DNS error. A timeout is
-    not repeated: with the network down, the start waits 10 s at most."""
+    not repeated, so a dead network costs one timeout at start."""
     for attempt in (1, 2):
         try:
             return http.get(path)
@@ -84,33 +85,59 @@ def _json(response: httpx.Response):
         raise _Unchecked("unexpected_answer") from None
 
 
+def _claude_model(http: httpx.Client, model: str) -> bool | None:
+    """True: usable; False: unknown or retired; None: the key was rejected."""
+    response = _get(http, f"/models/{quote(model, safe='')}")
+    if _rejected(response, "claude"):
+        return None
+    if response.status_code == 404:
+        # Only Anthropic's own answer says the model doesn't exist; a proxy
+        # behind ANTHROPIC_API_BASE that lacks /models answers 404 as well.
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        error = body.get("error") if isinstance(body, dict) else None
+        if not (isinstance(error, dict) and error.get("type") == "not_found_error"):
+            raise _Unchecked("http_404")
+        log.error("model_unknown", extra={"provider": "claude", "model": model})
+        return False
+    if response.status_code != 200:
+        raise _Unchecked(f"http_{response.status_code}")
+    info = _json(response)
+    if not isinstance(info, dict):
+        raise _Unchecked("unexpected_answer")
+    lifecycle = info.get("lifecycle")
+    if lifecycle == "retired":
+        # Still listed for the record, but every request naming it fails.
+        log.error("model_unknown", extra={"provider": "claude", "model": model, "lifecycle": "retired"})
+        return False
+    log.info("api_key_ok", extra={"provider": "claude", "model": model})
+    if lifecycle == "deprecated":
+        extra = {"provider": "claude", "model": model}
+        if info.get("retires_at"):
+            extra["retires_at"] = info["retires_at"]
+        log.warning("model_deprecated", extra=extra)
+    return True
+
+
+def _unchecked(provider: str, exc: _Unchecked) -> None:
+    log.warning("api_key_unchecked", extra={"provider": provider, "reason": str(exc)})
+
+
 def _check_claude(http: httpx.Client, models: list[str]) -> bool:
     ok = True
     for model in models:
-        response = _get(http, f"/models/{model}")
-        if _rejected(response, "claude"):
+        try:
+            verdict = _claude_model(http, model)
+        except _Unchecked as exc:
+            # A model found wrong before still stops; the next one would
+            # only meet the same trouble.
+            _unchecked("claude", exc)
+            return ok
+        if verdict is None:
             return False
-        if response.status_code == 404:
-            log.error("model_unknown", extra={"provider": "claude", "model": model})
-            ok = False
-            continue
-        if response.status_code != 200:
-            raise _Unchecked(f"http_{response.status_code}")
-        info = _json(response)
-        if not isinstance(info, dict):
-            raise _Unchecked("unexpected_answer")
-        lifecycle = info.get("lifecycle")
-        if lifecycle == "retired":
-            # Still listed for the record, but every request naming it fails.
-            log.error("model_unknown", extra={"provider": "claude", "model": model, "lifecycle": "retired"})
-            ok = False
-            continue
-        log.info("api_key_ok", extra={"provider": "claude", "model": model})
-        if lifecycle == "deprecated":
-            extra = {"provider": "claude", "model": model}
-            if info.get("retires_at"):
-                extra["retires_at"] = info["retires_at"]
-            log.warning("model_deprecated", extra=extra)
+        ok = verdict and ok
     return ok
 
 
@@ -160,5 +187,5 @@ def check(settings: Settings, transport: httpx.BaseTransport | None = None) -> b
             try:
                 ok = run(http, models) and ok
             except _Unchecked as exc:
-                log.warning("api_key_unchecked", extra={"provider": provider, "reason": str(exc)})
+                _unchecked(provider, exc)
     return ok

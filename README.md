@@ -699,9 +699,11 @@ no check. The result is one log line per model:
 
 A wrong key or model stops the container instead of failing every file the
 same way; fix the setting and start it again. A network problem only warns:
-files wait as during any outage. Each check waits 10 seconds at most and is
-repeated once, after 2 seconds, only when the connection itself failed. The
-key and the provider's answer are never logged.
+files wait as during any outage. A request gives up after 10 seconds
+without progress; only a failed connection (refused, or the name not
+found) is tried once more, after 2 seconds. After a timeout or a failed
+connection, a provider's other model isn't checked. The key and the
+provider's answer are never logged.
 
 The check can't tell whether credit is left: only a paid request shows
 that. An empty balance still shows up on the first file, as described next.
