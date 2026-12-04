@@ -5,6 +5,15 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- Dependabot waits 7 days after a release before it proposes it and opens
+  one grouped pull request per ecosystem.
+- The Trivy scan runs in a job of its own with read-only access and a pinned
+  Trivy version; a manual run on `main` publishes `sha-<commit>` and no
+  longer `latest`, which comes with release tags only.
+
 ## [2.0.0] - 2026-12-03
 
 ### Changed
