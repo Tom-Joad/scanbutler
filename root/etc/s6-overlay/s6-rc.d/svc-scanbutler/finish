@@ -1,0 +1,12 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+
+# $1 is the service's exit code. 2 means it must not run as configured: the
+# API key was rejected or the model doesn't exist (checked at start, after the
+# `starting` line), or a setting the init step's check let through. Restarting
+# would only repeat the same error every second, so the container stops, as
+# after a failed init step.
+if [[ ${1} == 2 ]]; then
+    echo 1 > /run/s6-linux-init-container-results/exitcode
+    exec /run/s6/basedir/bin/halt
+fi

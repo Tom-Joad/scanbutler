@@ -1,4 +1,4 @@
-"""Stand-in for Mistral's /ocr endpoint for the smoke test (tests/smoke.sh).
+"""Stand-in for Mistral's /ocr and /models endpoints for the smoke test (tests/smoke.sh).
 
 Every page image is answered with one text block over the middle of the
 page, as if it held a handwritten line that Tesseract can't read. While
@@ -14,6 +14,17 @@ TEXT = "Handgeschriebene Notiz Zimtschnecken"
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        # The key check at start lists the models.
+        refused = os.path.exists("/tmp/fake-mistral-refuse")
+        models = [{"id": "mistral-ocr-2512", "aliases": ["mistral-ocr-latest"]}, {"id": "mistral-large-4-0", "aliases": []}]
+        data = json.dumps({"detail": "Unauthorized"} if refused else {"object": "list", "data": models}).encode()
+        self.send_response(401 if refused else 200 if self.path == "/models" else 404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         with open("/tmp/fake-mistral-calls", "a") as calls:

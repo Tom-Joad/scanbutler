@@ -11,7 +11,7 @@ import tempfile
 import traceback
 from pathlib import Path, PurePosixPath
 
-from . import __version__, languages, logging_setup, pdfops
+from . import __version__, keycheck, languages, logging_setup, pdfops
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
 from .claude import ClaudeClient
 from .mistral import MistralClient
@@ -226,6 +226,17 @@ def _main(argv: list[str] | None) -> int:
             "providers": provider_summary(settings),
         },
     )
+    # A rejected key or an unknown model would fail every file alike: stop
+    # (exit code 2, like a wrong setting; the service's finish script then
+    # stops the container) instead of moving file after file aside.
+    if command == "run":
+        clients = _clients(settings)
+        try:
+            ok = keycheck.check(settings, clients)
+        finally:
+            clients.close()
+        if not ok:
+            return 2
     prepare_tmpdir(settings.work_dir)
     if settings.ocrmypdf_enabled and command != "rebuild":
         settings = prepare_languages(settings)

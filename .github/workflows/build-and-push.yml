@@ -56,7 +56,7 @@ jobs:
       - name: Shellcheck
         run: |
           shellcheck root/usr/local/bin/scanbutler \
-            root/etc/s6-overlay/s6-rc.d/*/run tests/smoke.sh
+            root/etc/s6-overlay/s6-rc.d/*/run root/etc/s6-overlay/s6-rc.d/*/finish tests/smoke.sh
 
       - name: Unraid template
         run: python3 -c "import xml.dom.minidom as m; m.parse('unraid/scanbutler.xml')"

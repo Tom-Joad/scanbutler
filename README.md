@@ -76,6 +76,7 @@ Under the hood:
 - [Languages](#languages)
 - [Queue webhook (Home Assistant)](#queue-webhook-home-assistant)
 - [Choosing a provider](#choosing-a-provider)
+- [API key check at start](#api-key-check-at-start)
 - [Spending limit and paused processing](#spending-limit-and-paused-processing)
 - [Choosing the text source](#choosing-the-text-source)
 - [OCR only, without an API key](#ocr-only-without-an-api-key)
@@ -678,6 +679,34 @@ picture, such as copies, and it returned nothing for empty
 pages. Handwriting: see [HTTP API](#http-api). One household's documents,
 German only, little handwriting: treat these numbers as a hint, not a
 benchmark.
+
+## API key check at start
+
+Right after the `starting` line, the container checks the key of each
+provider it will call, once and free of charge: it asks the provider for the
+configured models (Claude: `GET /v1/models/<model>`, Mistral:
+`GET /v1/models`), which uses no tokens. Only providers that an enabled
+input or the HTTP API calls are checked; without a key (OCR only) there is
+no check. The result is one log line per model:
+
+| Log line | Meaning | Container |
+| --- | --- | --- |
+| `INFO api_key_ok` with `provider`, `model` | key accepted, model available | starts |
+| `ERROR api_key_invalid` with `provider`, `status` | the key was rejected (HTTP 401 or 403) | **stops** |
+| `ERROR model_unknown` with `provider`, `model` | the model doesn't exist (or, with Claude, is retired): check `ANTHROPIC_OCR_MODEL`, `ANTHROPIC_LLM_MODEL`, `MISTRAL_OCR_MODEL` or `MISTRAL_LLM_MODEL` | **stops** |
+| `WARNING model_deprecated` with `model` and `retires_at` | Claude still serves the model, but will retire it | starts |
+| `WARNING api_key_unchecked` with `provider`, `reason` | no answer to judge by: no network, a timeout, a busy service (`timeout`, `connect_error`, `http_503`, …) | starts |
+
+A wrong key or model stops the container instead of failing every file the
+same way; fix the setting and start it again. A network problem only warns:
+files wait as during any outage. A request gives up after 10 seconds
+without progress; only a failed connection (refused, or the name not
+found) is tried once more, after 2 seconds. After a timeout or a failed
+connection, a provider's other model isn't checked. The key and the
+provider's answer are never logged.
+
+The check can't tell whether credit is left: only a paid request shows
+that. An empty balance still shows up on the first file, as described next.
 
 ## Spending limit and paused processing
 

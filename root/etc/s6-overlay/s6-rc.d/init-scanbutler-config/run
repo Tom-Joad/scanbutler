@@ -36,8 +36,10 @@ if [[ -z ${LSIO_NON_ROOT_USER} ]]; then
     done
 fi
 
-# A wrong setting stops the container here, with one message. In the service
-# it would only exit with code 2 and s6 would restart it every second.
+# A wrong setting stops the container here, with one message, before the
+# service starts. The API key is checked by the service itself, right after
+# its `starting` line; a rejected key stops the container through the
+# service's finish script.
 # The check runs as abc, like the service, so it sees what the service sees.
 if [[ -z ${LSIO_NON_ROOT_USER} ]]; then
     check=(s6-setuidgid abc python3 -m scanbutler check-config)
