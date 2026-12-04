@@ -503,7 +503,7 @@ class Settings:
             )
         # A key is only needed by inputs that call its provider: stacks always,
         # the scanner when it names files, Paperless with a cloud TEXT_SOURCE,
-        # and the API when its text source is a cloud provider.
+        # and the API, with the provider of API_TEXT_SOURCE.
         for provider, setting, key in (("mistral", "MISTRAL_API_KEY", api_key), ("claude", "ANTHROPIC_API_KEY", anthropic_key)):
             needing = [p.name for p in profiles if provider in p.providers]
             if api_enabled and provider == api_provider:

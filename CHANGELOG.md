@@ -14,15 +14,12 @@ layout, a changed webhook payload) only comes with a new major version.
   Trivy version; a manual run on `main` publishes `sha-<commit>` and no
   longer `latest`, which comes with release tags only.
 - pip no longer checks for a newer version during the image build.
-- Only the README section about Mistral says that the maintainer doesn't
-  test it; the other places just say "Mistral".
+- The note that the maintainer doesn't test Mistral stays in the README's
+  Mistral section and the bug report form; other places just say "Mistral".
 - README: a `docker run` example and the date of the Mistral comparison;
   the Unraid template dates its prices; the Unraid guide installs through
   Community Applications first.
-
-### Fixed
 - `.env.example` shows the real default of `BLANK_MAX_INK_PERCENT` (0.1).
-- The smoke test also searches the files for the Anthropic key.
 
 ## [2.0.0] - 2026-12-03
 
