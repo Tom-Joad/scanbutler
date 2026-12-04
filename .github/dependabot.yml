@@ -1,16 +1,35 @@
 version: 2
+# Every ecosystem: new releases wait 7 days (a hijacked release is usually
+# found and pulled within days); security updates don't wait. One grouped
+# pull request per ecosystem and week; security updates still come one by
+# one, as soon as there is a fix.
 updates:
   - package-ecosystem: pip
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      pip:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      docker:
+        patterns: ["*"]
   # Actions are pinned to commit SHAs; Dependabot updates the SHA and the
   # version comment together.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
