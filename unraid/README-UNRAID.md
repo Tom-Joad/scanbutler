@@ -1,7 +1,9 @@
 # Running Scanbutler on Unraid
 
-The container runs permanently and watches two inboxes. It has no web
-interface; everything it does shows up in the container log.
+The container runs permanently and watches the stacks and scanner inboxes,
+plus a Paperless inbox when `PAPERLESS_URL` and the token are set, and a second
+Paperless user's inbox with `PAPERLESS_2_TOKEN`. It has no web interface;
+everything it does shows up in the container log.
 
 ## Install
 

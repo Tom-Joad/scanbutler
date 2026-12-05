@@ -123,7 +123,7 @@ One image for both: Docker picks the right one.
 | Tag | Meaning |
 |---|---|
 | `latest` | The latest release |
-| `1.9.0`, `1.9` | A specific release / the latest patch of a minor version |
+| `2.1.0`, `2.1` | A specific release / the latest patch of a minor version |
 | `sha-<commit>` | A specific build |
 
 Images are built by GitHub Actions for every version tag (and manual workflow runs), published to
@@ -562,8 +562,8 @@ restart. The payload holds counts only, never file names:
 - `profiles` has one entry per enabled input; `paperless` appears only when
   `PAPERLESS_URL` is set, `paperless-2` only when `PAPERLESS_2_TOKEN` is.
 - `paused`, `pause_reason` and `paused_since` are always present. The last
-  two are `null` unless processing is paused. `pause_reason` is Mistral's
-  raw error text, up to 300 characters. `paused_since` is an ISO 8601
+  two are `null` unless processing is paused. `pause_reason` is the
+  provider's raw error text, up to 300 characters. `paused_since` is an ISO 8601
   timestamp in UTC.
 
 Every send and every failure appears in the container log, with the error
@@ -667,9 +667,10 @@ made.
 | Cost of the run, batch OCR, prices as of 2026-12-03 | about $0.85 | about $0.15 | about $0.08 | about $1.55 |
 
 Every run found all 21 boundaries. Mistral cut a little finer and flagged
-fewer documents in `review.md`; with Claude, more documents are flagged, which
-costs a look, not a wrong split. Splitting and naming took about 13 minutes
-with Mistral Large 4 and between one and two minutes with Claude.
+fewer documents in `review.md`. Claude flags more, so there is more to look
+through, but a flagged document is not a wrong split. Splitting and naming
+took about 13 minutes with Mistral Large 4 and between one and two minutes
+with Claude.
 
 Reading the pages, Claude Haiku 5.5 agreed with the majority of three
 readings on 99.8 % of numbers and words in a check of 24 pages. In an
@@ -762,9 +763,10 @@ medical scans):
 The remaining misses of both runs were debatable cases. One example is two
 X-ray views of the same examination that had been filed as two documents.
 
-In short: Mistral OCR splits somewhat better. For naming alone, as with
-scanner files, the difference was not measurable. That is why the defaults
-are what they are. If your scanner files are handwritten or of poor quality,
+Mistral OCR splits somewhat better. For naming alone, as with scanner
+files, the difference was not measurable, which is why stacks default to
+the provider and scanner files to `tesseract`. If your scanner files are
+handwritten or of poor quality,
 `SCANNER_TEXT_SOURCE=mistral` (or `claude`) may be worth the cost. For
 Claude, see the comparison under [Choosing a provider](#choosing-a-provider).
 
