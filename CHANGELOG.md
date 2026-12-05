@@ -5,6 +5,12 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.1.1] - 2026-12-05
+
+### Changed
+- Updated dependencies:
+  - linuxserver/baseimage-debian from `c20115d` to `547d1ef`
+
 ## [2.1.0] - 2026-12-04
 
 ### Security
@@ -909,6 +915,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.1.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Tom-Joad/scanbutler/compare/v1.11.0...v2.0.0
 [1.11.0]: https://github.com/Tom-Joad/scanbutler/compare/v1.10.4...v1.11.0
