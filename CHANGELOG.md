@@ -5,6 +5,13 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Docs
+- Plainer wording in the README and the Unraid template overview, and a
+  corrected description of `pause_reason` (the provider's raw error text, not
+  only Mistral's); the Unraid README now lists all inboxes.
+
 ## [2.1.0] - 2026-12-04
 
 ### Security

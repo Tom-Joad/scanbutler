@@ -16,10 +16,10 @@
     content. The Scanner input takes files from a document scanner, one document per file, and
     gives them the same OCR and naming. Uses Claude (Anthropic) for OCR (batch API) and naming, or Mistral;
     the text layer comes from a fresh Tesseract pass. No web UI: progress is in the container
-    log, and a review.md per stack in the Work folder lists uncertain splits. An optional third
-    input only adds the text layer and uploads to Paperless-ngx. Optionally reports the queue to
-    a webhook such as Home Assistant. An optional HTTP API lets other programs send a file and get
-    back a searchable PDF whose text layer also holds handwriting. Needs an Anthropic API key (or a Mistral key).
+    log, and a review.md per stack in the Work folder lists uncertain splits. Optional extras: a third
+    input that only adds the text layer and uploads to Paperless-ngx, queue reports to a webhook
+    such as Home Assistant, and an HTTP API that lets other programs send a file and get back a
+    searchable PDF whose text layer also holds handwriting. Needs an Anthropic API key (or a Mistral key).
   </Overview>
   <Category>Productivity: Tools:</Category>
   <ExtraParams>--security-opt no-new-privileges --memory=4g</ExtraParams>
