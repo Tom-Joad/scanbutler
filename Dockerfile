@@ -1,7 +1,7 @@
 # linuxserver.io's Debian 13 (trixie) base: s6-overlay, PUID/PGID/UMASK/TZ,
 # the abc user and docker mods, as in every linuxserver.io container.
 # Pinned by digest (a multi-arch index); Dependabot proposes new digests.
-FROM ghcr.io/linuxserver/baseimage-debian:trixie@sha256:c20115d325106d012e0510eaa563ee694a4b3807b5f0a3e8cf90a02378f23b00
+FROM ghcr.io/linuxserver/baseimage-debian:trixie@sha256:547d1ef705ff067de9202852f51a0a7613f8cf7d9c4bc7a7049524610285a706
 
 # image.source is what makes a GHCR package inherit the repository's
 # visibility instead of staying private on its own.
