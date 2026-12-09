@@ -5,6 +5,21 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.1.2] - 2026-12-09
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `dbus-bin` 1.16.6-0+deb13u1
+  - `dbus-daemon` 1.16.6-0+deb13u1
+  - `dbus-session-bus-common` 1.16.6-0+deb13u1
+  - `dbus-system-bus-common` 1.16.6-0+deb13u1
+  - `dbus` 1.16.6-0+deb13u1
+  - `libc-bin` 2.41-12+deb13u6
+  - `libc-l10n` 2.41-12+deb13u6
+  - `libc6` 2.41-12+deb13u6
+  - `libdbus-1-3` 1.16.6-0+deb13u1
+  - `locales` 2.41-12+deb13u6
+
 ## [2.1.1] - 2026-12-08
 
 ### Docs
@@ -927,6 +942,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.1.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Tom-Joad/scanbutler/compare/v1.11.0...v2.0.0
