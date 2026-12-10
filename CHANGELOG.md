@@ -5,6 +5,16 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Fixed
+- Paperless, the queue webhook and the other services are reachable again
+  by local names whose DNS server answers NXDOMAIN for the IPv6 address,
+  as AdGuard Home does for a DNS rewrite with only an IPv4 address. Since
+  2.2.0 the image's C library (musl) failed the whole lookup with
+  `Name does not resolve`; Scanbutler now retries it for IPv4 and IPv6
+  alone.
+
 ## [2.2.0] - 2026-12-10
 
 ### Changed
@@ -962,6 +972,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.0...HEAD
 [2.2.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.3...v2.2.0
 [2.1.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.1...v2.1.2

@@ -12,7 +12,7 @@ import threading
 import traceback
 from pathlib import Path, PurePosixPath
 
-from . import __version__, keycheck, languages, logging_setup, pdfops
+from . import __version__, dns, keycheck, languages, logging_setup, pdfops
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
 from .claude import ClaudeClient
 from .mistral import MistralClient
@@ -154,6 +154,9 @@ def main(argv: list[str] | None = None) -> int:
     # native PDF libraries (qpdf, pdfium, lxml) run in worker threads and
     # recurse on deeply nested files.
     threading.stack_size(THREAD_STACK_BYTES)
+    # musl also fails a lookup when the DNS server answers NXDOMAIN for the
+    # IPv6 address of a name that has an IPv4 one; see dns.py.
+    dns.install()
     try:
         return _main(argv)
     except Exception:  # noqa: BLE001 - the last line of defence
