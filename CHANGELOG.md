@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
-## [Unreleased]
+## [2.2.1] - 2026-12-10
 
 ### Fixed
 - Paperless, the queue webhook and the other services are reachable again
@@ -972,7 +972,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
-[Unreleased]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.0...HEAD
+[2.2.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.3...v2.2.0
 [2.1.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.1...v2.1.2
