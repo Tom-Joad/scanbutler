@@ -1,6 +1,6 @@
 """Name lookups that survive a DNS server answering NXDOMAIN for one address family.
 
-Some local DNS servers (AdGuard Home with a rewrite that only has an IPv4
+Some local DNS servers (a Cloudflare Gateway override with only an IPv4
 address, among others) answer the AAAA query for a local name with NXDOMAIN
 instead of an empty NOERROR. glibc takes the A record anyway; musl, which the
 Alpine image uses, reads the NXDOMAIN as "this name doesn't exist" and fails
