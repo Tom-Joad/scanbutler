@@ -5,6 +5,14 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.1.3] - 2026-12-10
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `exim4-base` 4.98.2-1+deb13u7
+  - `exim4-config` 4.98.2-1+deb13u7
+  - `exim4-daemon-light` 4.98.2-1+deb13u7
+
 ## [2.1.2] - 2026-12-09
 
 ### Security
@@ -942,6 +950,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.1.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.0.0...v2.1.0

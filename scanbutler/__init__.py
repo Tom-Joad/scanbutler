@@ -1,3 +1,3 @@
 """Split scanned PDF stacks into individual, named, searchable documents."""
 
-__version__ = "2.1.2"
+__version__ = "2.1.3"
