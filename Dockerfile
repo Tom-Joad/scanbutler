@@ -1,7 +1,7 @@
-# linuxserver.io's Debian 13 (trixie) base: s6-overlay, PUID/PGID/UMASK/TZ,
-# the abc user and docker mods, as in every linuxserver.io container.
+# linuxserver.io's Alpine base: s6-overlay, PUID/PGID/UMASK/TZ, the abc user
+# and docker mods, as in every linuxserver.io container.
 # Pinned by digest (a multi-arch index); Dependabot proposes new digests.
-FROM ghcr.io/linuxserver/baseimage-debian:trixie@sha256:547d1ef705ff067de9202852f51a0a7613f8cf7d9c4bc7a7049524610285a706
+FROM ghcr.io/linuxserver/baseimage-alpine:3.24@sha256:9422d2bfe642ec27ee974bf58add50e4b3b9b5d15eeb41af0844e3cbc3e8f3e3
 
 # image.source is what makes a GHCR package inherit the repository's
 # visibility instead of staying private on its own.
@@ -18,20 +18,19 @@ ENV PYTHONUNBUFFERED=1 \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
 # Tesseract and Ghostscript power the searchable text layer; unpaper backs
-# ocrmypdf's --clean. The upgrade picks up Debian security fixes newer than
-# the pinned base image. procps provides pwdx, which the base image's
-# with-contenv needs to apply UMASK to services; the trixie base lacks it.
-RUN apt-get update \
- && apt-get upgrade --yes \
- && apt-get install --yes --no-install-recommends \
-      python3 python3-venv tesseract-ocr ghostscript unpaper procps \
- && rm -rf /var/lib/apt/lists/*
+# ocrmypdf's --clean. The upgrade picks up Alpine security fixes newer than
+# the pinned base image. The app needs no cron, so the base image's cron
+# service is dropped.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache python3 tesseract-ocr ghostscript unpaper \
+ && rm -f /etc/s6-overlay/s6-rc.d/user/contents.d/svc-cron
 
-# Replace Debian's default models with tessdata_best: noticeably better on
-# poor scans, at the cost of speed. Checksums pin the exact files.
+# Tesseract's models come from tessdata_best: noticeably better on poor
+# scans, at the cost of speed. Checksums pin the exact files.
 ARG TESSDATA_BEST_TAG=4.1.0
 RUN set -eu; \
-    dir="$(dirname "$(find /usr/share/tesseract-ocr -name eng.traineddata | head -n1)")"; \
+    dir=/usr/share/tessdata; \
+    test -d "$dir"; \
     for entry in \
       "deu 8407331d6aa0229dc927685c01a7938fc5a641d1a9524f74838cdac599f0d06e" \
       "eng 8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba" \

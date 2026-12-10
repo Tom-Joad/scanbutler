@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import tempfile
+import threading
 import traceback
 from pathlib import Path, PurePosixPath
 
@@ -144,8 +145,15 @@ def _token(args: argparse.Namespace) -> int:
     return 0
 
 
+THREAD_STACK_BYTES = 8 * 1024 * 1024
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the command; whatever escapes becomes one JSON log line and exit code 1."""
+    # musl gives new threads a much smaller stack than glibc's 8 MiB; the
+    # native PDF libraries (qpdf, pdfium, lxml) run in worker threads and
+    # recurse on deeply nested files.
+    threading.stack_size(THREAD_STACK_BYTES)
     try:
         return _main(argv)
     except Exception:  # noqa: BLE001 - the last line of defence

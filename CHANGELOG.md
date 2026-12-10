@@ -5,6 +5,18 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- The image is built on linuxserver.io's Alpine base (3.24) instead of their
+  Debian base, and about a third smaller. It no longer carries packages
+  the app never uses, such as the Exim mail server that Debian's cron
+  brought along; the base image's cron service no longer runs. Tesseract
+  5.5.2, Ghostscript 10.08 and Python 3.14 (were 5.5.0, 10.05 and 3.13).
+  Settings, folders and the tessdata_best models stay the same. Custom
+  init scripts (`/custom-cont-init.d`) that install packages need `apk`
+  instead of `apt-get`.
+
 ## [2.1.3] - 2026-12-10
 
 ### Security
@@ -950,6 +962,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.3...HEAD
 [2.1.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.0...v2.1.1
