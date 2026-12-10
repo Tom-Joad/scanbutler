@@ -2,7 +2,7 @@
 # same libraries and Dependabot proposes every update as a pull request. The
 # direct dependencies (marked below) are the ones the code imports. To
 # refresh the tree by hand: put the direct ones in a requirements.in and run
-# `pip-compile --strip-extras --no-header requirements.in` on Python 3.13,
+# `pip-compile --strip-extras --no-header requirements.in` on Python 3.14,
 # then mark the direct ones again.
 annotated-doc==0.0.7
     # via fastapi

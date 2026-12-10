@@ -367,7 +367,7 @@ them with comments.
 **Container** (linuxserver.io conventions)
 
 The image is built on [linuxserver.io](https://www.linuxserver.io/)'s
-Debian base and behaves like their containers: it starts as root, gives the
+Alpine base and behaves like their containers: it starts as root, gives the
 `abc` user the IDs below and runs Scanbutler as `abc`.
 
 | Parameter | Default | Purpose |
