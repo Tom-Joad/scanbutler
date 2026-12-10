@@ -181,6 +181,15 @@ architecture. Map `/data` to a shared folder and `/config` to a folder for
 the container's own data, and set `PUID`/`PGID` to a user that may write
 there, as with any linuxserver.io container.
 
+**Local DNS names:** some local DNS servers, AdGuard Home with a DNS rewrite
+among them, answer with "name not found" (NXDOMAIN) when asked for the IPv6
+address of a name that only has an IPv4 one. The image's C library (musl)
+then treats the whole name as unknown. Scanbutler retries such a lookup for
+IPv4 and IPv6 alone, so `PAPERLESS_URL` and the webhooks work anyway. Other
+Alpine-based containers may still fail on the same names; a DNS server that
+answers "no IPv6 address" instead (NOERROR without data) fixes it for all of
+them.
+
 ## Quick start
 
 You need Docker and an API key from [Anthropic](https://platform.claude.com/)
