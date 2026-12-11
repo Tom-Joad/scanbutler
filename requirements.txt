@@ -26,9 +26,9 @@ charset-normalizer==3.5.3
     # via pdfminer-six
 click==8.5.1
     # via uvicorn
-cryptography==51.0.0
+cryptography==51.0.1
     # via pdfminer-six
-fastapi==0.165.0
+fastapi==0.165.1
     # via direct dependency
 fonttools==4.69.1
     # via
@@ -44,7 +44,7 @@ httpcore==1.0.9
     # via httpx
 httpx==0.29.0
     # via direct dependency
-idna==3.20
+idna==3.21
     # via
     #   anyio
     #   httpx
