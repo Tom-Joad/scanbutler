@@ -5,6 +5,12 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.2.2] - 2026-12-11
+
+### Changed
+- Changes on main that reach the image:
+  - Name Cloudflare Gateway overrides as the source of the NXDOMAIN answers (#209)
+
 ## [2.2.1] - 2026-12-10
 
 ### Fixed
@@ -972,6 +978,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.2.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.3...v2.2.0
 [2.1.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.2...v2.1.3
