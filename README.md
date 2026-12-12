@@ -481,6 +481,13 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `PAPERLESS_2_DIR` | `$DATA_DIR/paperless-2` | Root of the second input |
 | `PAPERLESS_2_TAGS` | — | Comma-separated tag ids for uploads through the second input |
 | `PAPERLESS_2_TEXT_SOURCE` | `tesseract` | As `PAPERLESS_TEXT_SOURCE`, for the second input |
+| `PAPERLESS_FILL` | — | What the chat model fills in for both Paperless inputs, comma-separated: `title`, `created`, `tags`, `correspondent`, `document_type`, `custom_fields`; empty: off; see [Filling in title, date, tags and more](#filling-in-title-date-tags-and-more) |
+| `PAPERLESS_FILL_EXISTING_ONLY` | `tags,document_type` | Which of `tags`, `correspondent` and `document_type` only take names that exist in Paperless; `none`: all may be created |
+| `PAPERLESS_FILL_CUSTOM_FIELDS` | — | Comma-separated names of the Paperless custom fields to fill; needs `custom_fields` in `PAPERLESS_FILL` |
+| `PAPERLESS_FILL_PROMPT_FILE` | `/config/paperless-fill-prompt.txt` | Your own instructions for the model; the built-in ones when the file doesn't exist |
+| `PAPERLESS_FILL_TOKEN` | — | API token of a Paperless user that may see and change the documents of both inputs; reads the lists and sets the fields. Empty: each input's own token |
+| `PAPERLESS_FILL_MARKER_TAG` | — | Tag name added to every document the container filled or tried to fill, e.g. `ai-processed` |
+| `PAPERLESS_FILL_UNFILLED_TAG` | `scanbutler-unfilled` | Tag name added to documents the model couldn't fill |
 | `PAPERLESS_SHARE_TAGS` | `false` | `true` removes the owner from every tag, so all users see it; needs a superuser token; see [Shared tags, correspondents and document types](#shared-tags-correspondents-and-document-types) |
 | `PAPERLESS_SHARE_CORRESPONDENTS` | `false` | The same for correspondents |
 | `PAPERLESS_SHARE_DOCUMENT_TYPES` | `false` | The same for document types |
@@ -1025,7 +1032,10 @@ nothing pauses for a spending limit, since nothing calls a provider.
 Set `PAPERLESS_URL` and `PAPERLESS_TOKEN` to enable a third inbox,
 `paperless/inbox/`. It is meant for documents that Paperless-ngx should name
 and tag itself, for example with an AI tagger such as
-[Zettelrobbe](https://github.com/admonstrator/zettelrobbe). For each file:
+[Zettelrobbe](https://github.com/admonstrator/zettelrobbe), or that the
+container fills in itself, see
+[Filling in title, date, tags and more](#filling-in-title-date-tags-and-more).
+For each file:
 
 1. ocrmypdf adds the Tesseract text layer, with the same settings as for the
    other inputs. By default, no paid service is involved; see
@@ -1043,7 +1053,8 @@ and tag itself, for example with an AI tagger such as
    its file name and adding `PAPERLESS_TAGS`, if set.
 4. The container follows Paperless's consumption task until a document has
    been created. Only then does the original move to `archive/`, and the work
-   copy is deleted.
+   copy is deleted. With `PAPERLESS_FILL` set, the model's title, date, tags
+   and so on are written to the new document just before that.
 
 ### Content from cloud OCR
 
@@ -1139,6 +1150,151 @@ scanner profile, or a second network folder, at it.
 like the first, with its own duplicate register in
 `/config/paperless-2/uploaded.json`: the same scan may go to both users. Every
 call it makes, uploads and content replacement included, uses its own token.
+
+### Filling in title, date, tags and more
+
+The container can fill in a document's title, date, tags, correspondent,
+document type and custom fields itself, like an AI tagger such as Zettelrobbe
+does, but before the document reaches Paperless. One chat request per document
+reads its text and proposes the values; they are written right after
+Paperless has created the document. It is off by default. Switch it on by
+listing the fields, for both Paperless inputs at once:
+
+```
+PAPERLESS_FILL=title,created,tags,correspondent,document_type
+```
+
+| Setting | Default | |
+|---|---|---|
+| `PAPERLESS_FILL` | | the fields to fill: `title`, `created` (the document's date), `tags`, `correspondent`, `document_type`, `custom_fields` |
+| `PAPERLESS_FILL_EXISTING_ONLY` | `tags,document_type` | kinds that only take names that exist in Paperless; `none` lets the model create all three |
+| `PAPERLESS_FILL_CUSTOM_FIELDS` | | names of the custom fields to fill, e.g. `Amount,Due date` |
+| `PAPERLESS_FILL_PROMPT_FILE` | `/config/paperless-fill-prompt.txt` | your instructions for the model |
+| `PAPERLESS_FILL_TOKEN` | | token of a Paperless user that may change the documents of both inputs |
+| `PAPERLESS_FILL_MARKER_TAG` | | tag added to every document the container filled or tried to fill |
+| `PAPERLESS_FILL_UNFILLED_TAG` | `scanbutler-unfilled` | tag added when the model couldn't fill a document |
+
+The chat model is the one of `LLM_PROVIDER`, the text the best one there is:
+the provider's Markdown with `PAPERLESS_TEXT_SOURCE=mistral` or `claude`,
+otherwise the Tesseract text layer. A long document is cut to
+`METADATA_MAX_CHARS`, keeping its start and end.
+
+**The prompt.** Write your instructions into `/config/paperless-fill-prompt.txt`,
+in plain words. The container adds the rest around them: the lists of your
+tags, correspondents and document types (only those it fills), which of them
+must come from the list, and the exact form of the answer. Without the file,
+built-in English instructions are used: a short title in the document's
+language, no addresses, the shortest common form of a company name, the date
+only when the document states it, up to four tags. An example of your own:
+
+```
+You file letters and bills for a family in Germany.
+- title: in German, at most five words, the kind of document and what it is about,
+  such as "Stromrechnung Dezember" or "Kündigung Mobilfunkvertrag".
+- correspondent: the company or office, without its legal form.
+- tags: one or two from the list; "Steuer" for anything the tax return needs.
+- Leave the date empty when the letter has none. Never use today's date.
+```
+
+Instructions that ask for more than the container can store, a language for
+example, do no harm: Paperless-ngx has no field for it, and the answer
+leaves it out. The file is read for every document, so a change applies to
+the next one without a restart.
+
+**Names.** A name the model proposes is compared with the existing ones
+after rules, without asking a model: case, accents and umlauts (`Müller` is
+`Mueller`), punctuation and word order are ignored, legal forms and articles
+of correspondents (`Example GmbH` is `Example`), and the plural of tags and
+document types (`Rechnungen` is `Rechnung`). A match uses the existing
+object. A name that matches nothing is left out for the kinds in
+`PAPERLESS_FILL_EXISTING_ONLY`, and created for the others, after the upload,
+with Paperless's automatic matching off. With
+`PAPERLESS_SHARE_CORRESPONDENTS=true` a new correspondent is then shared like
+any other ([Shared tags, correspondents and document types](#shared-tags-correspondents-and-document-types)).
+The lists are read from Paperless at most every 2 minutes.
+
+**What is written.** One `PATCH` per document sets the title, the date
+(checked to be a real date, not in the future), the correspondent, the
+document type, the custom fields with a value, and the tags. Tags are added:
+`PAPERLESS_TAGS`, tags from Paperless workflows and other custom fields stay.
+Custom fields of the types text, long text, URL, date, boolean, integer,
+number, monetary (`EUR12.50`) and select are filled; a value that doesn't
+fit the type is left out. Document links can't be filled; such a field, or
+one that doesn't exist, is named once in the log as `custom field type can't
+be filled` or `custom field not found in Paperless, not filled`.
+
+**A separate fill user.** By default, each input reads the lists and writes
+the fields with its own token, so each sees only its own user's tags and
+correspondents. `PAPERLESS_FILL_TOKEN` takes the token of a third Paperless
+user instead, for both inputs. It needs no superuser rights, but:
+
+- view permission for tags, correspondents, document types and custom
+  fields, and add permission for the kinds it may create;
+- view and change permission on every new document. A Paperless workflow
+  does that: trigger "Consumption started" or "Document added", action
+  "Assignment", with that user under "Grant view permissions" and "Grant
+  change permissions".
+
+The upload itself always uses the input's token, so the documents keep
+belonging to their users. With the input's own token the content of a cloud
+text source goes in the same `PATCH`; with a fill user it is replaced first,
+as the input's user. What the fill user creates belongs to it, and the owner
+of the document it was made for may see and change it; to show new tags and
+correspondents to every user, use the `PAPERLESS_SHARE_*` settings. The fill
+user works on one Paperless instance: it can't be combined with a
+`PAPERLESS_2_URL` that points to another.
+
+**Running alongside an AI tagger.** Set `PAPERLESS_FILL_MARKER_TAG` to the tag
+your tagger skips, for example `ai-processed`. Every document the container
+filled or tried to fill gets it, so the tagger leaves those documents alone,
+and older ones keep their tagger. The tag may belong to the fill user and be
+read-only for everybody else (`PAPERLESS_SHARE_TAGS_READONLY`).
+
+**When it fails:**
+
+- **Provider paused or unreachable** (see [Spending limit](#spending-limit-and-paused-processing)):
+  the file stays in the inbox and nothing is uploaded, as with a cloud text
+  source. With `PAPERLESS_FILL` set, the Paperless inputs always follow the
+  chat provider's pause.
+- **Less than 10 characters of text, no usable answer** (a refusal, a
+  malformed or empty answer), **or lists the token may not read** (HTTP
+  403): the document is uploaded without the fields and gets
+  `PAPERLESS_FILL_UNFILLED_TAG`, created if missing. Search for that tag to
+  find them.
+- **Paperless refuses the fields** (HTTP 403: the fill user may not change the
+  document, say): the document stays as uploaded, the warning
+  `paperless fields not filled` is logged, and the input's own user adds the
+  unfilled tag.
+- If a custom field value is refused, the other fields are written without
+  the custom fields (`paperless custom fields not accepted`).
+- The answer is kept in the file's work folder until the upload is done, so a
+  retry doesn't pay for it again, unless your lists of names changed in
+  between.
+
+The log names documents by their Paperless id and counts fields, tags and
+new objects (`paperless fields filled`); titles, names and the text never
+appear in it.
+
+**Trying it on existing documents.** Before you switch an AI tagger off,
+compare its work with the container's proposals:
+
+```
+docker exec scanbutler scanbutler fill --dry-run 1201 1202 1203
+```
+
+For each document id, one JSON line on the terminal holds the current values
+(`current`) and the proposal (`proposed`); a name that would be created ends
+in `(new)`, names that would be left out are under `left_out`. Nothing is
+written to Paperless. The dry run reads with `PAPERLESS_FILL_TOKEN`, or with
+`PAPERLESS_TOKEN` (`--profile paperless-2`: `PAPERLESS_2_TOKEN`), and uses
+the document's content in Paperless as the text. Its chat requests cost the
+same as for a new document and are counted in the usage figures; the log
+gets only the number of documents.
+
+**Cost and privacy.** One chat request per document; with Claude Haiku 5.5
+well under a cent, a little more the longer your lists of tags and
+correspondents. The document's text and the names in those lists go to the
+chat provider ([Privacy](#privacy)).
 
 ### Shared tags, correspondents and document types
 
@@ -1385,6 +1541,7 @@ described under [Choosing a provider](#choosing-a-provider):
 | OCR, direct (`OCR_MODE=direct`, HTTP API) | about $2 | about $0.70 |
 | Splitting and naming a stack | about $3 | about $0.40 |
 | Naming scanner files (Tesseract text) | well under a cent per file | well under a cent per file |
+| Filling in Paperless fields (`PAPERLESS_FILL`) | well under a cent per document | well under a cent per document |
 
 Neither provider has a free tier for this use. Haiku 5.5 costs more for a
 request above 100,000 prompt tokens; Scanbutler's requests stay far below.
@@ -1406,9 +1563,12 @@ this month, see [Usage in tokens and pages](#usage-in-tokens-and-pages).
 
 Every page of a stack is sent to the provider's API, first for OCR, then
 for splitting and naming. Stacks and named scanner files always send text
-to the chat model, even with `tesseract` as the text source. With
-`OPENAI_API_BASE` pointing at a server in your own network (Ollama, LM
-Studio, vLLM), nothing leaves the network. Only use this for documents you are entitled to process that way. If the documents belong
+to the chat model, even with `tesseract` as the text source; so do the
+Paperless inputs with `PAPERLESS_FILL` set, together with the names of your
+tags, correspondents and document types. With `OPENAI_API_BASE` pointing at
+a server in your own network (Ollama, LM Studio, vLLM), nothing leaves the
+network. Only use this
+for documents you are entitled to process that way. If the documents belong
 to someone else, get their consent first, especially for health or
 financial records.
 

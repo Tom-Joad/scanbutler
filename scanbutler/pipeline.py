@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import boundaries, metadata, pdfops, priority, retention
+from . import boundaries, fill, metadata, pdfops, priority, retention
 from .config import Profile, Settings
 from .fileio import write_json
 from .naming import build_stem, sanitize, unique_path
@@ -606,12 +606,24 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
             )
 
     content = None
+    pages = None
     if profile.text_source != "tesseract":
         # Fetched before the upload, so the content can be replaced within
         # seconds of the document appearing: before a tagger watching
         # Paperless is likely to read it.
         pages = read_text(src, work, settings, backend, profile.text_source)
         content = paperless_content([page for page in pages if page.index not in blank])
+
+    filler = proposal = None
+    if profile.fill:
+        # Asked before the upload as well: a paused or unreachable provider
+        # keeps the file in the inbox. The answer is cached, so a retry
+        # doesn't pay again, unless the lists of names changed meanwhile.
+        filler = fill.Filler(settings, profile, client)
+        text_pages = [page for page in (pages or _tesseract_pages(work)) if page.index not in blank]
+        proposal, reason = filler.analyse(text_pages, CachedChat(pick(backend, profile.chat), work / LLM_CACHE))
+        if proposal is None:
+            log.info("paperless fields left unfilled", extra={"source": source, "reason": reason})
 
     state = work / UPLOAD
     if state.exists():
@@ -644,14 +656,17 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
 
     document = task_document_id(task)
     log.info("paperless document created", extra={"source": source, "document": document})
-    if content is not None and document is not None:
-        try:
-            client.set_content(document, content)
-            log.info("paperless content replaced", extra={"document": document, "chars": len(content)})
-        except (PaperlessError, PaperlessUnavailable) as exc:
-            # The document exists either way; uploading again would only
-            # create a duplicate. Keep Tesseract's content and say so.
-            log.warning("paperless content not replaced", extra={"document": document, "error": str(exc)[:300]})
+    # Filling as the input's own user: the content goes in the same PATCH.
+    merged = filler is not None and filler.shares_client and content is not None
+    if document is not None:
+        if content is not None and not merged:
+            _replace_content(client, document, content)
+        if filler is not None:
+            if filler.apply(document, proposal, content if merged else None):
+                log.info("paperless content replaced", extra={"document": document, "chars": len(content)})
+            elif merged:
+                # The fields failed and took the content with them: on its own, then.
+                _replace_content(client, document, content)
     with _LEDGER_LOCK:  # re-read: other uploads may have finished meanwhile
         uploaded = _read_ledger(ledger)
         # pending_archive: until the watcher has moved the original to
@@ -661,3 +676,13 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
     # Nothing left to review: the work copy would only duplicate the document.
     shutil.rmtree(work, ignore_errors=True)
     return document
+
+
+def _replace_content(client, document: int, content: str) -> None:
+    try:
+        client.set_content(document, content)
+        log.info("paperless content replaced", extra={"document": document, "chars": len(content)})
+    except (PaperlessError, PaperlessUnavailable) as exc:
+        # The document exists either way; uploading again would only
+        # create a duplicate. Keep Tesseract's content and say so.
+        log.warning("paperless content not replaced", extra={"document": document, "error": str(exc)[:300]})

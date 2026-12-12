@@ -52,6 +52,14 @@ class PaperlessUnavailable(RuntimeError):
     """Paperless can't be reached or refuses the token; try again later."""
 
 
+class PaperlessForbidden(PaperlessUnavailable):
+    """HTTP 403: the token's user may not do this.
+
+    Waited out like any refusal of the token, except where a caller knows that
+    waiting won't help (the fill's lists, fill.py).
+    """
+
+
 # The task format changed with Paperless-ngx 3: "status" became lower case,
 # "result" became "result_data" and "related_document" became
 # "related_document_ids". These helpers read both formats.
@@ -104,7 +112,8 @@ class PaperlessClient:
         except httpx.TransportError as exc:
             raise PaperlessUnavailable(f"{type(exc).__name__}: {exc}") from exc
         if response.status_code in (401, 403):
-            raise PaperlessUnavailable(f"HTTP {response.status_code}: token rejected, check {self._token_setting}")
+            kind = PaperlessForbidden if response.status_code == 403 else PaperlessUnavailable
+            raise kind(f"HTTP {response.status_code}: token rejected, check {self._token_setting}")
         if response.status_code >= 500:
             raise PaperlessUnavailable(f"HTTP {response.status_code}: {response.text[:200]}")
         if response.status_code >= 400:
@@ -129,7 +138,30 @@ class PaperlessClient:
 
     def set_content(self, document_id: int, content: str) -> None:
         """Replace the document's text content (what Paperless shows and indexes)."""
-        self._request("PATCH", f"/api/documents/{document_id}/", json={"content": content})
+        self.update_document(document_id, {"content": content})
+
+    def document(self, document_id: int) -> dict:
+        """One document with its content, title, tags, correspondent, type, date and custom fields."""
+        return self._request("GET", f"/api/documents/{document_id}/").json()
+
+    def update_document(self, document_id: int, fields: dict) -> None:
+        """Change the given fields of a document; tags and custom_fields replace the whole list."""
+        self._request("PATCH", f"/api/documents/{document_id}/", json=fields)
+
+    def create(self, kind: str, name: str, share_with: tuple[int, ...] = ()) -> dict:
+        """A new tag, correspondent or document type, which Paperless won't assign on its own.
+
+        It belongs to the token's user; `share_with` users may see and change it too.
+        """
+        # matching_algorithm 0 is "none": Paperless's auto-matching leaves it alone.
+        body: dict[str, Any] = {"name": name, "matching_algorithm": 0}
+        if share_with:
+            users = {"users": list(share_with), "groups": []}
+            body["set_permissions"] = {"view": users, "change": users}
+        return self._request("POST", f"/api/{kind}/", json=body).json()
+
+    def custom_fields(self) -> list[dict]:
+        return self._all("/api/custom_fields/")
 
     def task(self, task_id: str) -> dict | None:
         result = self._request("GET", "/api/tasks/", params={"task_id": task_id}).json()
@@ -147,10 +179,10 @@ class PaperlessClient:
                 return items
             page += 1
 
-    def objects(self, kind: str) -> list[dict]:
+    def objects(self, kind: str, full_perms: bool = True) -> list[dict]:
         """Every object of `kind` (tags, correspondents, document_types) the
-        token may see, with its owner and permissions."""
-        return self._all(f"/api/{kind}/", {"full_perms": "true"})
+        token may see; with `full_perms` also its owner and permissions, which take Paperless longer."""
+        return self._all(f"/api/{kind}/", {"full_perms": "true"} if full_perms else None)
 
     def tags(self) -> list[dict]:
         return self.objects("tags")
