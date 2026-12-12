@@ -13,14 +13,12 @@ import base64
 import io
 import json
 import logging
-import threading
 import time
-from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 
 import httpx
-from . import pdfops
+from . import pdfops, usage
 from .provider import ApiClient, ApiError
 
 log = logging.getLogger(__name__)
@@ -179,9 +177,6 @@ class ClaudeClient(ApiClient):
         self.llm_model = llm_model
         self.effort = effort
         self.inference_geo = inference_geo
-        # Tokens billed so far, for the log and for measurements.
-        self.usage: Counter[str] = Counter()
-        self._usage_lock = threading.Lock()
 
     def is_limit_response(self, response: httpx.Response) -> bool:
         if response.status_code in (401, 402, 403):
@@ -214,18 +209,12 @@ class ClaudeClient(ApiClient):
             params["inference_geo"] = self.inference_geo
         return params
 
-    def _count(self, message: dict[str, Any], batch: bool = False) -> None:
-        usage = message.get("usage") or {}
-        prefix = "batch_" if batch else ""
-        with self._usage_lock:
-            for key in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
-                if isinstance(usage.get(key), int):
-                    self.usage[prefix + key] += usage[key]
+    @staticmethod
+    def usage_of(result: dict[str, Any]) -> dict[str, int]:
+        return usage.from_anthropic(result.get("usage"))
 
     def message(self, params: dict[str, Any]) -> dict[str, Any]:
-        result = self._post("/messages", params)
-        self._count(result)
-        return result
+        return self._post("/messages", params)
 
     # --- Page text -------------------------------------------------------------
 
@@ -350,8 +339,10 @@ class ClaudeClient(ApiClient):
             record = json.loads(line)
             result = record.get("result") or {}
             if result.get("type") == "succeeded" and isinstance(result.get("message"), dict):
-                self._count(result["message"], batch=True)
                 results[record["custom_id"]] = result["message"]
+        # Only OCR runs as a batch. Counted under the name the request used:
+        # the answer may name the dated model instead.
+        self.count(list(results.values()), self.ocr_model, "batch")
         return results
 
     def delete_files(self, file_ids: list[str | None]) -> None:

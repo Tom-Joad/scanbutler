@@ -619,6 +619,89 @@ template:
 Then set
 `QUEUE_WEBHOOK_URL=http://<home-assistant>:8123/api/webhook/scanbutler-queue-CHANGE-ME`.
 
+### Usage in tokens and pages
+
+The payload also carries `usage`: how much Scanbutler used each provider
+today and this month, as the providers count it. It holds tokens and pages,
+not money, because prices differ by account and change. Multiply by your
+own prices, for example in Home Assistant (below).
+
+```json
+"usage": {
+  "day": "2026-12-12",
+  "today": {
+    "claude": {
+      "claude-haiku-5-5": {
+        "direct": {"input": 2330, "output": 154, "cache_read": 0, "cache_write": 0, "pages": 0},
+        "batch":  {"input": 25000, "output": 9000, "cache_read": 0, "cache_write": 0, "pages": 0}
+      }
+    }
+  },
+  "month_start": "2026-12-01",
+  "month": {
+    "claude": {"claude-haiku-5-5": {"direct": {"input": 41200, "output": 3100, "cache_read": 0, "cache_write": 0, "pages": 0}, "batch": {"input": 250000, "output": 90000, "cache_read": 0, "cache_write": 0, "pages": 0}}},
+    "mistral": {"mistral-ocr-latest": {"batch": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "pages": 120}}}
+  }
+}
+```
+
+- `today` and `month` are grouped by provider (`claude`, `mistral`), then
+  by model as set in the settings (`ANTHROPIC_OCR_MODEL`,
+  `MISTRAL_LLM_MODEL` and so on), then by `direct` or `batch`. Batch
+  requests usually cost half, so they are counted apart.
+- Each of these has all five counters: `input` (prompt tokens at the full
+  price, without cache reads and writes), `output` (answer tokens, thinking
+  included), `cache_read`, `cache_write` and `pages`. Mistral OCR is billed
+  per page, so it counts `pages` and no tokens.
+- A provider, model or mode appears once it was used in that day or month;
+  until then it is missing, and `today` or `month` can be `{}`. Templates
+  need a default (`| default(0)`).
+- `day` and `month_start` are local dates in the container's time zone
+  (`TZ`); at midnight `today` starts again from `{}`, on the first of the
+  month `month` does too.
+- The counts are kept in `/config/usage.json`, so a restart keeps them. The
+  file holds the days of this and the previous month and the months of the
+  last two years. Delete it to start from zero. A file Scanbutler can't
+  read is moved to `usage.json.bad`, and counting starts again.
+- Only Scanbutler's own requests are counted, from the HTTP API's too. The
+  numbers are an approximation: a request that fails on the way, after the
+  provider has already billed it, is missing, and a batch whose results
+  were being saved when the container stopped is counted again when they
+  are fetched once more.
+- A change of only the usage is sent at most once a minute; otherwise it
+  goes along with the next report.
+
+A cost sensor with your own prices goes into the `sensor:` list of the
+template above (a webhook id can be used by only one trigger). The prices
+here are placeholders: put in what your provider charges you per million
+tokens, and per 1,000 pages for Mistral OCR.
+
+```yaml
+      - name: Scanbutler cost this month
+        unique_id: scanbutler_cost_month
+        unit_of_measurement: USD
+        state: >
+          {# YOUR prices, per million tokens; batch is taken as half price. #}
+          {% set prices = {
+               "claude-haiku-5-5": {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25},
+               "mistral-large-4-0": {"input": 0.5, "output": 1.5, "cache_read": 0.05, "cache_write": 0} } %}
+          {% set price_per_1000_pages = 2.0 %}
+          {% set ns = namespace(total=0) %}
+          {% set month = (trigger.json.usage | default({})).month | default({}) %}
+          {% for provider, models in month.items() %}
+            {% for model, modes in models.items() %}
+              {% for mode, n in modes.items() %}
+                {% set factor = 0.5 if mode == "batch" else 1 %}
+                {% for kind, price in (prices[model] | default({})).items() %}
+                  {% set ns.total = ns.total + n[kind] * price / 1000000 * factor %}
+                {% endfor %}
+                {% set ns.total = ns.total + n.pages * price_per_1000_pages / 1000 * factor %}
+              {% endfor %}
+            {% endfor %}
+          {% endfor %}
+          {{ ns.total | round(2) }}
+```
+
 ## Choosing a provider
 
 Scanbutler reads pages and asks a chat model through one of two providers:
@@ -1089,6 +1172,9 @@ request above 100,000 prompt tokens; Scanbutler's requests stay far below.
 [Anthropic's pricing](https://platform.claude.com/docs/en/about-claude/pricing)
 for current figures.
 
+The queue webhook reports the tokens and pages Scanbutler used, today and
+this month, see [Usage in tokens and pages](#usage-in-tokens-and-pages).
+
 ## Privacy
 
 Every page of a stack is sent to the provider's API, first for OCR, then
@@ -1130,7 +1216,7 @@ and [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-d
 - API jobs keep the uploaded file, the provider's reading and the results in
   `/config/api/jobs/` until `API_RESULT_HOURS` (24) after they finished, or
   until the program deletes the job.
-- The queue webhook sends counts only.
+- The queue webhook sends counts only: files, and the tokens and pages used per model.
 - Languages beyond the built-in ones are downloaded from GitHub (or
   `TESSDATA_URL`) at startup. The request names only the language file.
 

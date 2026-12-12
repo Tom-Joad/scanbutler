@@ -29,7 +29,8 @@ USAGE = {"input_tokens": 100, "output_tokens": 20}
 
 def _message(answer: dict | None, stop_reason: str = "end_turn") -> dict:
     content = [{"type": "text", "text": json.dumps(answer, ensure_ascii=False)}] if answer is not None else []
-    message = {"id": "msg_fake", "type": "message", "role": "assistant", "content": content,
+    # Answers name the dated model; usage is counted under the name the request used.
+    message = {"id": "msg_fake", "type": "message", "role": "assistant", "model": "claude-fake-20261201", "content": content,
                "stop_reason": stop_reason, "usage": USAGE}
     if stop_reason == "refusal":
         message["stop_details"] = {"type": "refusal", "category": "cyber", "explanation": "fake"}

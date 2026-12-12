@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 import httpx
 
+from . import usage
 from .provider import ApiClient, ApiError
 
 log = logging.getLogger(__name__)
@@ -71,6 +72,15 @@ class MistralClient(ApiClient):
 
     def is_limit_response(self, response: httpx.Response) -> bool:
         return is_limit_response(response)
+
+    @staticmethod
+    def usage_of(result: dict[str, Any]) -> dict[str, int]:
+        """Pages for OCR (billed per page), tokens for chat."""
+        if isinstance(result.get("pages"), list):
+            info = result.get("usage_info")
+            pages = info.get("pages_processed") if isinstance(info, dict) else None
+            return {"pages": pages if isinstance(pages, int) else len(result["pages"])}
+        return usage.from_openai(result.get("usage"))
 
     # --- OCR ------------------------------------------------------------------
 
@@ -173,6 +183,8 @@ class MistralClient(ApiClient):
             response = record.get("response") or {}
             if response.get("status_code") == 200 and isinstance(response.get("body"), dict):
                 results[record["custom_id"]] = response["body"]
+        # One model per batch job: the one it was created with (only OCR runs as a batch).
+        self.count(list(results.values()), job.get("model") or self.ocr_model, "batch")
         return results
 
     def delete_files(self, file_ids: list[str | None]) -> None:

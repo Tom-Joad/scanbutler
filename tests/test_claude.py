@@ -129,7 +129,7 @@ def test_starting_line_names_the_provider_per_input(env, monkeypatch, capsys):
 # --- The client -------------------------------------------------------------------
 
 
-def test_chat_sends_effort_and_schema_without_sampling_parameters():
+def test_chat_sends_effort_and_schema_without_sampling_parameters(counted):
     sent = []
 
     def handler(request):
@@ -144,7 +144,7 @@ def test_chat_sends_effort_and_schema_without_sampling_parameters():
     assert body["output_config"]["effort"] == "low" and body["output_config"]["format"]["type"] == "json_schema"
     assert "temperature" not in body and "top_p" not in body
     assert body["inference_geo"] == "us"
-    assert c.usage["input_tokens"] == 100
+    assert counted() == {"claude": {"llm-model": {"direct": {"input": 100, "output": 20, "cache_read": 0, "cache_write": 0, "pages": 0}}}}
 
 
 def test_a_refused_chat_is_not_parsed():
@@ -197,7 +197,7 @@ def ocr(tmp_path, fake, batch=OPTIONS, pages=len(TEXTS)):
     return run_ocr(src, tmp_path / "ocr", client(fake), chunk_pages=50, concurrency=1, batch=batch)
 
 
-def test_batch_reads_every_page_and_deletes_the_batch(tmp_path):
+def test_batch_reads_every_page_and_deletes_the_batch(tmp_path, counted):
     fake = FakeClaude(TEXTS)
 
     pages = ocr(tmp_path, fake)
@@ -209,6 +209,9 @@ def test_batch_reads_every_page_and_deletes_the_batch(tmp_path):
     assert fake.deleted == ["msgbatch_0"]
     assert "POST /messages" not in fake.calls  # nothing at full price
     assert not (tmp_path / "ocr" / BATCH_STATE).exists()
+    # Counted as batch tokens, under the OCR model, once per chunk.
+    chunks = len(fake.batches["msgbatch_0"]["requests"])
+    assert counted() == {"claude": {"ocr-model": {"batch": {"input": 100 * chunks, "output": 20 * chunks, "cache_read": 0, "cache_write": 0, "pages": 0}}}}
 
 
 def test_restart_resumes_the_batch_instead_of_paying_again(tmp_path, monkeypatch):

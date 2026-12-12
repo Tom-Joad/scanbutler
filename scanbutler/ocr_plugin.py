@@ -13,6 +13,8 @@ own process, so it is configured through the environment:
   not deskewed) image and asks again; the same image is never paid twice.
 - SCANBUTLER_RATE_FILE: request slots shared with the main process,
   so all of them together keep to the provider's `*_MAX_RPS`.
+- SCANBUTLER_USAGE_FILE: the tokens and pages used, counted together with
+  the main process (usage.py).
 - MISTRAL_API_KEY, MISTRAL_API_BASE, MISTRAL_OCR_MODEL, MISTRAL_TIMEOUT,
   MISTRAL_MAX_RPS; or ANTHROPIC_API_KEY, ANTHROPIC_API_BASE,
   ANTHROPIC_OCR_MODEL, ANTHROPIC_EFFORT, ANTHROPIC_INFERENCE_GEO,
@@ -37,7 +39,7 @@ from ocrmypdf.builtin_plugins.tesseract_ocr import TesseractOcrEngine
 from ocrmypdf.hocrtransform.hocr_parser import HocrParser
 from PIL import Image
 
-from . import hybrid, images
+from . import hybrid, images, usage
 from .fileio import write_json
 from .provider import NAMES
 
@@ -55,6 +57,7 @@ CLAUDE_MAX_SIDE = 2400
 
 
 HYBRID_RATE = "SCANBUTLER_RATE_FILE"
+USAGE_FILE = "SCANBUTLER_USAGE_FILE"
 
 _CLIENT = None
 _CLIENT_LOCK = threading.Lock()
@@ -100,6 +103,9 @@ def _client():
 
     with _CLIENT_LOCK:
         if _CLIENT is None:
+            counts = os.environ.get(USAGE_FILE, "").strip()
+            if counts:
+                usage.configure(Path(counts))
             _CLIENT = client_from_env(os.environ)
         return _CLIENT
 

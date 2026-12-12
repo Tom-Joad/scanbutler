@@ -13,12 +13,13 @@ import logging
 import random
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from . import priority
+from . import priority, usage
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +110,20 @@ class ApiClient:
 
     def is_limit_response(self, response: httpx.Response) -> bool:
         raise NotImplementedError
+
+    @staticmethod
+    def usage_of(result: dict[str, Any]) -> dict[str, int]:
+        """The counts for usage.record in one answer; empty for answers that carry none (a batch job)."""
+        raise NotImplementedError
+
+    def count(self, results: list[Any], model: Any, mode: str = "direct") -> None:
+        """Add the usage of answers to the shared counts (usage.py): a batch's in one write."""
+        total: Counter[str] = Counter()
+        for result in results:
+            if isinstance(result, dict):
+                total.update(self.usage_of(result))
+        if total:
+            usage.record(self.provider, model if isinstance(model, str) else "", mode, **total)
 
     def _error(self, kind: type[ApiError], message: str) -> ApiError:
         return kind(message, self.provider)
@@ -213,7 +228,10 @@ class ApiClient:
         raise self._error(ApiUnavailable, f"{path}: giving up after {self.max_attempts} attempts")
 
     def _post(self, path: str, body: dict[str, Any], *, repeatable: bool = True) -> dict[str, Any]:
-        return self._request("POST", path, repeatable=repeatable, json=body).json()
+        result = self._request("POST", path, repeatable=repeatable, json=body).json()
+        # Counted under the model asked for: the name the user set and prices.
+        self.count([result], body.get("model"))
+        return result
 
 
 class Providers(dict):

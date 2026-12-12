@@ -37,11 +37,11 @@ class FakeApi:
             done = self.polls > 1
             return httpx.Response(
                 200,
-                json={"id": "job-1", "status": "SUCCESS" if done else "RUNNING", "output_file": "file-out" if done else None},
+                json={"id": "job-1", "model": "ocr-model", "status": "SUCCESS" if done else "RUNNING", "output_file": "file-out" if done else None},
             )
         if route == "GET /v1/files/file-out/content":
             lines = [
-                {"custom_id": "a", "response": {"status_code": 200, "body": {"pages": [{"index": 0, "markdown": "A"}]}}},
+                {"custom_id": "a", "response": {"status_code": 200, "body": {"pages": [{"index": 0, "markdown": "A"}], "usage_info": {"pages_processed": 1}}}},
                 {"custom_id": "b", "response": {"status_code": 500, "body": {"message": "failed"}}},
             ]
             return httpx.Response(200, content="\n".join(json.dumps(line) for line in lines).encode())
@@ -56,7 +56,7 @@ def client(api: FakeApi) -> MistralClient:
     return c
 
 
-def test_batch_round_trip_keeps_only_successful_results():
+def test_batch_round_trip_keeps_only_successful_results(counted):
     api = FakeApi()
     c = client(api)
 
@@ -68,6 +68,8 @@ def test_batch_round_trip_keeps_only_successful_results():
     assert [line["custom_id"] for line in api.uploaded] == ["a", "b"]
     assert api.uploaded[0]["body"]["document"]["document_url"].startswith("data:application/pdf;base64,")
     assert list(results) == ["a"] and c.ocr_pages(results["a"])[0]["markdown"] == "A"
+    # Only the successful request is billed; OCR in pages, at batch price.
+    assert counted() == {"mistral": {"ocr-model": {"batch": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "pages": 1}}}}
     assert api.calls[-2:] == ["DELETE /v1/files/file-in", "DELETE /v1/files/file-out"]
 
 
@@ -149,3 +151,28 @@ def test_stale_rate_file_does_not_stall(tmp_path):
     client._wait_for_cooldown()
     assert clock.monotonic() - started < 0.5
     client.close()
+
+
+def test_ocr_pages_and_chat_tokens_are_counted(counted):
+    def api(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/ocr":
+            pages = [{"index": 1, "markdown": "B"}, {"index": 0, "markdown": "A"}]
+            return httpx.Response(200, json={"model": "mistral-ocr-2512", "pages": pages, "usage_info": {"pages_processed": 2, "doc_size_bytes": 9}})
+        usage = {"prompt_tokens": 1000, "completion_tokens": 50, "total_tokens": 1050, "prompt_tokens_details": {"cached_tokens": 400}}
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}], "usage": usage})
+
+    c = MistralClient("key", "https://api.test/v1", "mistral-ocr-latest", "mistral-large-latest", max_attempts=1)
+    c._http = httpx.Client(base_url="https://api.test/v1", transport=httpx.MockTransport(api))
+
+    assert [p["markdown"] for p in c.ocr_pdf(b"%PDF")] == ["A", "B"]
+    c.chat_json("system", "user", {"type": "object"}, "document_metadata")
+    c.chat_json("system", "user", {"type": "object"}, "document_metadata")
+
+    # Under the model asked for, not the one the alias resolved to; cached
+    # prompt tokens are billed apart, so they are not in `input`.
+    assert counted() == {
+        "mistral": {
+            "mistral-ocr-latest": {"direct": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "pages": 2}},
+            "mistral-large-latest": {"direct": {"input": 1200, "output": 100, "cache_read": 800, "cache_write": 0, "pages": 0}},
+        }
+    }
