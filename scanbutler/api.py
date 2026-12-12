@@ -5,8 +5,8 @@ POST /api/v1/jobs takes a PDF or an image as the request body and answers at onc
 the caller asks for the status, or names a `callback_url` that is told when
 the job is done, and then downloads result.pdf and result.json. Each job
 lives in its own folder under WORK_DIR/api/jobs, so queued jobs survive a
-restart. The text layer comes from Tesseract, corrected by Mistral OCR or
-Claude (see hybrid.py), with the provider's direct API: a caller is waiting.
+restart. The text layer comes from Tesseract, corrected by Mistral OCR,
+Claude or OpenAI (see hybrid.py), with the provider's direct API: a caller is waiting.
 """
 
 import json
@@ -267,6 +267,12 @@ def process(job: dict, folder: Path, settings: Settings) -> int:
         "ANTHROPIC_INFERENCE_GEO": settings.anthropic_inference_geo,
         "ANTHROPIC_TIMEOUT": str(settings.anthropic_timeout),
         "ANTHROPIC_MAX_RPS": str(settings.anthropic_max_rps),
+        "OPENAI_API_KEY": settings.openai_api_key,
+        "OPENAI_API_BASE": settings.openai_api_base,
+        "OPENAI_OCR_MODEL": settings.openai_ocr_model,
+        "OPENAI_REASONING_EFFORT": settings.openai_reasoning_effort,
+        "OPENAI_TIMEOUT": str(settings.openai_timeout),
+        "OPENAI_MAX_RPS": str(settings.openai_max_rps),
     }
     pdfops.make_searchable(
         pdf,

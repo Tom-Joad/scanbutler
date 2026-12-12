@@ -35,6 +35,19 @@ layout, a changed webhook payload) only comes with a new major version.
   queue webhook: no file names, settings or error texts.
 - The health check asks the server's new `/health` while the web interface
   or the API is on.
+- A third provider: OpenAI and every server that speaks its Chat Completions
+  protocol, such as OpenRouter, Gemini's OpenAI compatibility, LM Studio,
+  Ollama, vLLM or LiteLLM (not tested by the maintainer). `openai` is a new
+  value for `LLM_PROVIDER`, the `*_TEXT_SOURCE` settings and
+  `API_TEXT_SOURCE`; new settings `OPENAI_API_KEY`, `OPENAI_API_BASE`,
+  `OPENAI_OCR_MODEL`, `OPENAI_LLM_MODEL`, `OPENAI_REASONING_EFFORT`,
+  `OPENAI_MAX_RPS` and `OPENAI_TIMEOUT`. A server that needs no key (a local
+  one) is set up by `OPENAI_API_BASE` alone, so documents can stay in your
+  network. Pages are sent as images, one per request, and always as direct
+  requests: there is no batch API for this provider. The key check at start,
+  the pause on a spent quota and the usage counts cover it too. With more
+  than one provider set up, the settings that pick one have to be set, as
+  before with two keys.
 
 ## [2.2.1] - 2026-12-10
 

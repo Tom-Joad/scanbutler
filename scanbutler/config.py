@@ -23,14 +23,22 @@ class ConfigError(RuntimeError):
 
 
 class AmbiguousProvider(ConfigError):
-    """Both providers' keys are set and a setting that picks one is missing."""
+    """More than one provider is set up and a setting that picks one is missing."""
 
 
 # The cloud services; the settings name them in lower case.
-PROVIDERS = ("mistral", "claude")
+PROVIDERS = ("mistral", "claude", "openai")
 TEXT_SOURCES = (*PROVIDERS, "tesseract")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 INFERENCE_GEOS = ("global", "us")
+# OpenAI's own API; any other OPENAI_API_BASE is a compatible server.
+OPENAI_DEFAULT_BASE = "https://api.openai.com/v1"
+OPENAI_DEFAULT_MODEL = "gpt-6-luna"
+
+
+def openai_set_up(key: str, base: str) -> bool:
+    """OpenAI by its key, or a compatible server at another OPENAI_API_BASE (maybe without a key)."""
+    return bool(key) or base != OPENAI_DEFAULT_BASE
 
 
 def _str(name: str, default: str) -> str:
@@ -148,6 +156,12 @@ def _public_url() -> str:
     return f"{parts.scheme}://{parts.hostname}" + (f":{port}" if port and port != default else "")
 
 
+def _openai_effort(base: str) -> str:
+    """OPENAI_REASONING_EFFORT: "off" is never sent; unset or empty is low with OpenAI, not sent elsewhere."""
+    value = _str("OPENAI_REASONING_EFFORT", "low" if base == OPENAI_DEFAULT_BASE else "").lower()
+    return "" if value == "off" else value
+
+
 def _naming(name: str) -> bool:
     """on/off, also true/false: whether an input names its documents."""
     raw = os.environ.get(name, "").strip().lower()
@@ -251,7 +265,7 @@ class Profile:
     root: Path
     split: bool
     # Where the text for splitting and naming comes from: "mistral" (Mistral
-    # OCR) or "claude" (both paid), or "tesseract" (the text layer ocrmypdf
+    # OCR), "claude" or "openai" (all paid), or "tesseract" (the text layer ocrmypdf
     # adds anyway, free).
     text_source: str = "mistral"
     # Hand the result to Paperless-ngx instead of writing it to output/.
@@ -382,7 +396,15 @@ class Settings:
     anthropic_timeout: float = 300.0
     anthropic_max_rps: float = 1.0
     anthropic_inference_geo: str = "global"
-    # Who splits and names: "mistral" or "claude".
+    # OpenAI, or a server that speaks its Chat Completions protocol (OPENAI_API_BASE).
+    openai_api_key: str = field(default="", repr=False)
+    openai_api_base: str = OPENAI_DEFAULT_BASE
+    openai_ocr_model: str = OPENAI_DEFAULT_MODEL
+    openai_llm_model: str = OPENAI_DEFAULT_MODEL
+    openai_reasoning_effort: str = "low"
+    openai_timeout: float = 300.0
+    openai_max_rps: float = 1.0
+    # Who splits and names: "mistral", "claude" or "openai".
     llm_provider: str = "mistral"
     # Who corrects Tesseract's text layer in the HTTP API.
     api_provider: str = "mistral"
@@ -404,11 +426,21 @@ class Settings:
     def from_env(cls, require_api_key: bool = True) -> "Settings":
         api_key = os.environ.get("MISTRAL_API_KEY", "").strip()
         anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-        # The provider follows the key that is set. With both, every setting
-        # that picks one has to be explicit (checked below). Without any key it
-        # is Claude, the supported provider; Mistral only with its key alone.
-        default_provider = None if api_key and anthropic_key else "mistral" if api_key else "claude"
-        # Settings left to the default provider while both keys are set.
+        openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+        openai_base = _str("OPENAI_API_BASE", OPENAI_DEFAULT_BASE).rstrip("/")
+        # How each provider is set up: by its key; OpenAI also by another
+        # OPENAI_API_BASE, a compatible server that may need no key (a local one).
+        set_up = {
+            "mistral": "MISTRAL_API_KEY" if api_key else "",
+            "claude": "ANTHROPIC_API_KEY" if anthropic_key else "",
+            "openai": "OPENAI_API_KEY" if openai_key else "OPENAI_API_BASE" if openai_set_up("", openai_base) else "",
+        }
+        ready = [provider for provider in PROVIDERS if set_up[provider]]
+        # The provider follows the one set up. With several, every setting
+        # that picks one has to be explicit (checked below). With none it is
+        # Claude, the supported provider; the others only when set up alone.
+        default_provider = None if len(ready) > 1 else ready[0] if ready else "claude"
+        # Settings left to the default provider while several providers are set up.
         undecided: list[str] = []
 
         def provider_setting(name: str, fallback: str | None, allowed: tuple[str, ...]) -> str:
@@ -508,7 +540,7 @@ class Settings:
                     name,
                     Path(_str(f"{prefix}_DIR", str(data / name))),
                     False,
-                    # mistral or claude: the provider's text (with tables)
+                    # mistral, claude or openai: the provider's text (with tables)
                     # replaces the document's content in Paperless after upload.
                     provider_setting(f"{prefix}_TEXT_SOURCE", "tesseract", TEXT_SOURCES),
                     PaperlessTarget(url, token, tags, f"{prefix}_TOKEN"),
@@ -542,18 +574,23 @@ class Settings:
         if api_enabled and not _bool("OCRMYPDF_ENABLED", True):
             raise ConfigError("API_ENABLED=true needs OCRMYPDF_ENABLED=true: the API returns a searchable PDF")
         if undecided:
+            names = [set_up[provider] for provider in ready]
             raise AmbiguousProvider(
-                "MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set, but nothing says which provider to use, so nothing is processed: "
-                f"set {', '.join(undecided)} to mistral or claude"
+                f"{', '.join(names[:-1])} and {names[-1]} are {'both' if len(names) == 2 else 'all'} set, but nothing says which provider to use, so nothing is processed: "
+                f"set {', '.join(undecided)} to {', '.join(ready[:-1])} or {ready[-1]}"
             )
         # A key is only needed by inputs that call its provider: stacks always,
         # the scanner when it names files, Paperless with a cloud TEXT_SOURCE,
         # and the API, with the provider of API_TEXT_SOURCE.
-        for provider, setting, key in (("mistral", "MISTRAL_API_KEY", api_key), ("claude", "ANTHROPIC_API_KEY", anthropic_key)):
+        for provider, setting in (
+            ("mistral", "MISTRAL_API_KEY"),
+            ("claude", "ANTHROPIC_API_KEY"),
+            ("openai", "OPENAI_API_KEY (or OPENAI_API_BASE for a server without a key)"),
+        ):
             needing = [p.name for p in profiles if provider in p.providers]
             if api_enabled and provider == api_provider:
                 needing.append("api")
-            if require_api_key and needing and not key:
+            if require_api_key and needing and not set_up[provider]:
                 raise ConfigError(f"{setting} is not set; needed by: {', '.join(needing)}")
         effort = _str("ANTHROPIC_EFFORT", "low").lower()
         if effort not in EFFORTS:
@@ -634,6 +671,16 @@ class Settings:
             anthropic_timeout=_float("ANTHROPIC_TIMEOUT", 300.0, above=0),
             anthropic_max_rps=_float("ANTHROPIC_MAX_RPS", 1.0, minimum=0),
             anthropic_inference_geo=geo,
+            openai_api_key=openai_key,
+            openai_api_base=openai_base,
+            openai_ocr_model=_str("OPENAI_OCR_MODEL", OPENAI_DEFAULT_MODEL),
+            openai_llm_model=_str("OPENAI_LLM_MODEL", OPENAI_DEFAULT_MODEL),
+            # OpenAI's models reason, and low is enough here; compatible servers
+            # may reject the parameter, so it is not sent to them unless set.
+            # "off" never sends it, for a model of OpenAI's that doesn't reason.
+            openai_reasoning_effort=_openai_effort(openai_base),
+            openai_timeout=_float("OPENAI_TIMEOUT", 300.0, above=0),
+            openai_max_rps=_float("OPENAI_MAX_RPS", 1.0, minimum=0),
             llm_provider=llm_provider,
             api_provider=api_provider,
             api_enabled=api_enabled,
@@ -646,6 +693,11 @@ class Settings:
             web_trusted_proxies=_str("WEB_TRUSTED_PROXIES", "*"),
             notes=tuple(notes),
         )
+
+    @property
+    def openai_set_up(self) -> bool:
+        """Whether OpenAI or a compatible server is in use (the module function of this name)."""
+        return openai_set_up(self.openai_api_key, self.openai_api_base)
 
     @property
     def paperless_share_kinds(self) -> tuple[str, ...]:

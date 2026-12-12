@@ -1,4 +1,4 @@
-"""What the clients of the cloud services (Mistral, Claude) share.
+"""What the clients of the cloud services (Mistral, Claude, OpenAI) share.
 
 Each client talks plain HTTP to one account. The account's limits apply to
 all worker threads together, and in the HTTP API also to ocrmypdf's worker
@@ -39,15 +39,17 @@ _NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout)
 
 
 # How the log and error messages name each provider.
-NAMES = {"mistral": "Mistral", "claude": "Claude"}
+NAMES = {"mistral": "Mistral", "claude": "Claude", "openai": "OpenAI"}
 
 
 class ApiError(RuntimeError):
     """Raised when the API returns an unusable answer after all retries."""
 
-    def __init__(self, message: str, provider: str = "mistral") -> None:
+    def __init__(self, message: str, provider: str = "mistral", status: int | None = None) -> None:
         super().__init__(message)
         self.provider = provider
+        # The HTTP status of a refused request, if there was one.
+        self.status = status
 
 
 class ApiUnavailable(ApiError):
@@ -125,8 +127,8 @@ class ApiClient:
         if total:
             usage.record(self.provider, model if isinstance(model, str) else "", mode, **total)
 
-    def _error(self, kind: type[ApiError], message: str) -> ApiError:
-        return kind(message, self.provider)
+    def _error(self, kind: type[ApiError], message: str, status: int | None = None) -> ApiError:
+        return kind(message, self.provider, status)
 
     def _wait_for_cooldown(self) -> None:
         while True:
@@ -223,7 +225,7 @@ class ApiClient:
                 )
             # The error body describes the request problem; it never contains
             # document text, so it is safe to surface.
-            raise self._error(ApiError, f"{path}: HTTP {response.status_code}: {response.text[:500]}")
+            raise self._error(ApiError, f"{path}: HTTP {response.status_code}: {response.text[:500]}", response.status_code)
 
         raise self._error(ApiUnavailable, f"{path}: giving up after {self.max_attempts} attempts")
 
@@ -235,7 +237,7 @@ class ApiClient:
 
 
 class Providers(dict):
-    """The clients in use, by provider name ("mistral", "claude")."""
+    """The clients in use, by provider name ("mistral", "claude", "openai")."""
 
     def close(self) -> None:
         for client in self.values():

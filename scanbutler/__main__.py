@@ -18,6 +18,7 @@ from .accounts import AccountError, Accounts, Busy, StoreUnreadable, check_name
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
 from .claude import ClaudeClient
 from .mistral import MistralClient
+from .openai import OpenAIClient
 from .paperless import client_for
 from .pipeline import mark_archived, process_for_paperless, process_stack, rebuild, sha256
 from .provider import Providers
@@ -28,7 +29,7 @@ log = logging.getLogger("scanbutler")
 
 
 def _clients(settings: Settings) -> Providers:
-    """A client for each provider whose key is set."""
+    """A client for each provider that is set up (its key, or OpenAI's OPENAI_API_BASE)."""
     clients = Providers()
     if settings.api_key:
         clients["mistral"] = MistralClient(
@@ -52,6 +53,17 @@ def _clients(settings: Settings) -> Providers:
             effort=settings.anthropic_effort,
             inference_geo=settings.anthropic_inference_geo,
             rate_file=settings.rate_file("claude") if settings.api_enabled else None,
+        )
+    if settings.openai_set_up:
+        clients["openai"] = OpenAIClient(
+            settings.openai_api_key,
+            settings.openai_api_base,
+            settings.openai_ocr_model,
+            settings.openai_llm_model,
+            settings.openai_timeout,
+            max_rps=settings.openai_max_rps,
+            reasoning_effort=settings.openai_reasoning_effort,
+            rate_file=settings.rate_file("openai") if settings.api_enabled else None,
         )
     return clients
 

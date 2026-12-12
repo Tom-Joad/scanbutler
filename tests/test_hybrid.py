@@ -275,8 +275,8 @@ def test_claude_page_is_asked_once_per_image(tmp_path):
         return {"lines": [{"line": 1, "text": "Eier verquirlen"}, {"line": "x", "text": "?"}],
                 "missing": [{"after": 1, "text": "Zucker"}, {"after": 1, "text": " "}]}
 
-    reading, _ = ocr_plugin.claude_page(image, tmp_path, ["1: Ei@r vcrq;"], ask=ask)
-    again, _ = ocr_plugin.claude_page(image, tmp_path, ["1: Ei@r vcrq;"], ask=ask)
+    reading, _ = ocr_plugin.line_page(image, tmp_path, ["1: Ei@r vcrq;"], ask=ask)
+    again, _ = ocr_plugin.line_page(image, tmp_path, ["1: Ei@r vcrq;"], ask=ask)
 
     assert len(asked) == 1 and again == reading
     assert reading["markdown"] == "Eier verquirlen\nZucker"

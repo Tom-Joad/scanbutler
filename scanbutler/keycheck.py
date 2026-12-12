@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import httpx
 
-from . import __version__
+from . import __version__, openai
 from .config import Settings
 from .provider import ApiClient, Providers
 
@@ -98,17 +98,22 @@ def _claude_model(client: ApiClient, model: str) -> bool:
     return True
 
 
-def _check_claude(client: ApiClient, models: list[str]) -> bool:
-    ok = True
-    for model in models:
-        try:
-            ok = _claude_model(client, model) and ok
-        except _Unchecked as exc:
-            # A model found wrong before still stops; the next one would
-            # only meet the same trouble.
-            _unchecked("claude", exc)
-            break
-    return ok
+def _each_model(check_model):
+    """A check that asks about each model in turn (Claude, OpenAI)."""
+
+    def check(client: ApiClient, models: list[str]) -> bool:
+        ok = True
+        for model in models:
+            try:
+                ok = check_model(client, model) and ok
+            except _Unchecked as exc:
+                # A model found wrong before still stops; the next one would
+                # only meet the same trouble.
+                _unchecked(client.provider, exc)
+                break
+        return ok
+
+    return check
 
 
 def _check_mistral(client: ApiClient, models: list[str]) -> bool:
@@ -138,12 +143,40 @@ def _check_mistral(client: ApiClient, models: list[str]) -> bool:
     return ok
 
 
+def _openai_model(client: ApiClient, model: str) -> bool:
+    response = _get(client, f"/models/{quote(model, safe='')}")
+    # Gemini's compatibility answers a wrong key with a 400 naming it.
+    if openai.is_key_rejected(response):
+        log.error("api_key_invalid", extra={"provider": client.provider, "status": 400})
+        raise _Rejected
+    if response.status_code == 404:
+        # Only an answer that names the model as unknown stops (OpenAI's
+        # `model_not_found`; Ollama: "model '<name>' not found"): a compatible
+        # server may lack this path, and answers 404 as well.
+        error = openai.error_of(response)
+        message = str(error.get("message", ""))
+        unknown = error.get("code") == "model_not_found" or (model in message and "not found" in message.lower())
+        if not unknown:
+            raise _Unchecked("http_404")
+        log.error("model_unknown", extra={"provider": client.provider, "model": model})
+        return False
+    if response.status_code != 200:
+        raise _Unchecked(f"http_{response.status_code}")
+    if not isinstance(_json(response), dict):
+        raise _Unchecked("unexpected_answer")
+    log.info("api_key_ok", extra={"provider": client.provider, "model": model})
+    return True
+
+
 def _unchecked(provider: str, exc: _Unchecked) -> None:
     log.warning("api_key_unchecked", extra={"provider": provider, "reason": str(exc)})
 
 
+CHECKS = {"mistral": _check_mistral, "claude": _each_model(_claude_model), "openai": _each_model(_openai_model)}
+
+
 def check(settings: Settings, clients: Providers) -> bool:
-    """Check each provider in use whose key is set; False when the service must not start."""
+    """Check each provider in use that is set up; False when the service must not start."""
     models: dict[str, list[str]] = {}
     for provider, role in settings.calls:
         if provider in clients:
@@ -153,7 +186,7 @@ def check(settings: Settings, clients: Providers) -> bool:
     ok = True
     for provider, names in models.items():
         try:
-            ok = (_check_claude if provider == "claude" else _check_mistral)(clients[provider], names) and ok
+            ok = CHECKS[provider](clients[provider], names) and ok
         except _Rejected:
             ok = False
         except _Unchecked as exc:
