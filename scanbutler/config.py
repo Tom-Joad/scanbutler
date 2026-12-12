@@ -6,10 +6,12 @@ tuning knobs all come from the container's environment (see .env.example).
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .languages import DEFAULT_URL as TESSDATA_DEFAULT_URL
 from .languages import LanguageError, parse
@@ -111,6 +113,39 @@ def _bool(name: str, default: bool) -> bool:
     if raw in {"0", "false", "no", "off"}:
         return False
     raise ConfigError(f"{name} must be true/false, got {raw!r}")
+
+
+def _public_url() -> str:
+    """WEB_PUBLIC_URL: the address users open the web interface at; passkeys are bound to its host name."""
+    raw = os.environ.get("WEB_PUBLIC_URL", "").strip().rstrip("/")
+    if not raw:
+        return ""
+    parts = urlsplit(raw)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.path
+        or parts.query
+        or parts.fragment
+        or parts.username
+        or parts.password
+    ):
+        raise ConfigError(f"WEB_PUBLIC_URL must be the address in the browser, such as https://scanbutler.example.com, got {raw!r}")
+    try:
+        ipaddress.ip_address(parts.hostname)
+    except ValueError:
+        pass
+    else:
+        raise ConfigError(f"WEB_PUBLIC_URL needs a host name, passkeys don't work with an IP address: {raw!r}")
+    if parts.scheme == "http" and parts.hostname != "localhost":
+        raise ConfigError(f"WEB_PUBLIC_URL must start with https:// (only localhost may use http), got {raw!r}")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ConfigError(f"WEB_PUBLIC_URL has an invalid port: {raw!r}") from exc
+    # As the browser writes the origin: host name in lower case, no default port.
+    default = 443 if parts.scheme == "https" else 80
+    return f"{parts.scheme}://{parts.hostname}" + (f":{port}" if port and port != default else "")
 
 
 def _naming(name: str) -> bool:
@@ -357,6 +392,11 @@ class Settings:
     api_port: int = 8080
     api_max_upload_mb: int = 100
     api_result_hours: float = 24.0
+    # The web interface (web.py) on the same port; on unless WEB_UI_ENABLED=false.
+    web_ui_enabled: bool = True
+    web_public_url: str = ""
+    web_session_days: int = 90
+    web_trusted_proxies: str = "*"
     # Things to warn about once logging is set up (loading the settings runs before).
     notes: tuple[str, ...] = field(default=(), repr=False)
 
@@ -600,6 +640,10 @@ class Settings:
             api_port=_int("API_PORT", 8080, minimum=1, maximum=65535),
             api_max_upload_mb=_int("API_MAX_UPLOAD_MB", 100, minimum=1),
             api_result_hours=result_hours,
+            web_ui_enabled=_bool("WEB_UI_ENABLED", True),
+            web_public_url=_public_url(),
+            web_session_days=_int("WEB_SESSION_DAYS", 90, minimum=1, maximum=3650),
+            web_trusted_proxies=_str("WEB_TRUSTED_PROXIES", "*"),
             notes=tuple(notes),
         )
 
@@ -624,6 +668,16 @@ class Settings:
             # The API reads text with the provider's OCR model (Claude: line corrections).
             used.append((self.api_provider, "ocr"))
         return tuple(dict.fromkeys(used))
+
+    @property
+    def http_enabled(self) -> bool:
+        """Whether the HTTP server runs: for the API, the web interface or both."""
+        return self.api_enabled or self.web_ui_enabled
+
+    @property
+    def passkey_rp_id(self) -> str:
+        """The host name passkeys are bound to; empty while passkeys are off."""
+        return urlsplit(self.web_public_url).hostname or ""
 
     def rate_file(self, provider: str) -> Path:
         """The request slots of one provider, shared with the API's OCR processes."""

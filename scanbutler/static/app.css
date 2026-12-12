@@ -1,0 +1,434 @@
+/* Scanbutler's web interface on the Tom Joad Media base: paper ground, an
+   ink bar, square edges, tracked caps for labels. Red stays for the
+   wordmark's stop, the eyebrow and the one primary button (log in). */
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  -webkit-font-smoothing: antialiased;
+  font-size: 17px;
+}
+
+/* ---- Bar ---------------------------------------------------------------- */
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-14) var(--space-26);
+  padding: var(--space-22) var(--section-pad-x);
+  background: var(--surface-ink);
+  color: var(--text-on-ink);
+}
+
+.wordmark {
+  font: var(--text-wordmark);
+  text-transform: uppercase;
+  text-decoration: none;
+  color: inherit;
+}
+
+.bar nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-26);
+}
+
+.bar nav a {
+  font: var(--text-nav);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--text-on-ink-muted);
+  padding: var(--space-6) 0;
+  border-bottom: var(--stroke-structural) solid transparent;
+}
+
+.bar nav a[aria-current="page"] {
+  color: var(--text-on-ink);
+  border-bottom-color: var(--text-on-ink);
+}
+
+/* ---- Page --------------------------------------------------------------- */
+
+main {
+  flex: 1;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--space-48) var(--section-pad-x);
+}
+
+main > section + section {
+  margin-top: var(--space-48);
+}
+
+h1 {
+  margin: 0;
+}
+
+h2 {
+  font: var(--text-tile-title);
+  margin: 0 0 var(--space-14);
+}
+
+.eyebrow {
+  font: var(--text-eyebrow);
+  letter-spacing: 0.18em;
+  margin: 0 0 var(--space-10);
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: 15px;
+}
+
+.meta {
+  font: var(--text-meta);
+  color: var(--text-muted);
+  margin: var(--space-12) 0 0;
+}
+
+code,
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+}
+
+pre {
+  margin: 0 0 1em;
+  padding: var(--space-12) var(--space-14);
+  background: var(--paper-bright);
+  border: var(--stroke-hairline) solid var(--border-hairline);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.narrow {
+  max-width: 440px;
+  margin: 0 auto;
+}
+
+.narrow h1 {
+  margin-bottom: var(--space-34);
+}
+
+/* A band that has to sit apart: no user yet, a pause. */
+.notice {
+  margin: var(--space-34) 0 0;
+  padding: var(--space-20) var(--space-22);
+  background: var(--sand);
+  border-top: var(--stroke-structural) solid var(--border-structural);
+}
+
+.narrow .notice {
+  margin: 0 0 var(--space-34);
+}
+
+.notice p:last-child {
+  margin-bottom: 0;
+}
+
+.notice .label {
+  color: var(--text-strong);
+  margin-bottom: var(--space-10);
+}
+
+.message {
+  margin: var(--space-14) 0 0;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.message.is-error::before {
+  content: "Error · ";
+  font: var(--text-nav);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* ---- Forms -------------------------------------------------------------- */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-18);
+}
+
+.form {
+  max-width: 440px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.field input {
+  width: 100%;
+  min-height: 48px;
+}
+
+.stack .btn {
+  align-self: flex-start;
+}
+
+.narrow .stack .btn {
+  align-self: stretch;
+}
+
+.passkey-login {
+  margin-top: var(--space-18);
+  display: flex;
+  flex-direction: column;
+}
+
+.passkey-login .hint {
+  margin-top: var(--space-6);
+}
+
+/* ---- Queue: a stat band per input --------------------------------------- */
+
+.inputs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-34);
+}
+
+.input-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-14);
+  margin: 0 0 var(--space-10);
+}
+
+.input-head h3 {
+  font: var(--text-nav);
+  letter-spacing: 0.14em;
+  margin: 0;
+}
+
+.input-head .state {
+  font: var(--text-nav);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0;
+  border-top: var(--stroke-structural) solid var(--border-structural);
+  border-bottom: var(--stroke-structural) solid var(--border-structural);
+}
+
+.stat {
+  padding: var(--space-20) var(--space-22);
+  border-left: var(--stroke-hairline) solid var(--border-hairline);
+  display: flex;
+  /* The figure above its label, as in the stat band; dt stays first in the markup. */
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+
+.stat:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.stat dd {
+  margin: 0;
+  font: var(--text-stat);
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat dt {
+  font: var(--text-nav);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* ---- Lists: errors, passkeys -------------------------------------------- */
+
+.errors,
+.passkeys {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: var(--stroke-structural) solid var(--border-structural);
+}
+
+.errors li,
+.passkeys li {
+  padding: var(--space-14) 0;
+  border-bottom: var(--stroke-hairline) solid var(--border-hairline);
+}
+
+.errors .file {
+  font-weight: 700;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+  margin: 0 0 var(--space-4);
+}
+
+.errors .what {
+  margin: var(--space-6) 0 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.passkeys li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-14);
+  flex-wrap: wrap;
+}
+
+.passkeys .name {
+  font-weight: 700;
+  color: var(--text-strong);
+  margin: 0;
+}
+
+.passkeys .meta {
+  margin: var(--space-4) 0 0;
+}
+
+.remove-form {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-14) var(--space-18);
+}
+
+.remove-form .field {
+  flex: 1 1 240px;
+  max-width: 440px;
+}
+
+.ghost {
+  background: none;
+  border: 0;
+  padding: var(--space-10) 0;
+  font: var(--text-nav);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-strong);
+  cursor: pointer;
+  transition: opacity var(--duration-fade) var(--ease-standard);
+}
+
+.ghost:hover {
+  opacity: var(--opacity-hover);
+}
+
+#passkeys + .hint,
+#passkeys + .hint + .form,
+.passkeys + .form {
+  margin-top: var(--space-22);
+}
+
+/* ---- Footer ------------------------------------------------------------- */
+
+.foot {
+  padding: var(--space-22) var(--section-pad-x);
+  background: var(--surface-ink);
+}
+
+.foot .meta {
+  margin: 0;
+  color: var(--ash);
+}
+
+/* ---- Narrow screens ----------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  h1 {
+    font-size: 64px;
+  }
+}
+
+@media (max-width: 700px) {
+  .stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* Two columns: every item that starts a line starts flush. */
+  .stat:nth-child(2n + 1) {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .stat:nth-child(n + 3) {
+    border-top: var(--stroke-hairline) solid var(--border-hairline);
+  }
+}
+
+@media (max-width: 560px) {
+  main {
+    padding-top: var(--space-34);
+  }
+
+  h1 {
+    font-size: 48px;
+  }
+
+  h2 {
+    font-size: 28px;
+  }
+}
+
+/* Usage table on the status page. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+table.usage {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--text-meta);
+}
+
+table.usage th,
+table.usage td {
+  padding: var(--space-6) var(--space-10);
+  text-align: left;
+  white-space: nowrap;
+}
+
+table.usage th {
+  color: var(--text-muted);
+  border-bottom: var(--stroke-structural) solid var(--border-structural);
+}
+
+table.usage tr.first td {
+  border-top: var(--stroke-hairline) solid var(--border-hairline);
+}
+
+table.usage .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+table.usage th:first-child,
+table.usage td:first-child {
+  padding-left: 0;
+}

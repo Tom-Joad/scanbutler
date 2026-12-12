@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#16130d">
+<meta name="referrer" content="no-referrer">
+<title>$title</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon-180.png">
+<link rel="stylesheet" href="/static/css/tokens.css?v=$version">
+<link rel="stylesheet" href="/static/css/base.css?v=$version">
+<link rel="stylesheet" href="/static/app.css?v=$version">
+<script src="/static/app.js?v=$version" defer></script>
+</head>
+<body data-page="$page">
+<header class="bar">
+  <a class="wordmark" href="/">Scanbutler<span class="stop">.</span></a>
+  $nav
+</header>
+<main>
+$body
+</main>
+<footer class="foot">
+  <p class="meta">Scanbutler $version</p>
+</footer>
+</body>
+</html>

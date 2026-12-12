@@ -1,0 +1,59 @@
+<section>
+  <p class="eyebrow" id="account-name">$user</p>
+  <h1>Account</h1>
+  <p class="message" id="account-message" role="status" hidden></p>
+</section>
+
+<section>
+  <h2>Passkeys</h2>
+  <p class="hint" id="passkey-unavailable" hidden></p>
+  <ul class="passkeys" id="passkeys"></ul>
+  <p class="hint" id="no-passkeys" hidden>No passkey yet.</p>
+  <form id="passkey-form" class="stack form" hidden autocomplete="off">
+    <label class="field">
+      <span class="label">Name of the new passkey</span>
+      <input name="name" required maxlength="60" placeholder="Phone">
+    </label>
+    <label class="field">
+      <span class="label">Current password</span>
+      <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
+    </label>
+    <button class="btn btn--secondary" type="submit">Add passkey</button>
+  </form>
+</section>
+
+<section>
+  <h2>Password login</h2>
+  <p id="password-login-state"></p>
+  <form id="password-login-form" class="stack form" autocomplete="off">
+    <label class="field">
+      <span class="label">Current password</span>
+      <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
+    </label>
+    <button class="btn btn--secondary" type="submit" id="password-login-toggle">Switch off</button>
+  </form>
+</section>
+
+<section>
+  <h2>Password</h2>
+  <p class="hint">A new password logs out every other browser.</p>
+  <form id="password-form" class="stack form" autocomplete="off">
+    <label class="field">
+      <span class="label">Current password</span>
+      <input name="current" type="password" autocomplete="current-password" required maxlength="1024">
+    </label>
+    <label class="field">
+      <span class="label">New password, at least 10 characters</span>
+      <input name="new" type="password" autocomplete="new-password" required minlength="10" maxlength="1024">
+    </label>
+    <label class="field">
+      <span class="label">New password again</span>
+      <input name="repeat" type="password" autocomplete="new-password" required minlength="10" maxlength="1024">
+    </label>
+    <button class="btn btn--secondary" type="submit">Change password</button>
+  </form>
+</section>
+
+<section>
+  <button class="btn btn--outline" type="button" id="logout">Log out</button>
+</section>

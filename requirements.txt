@@ -16,6 +16,8 @@ attrs==26.1.0
     # via
     #   jsonschema
     #   referencing
+cbor2==6.3.0
+    # via webauthn
 certifi==2026.11.20
     # via
     #   httpcore
@@ -27,7 +29,10 @@ charset-normalizer==3.5.3
 click==8.5.1
     # via uvicorn
 cryptography==51.0.1
-    # via pdfminer-six
+    # via
+    #   pdfminer-six
+    #   pyopenssl
+    #   webauthn
 fastapi==0.165.1
     # via direct dependency
 fonttools==4.69.1
@@ -84,6 +89,12 @@ pillow==13.0.0
     #   pikepdf
 pluggy==1.7.0
     # via ocrmypdf
+pyasn1==0.6.5
+    # via
+    #   pyasn1-modules
+    #   webauthn
+pyasn1-modules==0.4.2
+    # via webauthn
 pycparser==3.12
     # via cffi
 pydantic==2.14.4
@@ -94,6 +105,8 @@ pydantic-core==2.50.5
     # via pydantic
 pygments==2.21.0
     # via rich
+pyopenssl==26.5.1
+    # via webauthn
 pypdfium2==5.15.2
     # via
     #   direct dependency
@@ -126,4 +139,6 @@ typing-inspection==0.4.5
 uharfbuzz==0.57.0
     # via ocrmypdf
 uvicorn==0.55.0
+    # via direct dependency
+webauthn==3.0.1
     # via direct dependency

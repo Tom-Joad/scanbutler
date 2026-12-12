@@ -65,11 +65,12 @@ RUN chmod +x /usr/local/bin/scanbutler \
 # output folders (stacks/, scanner/, paperless/).
 VOLUME /config /data
 
-# The HTTP API, when API_ENABLED=true.
+# The web interface and, when API_ENABLED=true, the HTTP API.
 EXPOSE 8080
 
 # The watcher touches the heartbeat every 30 s, also while a long stack is
-# being processed; with API_ENABLED the API must answer as well.
+# being processed; while the web interface or the API is on, the server
+# must answer as well.
 HEALTHCHECK --interval=60s --timeout=5s --start-period=90s --retries=3 \
     CMD python3 -m scanbutler.health
 
