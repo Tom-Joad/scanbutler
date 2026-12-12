@@ -88,3 +88,33 @@ def test_connection_errors_are_described_without_url():
     request = httpx.Request("POST", "http://ha.test/api/webhook/secret-id")
     text = describe_error(httpx.ConnectError(f"cannot reach {request.url}", request=request))
     assert text == "ConnectError: cannot reach <webhook url>"
+
+
+def test_usage_rides_along_and_sends_on_its_own_at_most_every_minute(settings, counted):
+    from scanbutler import usage
+
+    reporter, client, sent = make(settings, lambda: httpx.Response(200))
+    usage.record("claude", "claude-haiku-5-5", "batch", input=2500, output=900, cache_read=10)
+    usage.record("mistral", "mistral-ocr-latest", pages=3)
+
+    assert reporter.report_if_due(client, now=0)
+    payload = sent[-1]
+    # Every earlier field stays as it was; the usage comes on top.
+    assert list(payload) == [
+        "queued", "waiting", "processing", "failed", "duplicates", "paused", "pause_reason", "paused_since", "profiles", "usage",
+    ]
+    assert payload["queued"] == 0 and payload["paused"] is False
+    assert set(payload["profiles"]["stacks"]) == {"waiting", "processing", "failed", "duplicates"}
+    report = payload["usage"]
+    assert set(report) == {"day", "today", "month_start", "month"}
+    assert report["day"].startswith(report["month_start"][:8]) and report["month_start"].endswith("-01")
+    assert report["today"] == report["month"] == {
+        "claude": {"claude-haiku-5-5": {"batch": {"input": 2500, "output": 900, "cache_read": 10, "cache_write": 0, "pages": 0}}},
+        "mistral": {"mistral-ocr-latest": {"direct": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "pages": 3}}},
+    }
+
+    usage.record("mistral", "mistral-ocr-latest", pages=1)
+    assert not reporter.report_if_due(client, now=30)  # only the usage changed: wait
+    assert reporter.report_if_due(client, now=60)
+    assert sent[-1]["usage"]["today"]["mistral"]["mistral-ocr-latest"]["direct"]["pages"] == 4
+    assert not reporter.report_if_due(client, now=70)  # unchanged

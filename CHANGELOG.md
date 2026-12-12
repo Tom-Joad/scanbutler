@@ -5,6 +5,17 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Added
+- The queue webhook reports how much Scanbutler used each provider, today
+  and this month: tokens per model, split into input, output, cache read
+  and cache write, direct and batch requests apart, and pages for Mistral
+  OCR. The counts are tokens, not money, so a Home Assistant template can
+  apply your own prices (example in the README). They are kept in
+  `/config/usage.json` and survive a restart; the HTTP API's requests are
+  counted too. Every earlier field of the payload stays as it was.
+
 ## [2.2.1] - 2026-12-10
 
 ### Fixed

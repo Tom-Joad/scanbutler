@@ -6,6 +6,10 @@ documents can be as revealing as their content.
 A report goes out whenever a count changes, and again every heartbeat
 interval even without change, so the receiver recovers by itself after a
 restart on either side.
+
+The tokens and pages used (usage.py) ride along. They change with every
+answer of a provider, so on their own they send at most every
+USAGE_SECONDS, not on every check.
 """
 
 from __future__ import annotations
@@ -17,10 +21,13 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from . import usage
 from .config import Profile
 from .pause import PauseGates
 
 log = logging.getLogger(__name__)
+
+USAGE_SECONDS = 60.0
 
 
 def count_pdfs(directory, exclude=None) -> int:
@@ -93,12 +100,23 @@ class QueueReporter:
         keys = ("waiting", "processing", "failed", "duplicates")
         totals = {key: sum(p[key] for p in per_profile.values()) for key in keys}
         pause = self.gate.status() if self.gate else {"paused": False, "pause_reason": None, "paused_since": None}
-        return {"queued": totals["waiting"] + totals["processing"], **totals, **pause, "profiles": per_profile}
+        state = {"queued": totals["waiting"] + totals["processing"], **totals, **pause, "profiles": per_profile}
+        counted = usage.report()
+        if counted is not None:
+            state["usage"] = counted
+        return state
 
     def report_if_due(self, client: httpx.Client, now: float) -> bool:
         state = self.snapshot()
-        changed = state != self._last_sent
-        if not changed and now - self._last_time < self.heartbeat_seconds:
+        last = self._last_sent or {}
+        since = now - self._last_time
+        if _counts(state) != _counts(last):
+            reason = "change"
+        elif state.get("usage") != last.get("usage") and since >= USAGE_SECONDS:
+            reason = "usage"
+        elif since >= self.heartbeat_seconds:
+            reason = "heartbeat"
+        else:
             return False
         try:
             response = client.post(self.url, json=state, timeout=self.timeout)
@@ -118,7 +136,7 @@ class QueueReporter:
         log.info(
             "queue webhook sent",
             extra={
-                "reason": "change" if changed else "heartbeat",
+                "reason": reason,
                 "status": response.status_code,
                 "queued": state["queued"],
                 "waiting": state["waiting"],
@@ -136,3 +154,8 @@ class QueueReporter:
             while not stop.is_set():
                 self.report_if_due(client, time.monotonic())
                 stop.wait(self.check_seconds)
+
+
+def _counts(state: dict) -> dict:
+    """The state without the usage, whose changes alone send less often."""
+    return {key: value for key, value in state.items() if key != "usage"}

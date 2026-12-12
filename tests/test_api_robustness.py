@@ -5,6 +5,7 @@ import os
 import threading
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -109,6 +110,36 @@ def test_mistral_settings_reach_the_plugin_as_validated(setup, monkeypatch, tmp_
     assert client_.ocr_model == "mistral-ocr-latest"
     assert captured["MISTRAL_API_KEY"] == "test" and captured["MISTRAL_TIMEOUT"] == "300.0"
     assert captured["MISTRAL_API_BASE"] == "https://api.mistral.ai/v1"
+
+
+def test_the_plugin_processes_count_into_the_main_usage_file(setup, monkeypatch):
+    settings, jobs, tokens, client = setup
+    token, job_id = make_job(client, tokens)
+    folder = jobs.folder(job_id)
+    (folder / "input.pdf").write_bytes(PDF)
+    captured = {}
+
+    def fake(pdf, result, languages, extra_args, limits, **kwargs):
+        captured.update(kwargs["env"])
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(api.pdfops, "make_searchable", fake)
+    with pytest.raises(RuntimeError, match="stop here"):
+        api.process(jobs.read(job_id), folder, settings)
+    assert captured[ocr_plugin.USAGE_FILE] == str(settings.usage_file)
+
+    # What ocrmypdf's worker process does with that environment.
+    for name, value in captured.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(ocr_plugin, "_CLIENT", None)
+    plugin_client = ocr_plugin._client()
+    answer = {"pages": [{"index": 0, "markdown": "x"}], "usage_info": {"pages_processed": 1}}
+    plugin_client._http = httpx.Client(base_url="https://api.test/v1", transport=httpx.MockTransport(lambda r: httpx.Response(200, json=answer)))
+    ocr_plugin._ocr({"document": {}})
+
+    saved = json.loads(settings.usage_file.read_text())
+    (month,) = saved["months"].values()
+    assert month["mistral"]["mistral-ocr-latest"]["direct"]["pages"] == 1
 
 
 @pytest.mark.parametrize(

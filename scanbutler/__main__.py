@@ -12,7 +12,7 @@ import threading
 import traceback
 from pathlib import Path, PurePosixPath
 
-from . import __version__, dns, keycheck, languages, logging_setup, pdfops
+from . import __version__, dns, keycheck, languages, logging_setup, pdfops, usage
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
 from .claude import ClaudeClient
 from .mistral import MistralClient
@@ -221,6 +221,7 @@ def _main(argv: list[str] | None) -> int:
     for note in settings.notes:
         log.warning("setting adjusted", extra={"note": note})
     pdfops.configure_jobs(settings.ocrmypdf_jobs)
+    usage.configure(settings.usage_file)
     memory = memory_limit_bytes()
     log.info(
         "starting",

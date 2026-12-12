@@ -29,7 +29,7 @@ from . import __version__, images, logging_setup, pdfops, priority
 from .config import Settings
 from .fileio import write_json
 from .provider import NAMES
-from .ocr_plugin import HYBRID_DIR, HYBRID_PROVIDER, HYBRID_RATE
+from .ocr_plugin import HYBRID_DIR, HYBRID_PROVIDER, HYBRID_RATE, USAGE_FILE
 from .tokens import TokensUnreadable, TokenStore
 
 log = logging.getLogger(__name__)
@@ -248,6 +248,7 @@ def process(job: dict, folder: Path, settings: Settings) -> int:
         HYBRID_DIR: str(mistral),
         HYBRID_PROVIDER: provider,
         HYBRID_RATE: str(settings.rate_file(provider)),
+        USAGE_FILE: str(settings.usage_file),
         # The validated values, not whatever the container's environment holds:
         # an empty MISTRAL_TIMEOUT would crash the plugin on every page, and
         # an untrimmed key would reach the Authorization header as it is.

@@ -629,6 +629,11 @@ class Settings:
         """The request slots of one provider, shared with the API's OCR processes."""
         return self.work_dir / "api" / f"{provider}.rate"
 
+    @property
+    def usage_file(self) -> Path:
+        """Tokens and pages used per provider (usage.py), shared with the API's OCR processes."""
+        return self.work_dir / "usage.json"
+
     def profile(self, name: str) -> Profile:
         for profile in self.profiles:
             if profile.name == name:

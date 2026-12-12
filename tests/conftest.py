@@ -170,3 +170,22 @@ def time_zone():
 
         yield use
     time.tzset()
+
+
+@pytest.fixture(autouse=True)
+def no_usage_counting():
+    """main() points the usage counts at its WORK_DIR; no test leaves them counting for the next."""
+    from scanbutler import usage
+
+    usage.configure(None)
+    yield
+    usage.configure(None)
+
+
+@pytest.fixture
+def counted(tmp_path):
+    """Count usage into a file of this test; returns a function giving this month's counts."""
+    from scanbutler import usage
+
+    usage.configure(tmp_path / "usage.json")
+    return lambda: usage.report()["month"]
