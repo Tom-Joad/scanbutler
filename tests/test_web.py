@@ -124,6 +124,17 @@ def test_users_file(tmp_path):
     assert [u.name for u in store.users()] == ["anna"]
 
 
+def test_removing_the_admin_makes_the_oldest_user_admin(tmp_path):
+    store = Accounts(tmp_path / "web")
+    store.add_user("anna", PASSWORD)
+    store.add_user("ben", PASSWORD + "2")
+    store.add_user("carl", PASSWORD + "3")
+    store.remove_user("anna")
+    assert {u.name: u.admin for u in store.users()} == {"ben": True, "carl": False}
+    store.remove_user("carl")
+    assert [u.admin for u in store.users()] == [True]
+
+
 def test_weaker_hash_is_replaced_once_and_only_if_unchanged(tmp_path, monkeypatch):
     store = Accounts(tmp_path / "web")
     monkeypatch.setattr(accounts_module, "_N", 2**6)

@@ -52,8 +52,10 @@ class FillPaperless(FakePaperless):
         # The first PATCH fails with this, the next ones go through.
         self.first_patch_error: Exception | None = None
 
+    closed = False
+
     def close(self):
-        pass
+        self.closed = True
 
     def objects(self, kind, full_perms=True):
         self.list_reads += 1
@@ -608,6 +610,7 @@ def test_dry_run_prints_current_and_proposed_and_writes_nothing(env, monkeypatch
     assert first["proposed"]["left_out"] == {"tags": ["Unbekannt"]}
     assert not client.patches and not client.created and not client.uploads
     assert not input_client.patches
+    assert client.closed and input_client.closed and not fill._FILL_CLIENTS
     # The log holds the counts, not the names.
     summary = [json.loads(line) for line in err.splitlines() if "dry run" in line]
     assert summary and summary[0]["documents"] == 2
@@ -757,3 +760,36 @@ def test_only_a_403_counts_as_forbidden():
     with pytest.raises(PaperlessUnavailable) as raised:
         client_with(handler(401)).objects("tags")
     assert not isinstance(raised.value, PaperlessForbidden)
+
+
+# --- final review --------------------------------------------------------------------
+
+
+def test_a_name_the_user_may_not_create_keeps_the_other_fields(env):
+    client = owner_paperless()
+    client.create_error = PaperlessForbidden("HTTP 403: no permission to add correspondents")
+    run(env(), client, FillBackend([TEXT], answer=dict(ANSWER, correspondent="Ganz Neu")))
+    _, fields = client.patches[0]
+    assert fields["title"] == "Stromrechnung März" and fields["created"] == "2026-03-04"
+    assert "correspondent" not in fields
+    assert fields["tags"] == [3, 7, 10, 11]  # no unfilled tag
+
+
+def test_custom_fields_none_of_which_exist_ask_no_model(env):
+    settings = env(PAPERLESS_FILL="custom_fields", PAPERLESS_FILL_CUSTOM_FIELDS="Missing")
+    backend = FillBackend([TEXT])
+    run(settings, owner_paperless(custom_fields=CUSTOM), backend)
+    assert not backend.chat_calls
+
+
+def test_dry_run_reports_an_unreachable_provider_as_an_error(env, monkeypatch, capsys):
+    env()
+    client = owner_paperless(document={"title": "scan", "content": TEXT, "tags": []})
+    monkeypatch.setattr("scanbutler.__main__.client_for", lambda target: client)
+    backend = FillBackend([], error=ApiUnavailable("mistral: HTTP 503"))
+    monkeypatch.setattr("scanbutler.__main__.keycheck.clients", lambda settings: _Closing(backend))
+
+    from scanbutler.__main__ import main
+
+    assert main(["fill", "--dry-run", "5"]) == 2
+    assert "error: mistral: HTTP 503" in capsys.readouterr().err

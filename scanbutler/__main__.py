@@ -17,9 +17,9 @@ from pathlib import Path, PurePosixPath
 from . import __version__, dns, fill, keycheck, languages, logging_setup, pdfops, settings_file, usage
 from .accounts import AccountError, Accounts, Busy, StoreUnreadable, check_name
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, memory_limit_bytes
-from .paperless import client_for
+from .paperless import PaperlessUnavailable, client_for
 from .pipeline import mark_archived, process_for_paperless, process_stack, rebuild, sha256
-from .provider import Providers, pick
+from .provider import ApiError, Providers, pick
 from .tokens import TokenError, TokenStore
 from .watcher import run_all
 
@@ -116,9 +116,15 @@ def _fill(args: argparse.Namespace, settings: Settings) -> int:
         for result in fill.dry_run(filler, args.ids, pick(clients, profile.chat)):
             print(json.dumps(result, ensure_ascii=False), flush=True)
             results.append(result)
+    except (PaperlessUnavailable, ApiError) as exc:
+        # Paperless or the provider can't be reached or refused the lists; the
+        # documents shown so far stand.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     finally:
         clients.close()
         paperless.close()
+        fill.close_clients()
     log.info(
         "fill dry run done",
         extra={
@@ -182,6 +188,8 @@ def _user(args: argparse.Namespace) -> int:
             user = accounts.remove_user(args.name)
             log.info("user_removed", extra={"user_id": user.id})
             print(f"User {args.name!r} removed; their sessions ended.", file=sys.stderr)
+            if user.admin and (admin := next((u for u in accounts.users() if u.admin), None)):
+                print(f"{admin.name!r} is the admin now.", file=sys.stderr)
         elif args.action == "add":
             # Before the password is asked for, not after.
             if any(u.name == check_name(args.name) for u in accounts.users()):
@@ -361,6 +369,7 @@ def _main(argv: list[str] | None) -> int:
             pdfops.kill_groups()
     finally:
         client.close()
+        fill.close_clients()
     return 0
 
 

@@ -179,7 +179,17 @@ def make_client(url: str, token: str) -> PaperlessClient:
     return PaperlessClient(url, token, token_setting="PAPERLESS_FILL_TOKEN")
 
 
+# The fill user's client per Paperless address, shared by both inputs like the lists.
 _FILL_CLIENTS: dict[str, Any] = {}
+
+
+def close_clients() -> None:
+    """Close the fill user's clients: the service or the dry run is ending."""
+    with _CATALOG_LOCK:
+        clients = list(_FILL_CLIENTS.values())
+        _FILL_CLIENTS.clear()
+    for client in clients:
+        client.close()
 
 
 # --- Request and answer ----------------------------------------------------------
@@ -510,6 +520,9 @@ class Filler:
             # without custom fields. Waiting would hold up every upload.
             return None, f"lists not readable: {str(exc)[:200]}"
         system, schema = build_request(self.fill, catalog)
+        if not schema["properties"]:
+            # Only custom fields, and none of them found in Paperless: nothing to ask for.
+            return None, "nothing to fill"
         text = document_text(pages, self.settings.metadata_max_chars)
         try:
             answer = chat.chat_json(system, text, schema, "paperless_fill")
@@ -572,7 +585,13 @@ class Filler:
                     if not create:
                         result.created.setdefault(field_name, []).append(name)
                         continue
-                    obj = self._object(catalog, field_name, name, share_with)
+                    try:
+                        obj = self._object(catalog, field_name, name, share_with)
+                    except PaperlessForbidden as exc:
+                        # The user may not add this kind: the other fields still go in.
+                        log.warning("paperless object not created", extra={"kind": KINDS[field_name], "error": str(exc)[:300]})
+                        result.dropped.setdefault(field_name, []).append(name)
+                        continue
                     result.created.setdefault(field_name, []).append(obj["id"])
                 ids.append(obj["id"])
             if field_name == "tags":
@@ -673,8 +692,8 @@ def dry_run(filler: Filler, document_ids: list[int], chat) -> Iterator[dict]:
     for document_id in document_ids:
         try:
             current = filler.client.document(document_id)
-        except PaperlessError as exc:
-            # Such as a 404: no such document, or the token may not see it.
+        except (PaperlessError, PaperlessForbidden) as exc:
+            # Such as a 404 or 403: no such document, or the token may not see it.
             yield {"document": document_id, "error": str(exc)[:300]}
             continue
         page = Page(index=0, markdown=str(current.get("content") or ""), header="", footer="", has_images=False)

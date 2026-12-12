@@ -32,10 +32,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import __version__, keycheck, passkeys, settings_file, usage
+from . import __version__, keycheck, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
 from .config import ConfigError, Profile, Settings
-from .notify import QueueReporter
+from .notify import COUNTS, QueueReporter
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +51,6 @@ ERROR_TEXT_MAX = 600
 # the input folders over and over.
 STATUS_CACHE_SECONDS = 2.0
 # The counts per input, as the queue webhook sends them.
-COUNTS = ("waiting", "processing", "failed", "duplicates")
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -72,11 +71,6 @@ NAV = (("status", "/", "Status"), ("settings", "/settings", "Settings"), ("accou
 
 
 # ---- what the pages show -------------------------------------------------
-
-
-def usage_summary() -> dict | None:
-    """Token usage for the status page, as in the queue webhook; None while nothing is counted (the page then leaves the block out)."""
-    return usage.report()
 
 
 def recent_errors(profiles: tuple[Profile, ...], limit: int = ERRORS_SHOWN) -> list[dict]:
@@ -193,9 +187,7 @@ class PasswordLogin(PasswordConfirm):
     enabled: bool
 
 
-class PasskeyIn(BaseModel):
-    ticket: Ticket
-    credential: dict
+class PasskeyIn(PasskeyAnswer):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PASSKEY_NAME_MAX)]
 
 
@@ -390,7 +382,8 @@ class WebUI:
             "paused_since": state["paused_since"],
             "profiles": [{"name": name, **counts, "paused": paused.get(name, False)} for name, counts in state["profiles"].items()],
             "errors": self.status.errors(),
-            "usage": usage_summary(),
+            # As in the queue webhook; None while nothing is counted (the page then leaves the block out).
+            "usage": state.get("usage"),
         }
 
     def settings_json(self, user: User) -> dict:
@@ -614,7 +607,7 @@ class WebUI:
             return {"ticket": self.new_ticket("register", user.id, challenge), "options": options}
 
         @router.post("/api/account/passkeys", status_code=201)
-        def add_passkey(body: PasskeyIn, user: CurrentUser, request: Request, response: Response) -> dict:
+        def add_passkey(body: PasskeyIn, user: CurrentUser, request: Request) -> dict:
             self.passkey_origin()
             ticket = self.challenges.take(body.ticket, "register")
             if ticket is None or ticket.user_id != user.id:

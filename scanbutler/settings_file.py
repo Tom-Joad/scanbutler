@@ -21,12 +21,10 @@ the checks before saving and the tests all follow it.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import threading
-from collections.abc import Callable, Iterator, Mapping, MutableMapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,7 +43,7 @@ from .config import (
     Settings,
     default_work_dir,
 )
-from .fileio import write_text
+from .fileio import locked, write_private, write_text
 
 FORMAT_VERSION = 1
 FILE_NAME = "settings.json"
@@ -355,7 +353,6 @@ class SettingsFile:
     def __init__(self, path: Path, container: Mapping[str, str]) -> None:
         self.path = path
         self.container = dict(container)
-        self._lock = threading.Lock()
 
     # ---- what the page shows ----
 
@@ -466,18 +463,10 @@ class SettingsFile:
                 else:
                     values.pop(name, None)
             if any(BY_NAME[name].kind != TEXT_FILE for name in changes):
-                _write_private(self.path, json.dumps({"version": FORMAT_VERSION, "settings": dict(sorted(values.items()))}, indent=2) + "\n")
+                write_private(self.path, json.dumps({"version": FORMAT_VERSION, "settings": dict(sorted(values.items()))}, indent=2) + "\n")
 
-    @contextmanager
-    def _locked(self) -> Iterator[None]:
-        with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path.with_name(f".{FILE_NAME}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                yield
-            finally:
-                os.close(fd)
+    def _locked(self):
+        return locked(self.path.with_name(f".{FILE_NAME}.lock"))
 
     @staticmethod
     def _write_text_file(field: Field, settings: Settings, text: str) -> None:
@@ -526,22 +515,6 @@ def _normalize(field: Field, raw: str) -> str:
             raise Refused(f"{field.name} takes {', '.join(field.choices)}; unknown: {', '.join(sorted(unknown))}")
         return ",".join(choice for choice in field.choices if choice in picked)
     return value
-
-
-def _write_private(path: Path, text: str) -> None:
-    """Write `path` with mode 0600 through a temporary file, synced before the rename."""
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o600)  # an older .tmp kept its mode
-        tmp.replace(path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 # ---- one line per section, from the running settings ----

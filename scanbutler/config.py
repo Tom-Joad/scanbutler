@@ -49,11 +49,6 @@ def _env() -> Mapping[str, str]:
     return os.environ if environ is None else environ
 
 
-def openai_set_up(key: str, base: str) -> bool:
-    """OpenAI by its key, or a compatible server at another OPENAI_API_BASE (maybe without a key)."""
-    return bool(key) or base != OPENAI_DEFAULT_BASE
-
-
 def _str(name: str, default: str) -> str:
     value = _env().get(name, "").strip()
     return value or default
@@ -283,10 +278,7 @@ def _choices(name: str, allowed: tuple[str, ...], default: str = "") -> tuple[st
 
 @dataclass(frozen=True)
 class PaperlessFill:
-    """What a model fills in for the documents of both Paperless inputs (fill.py).
-
-    One place for all of it, so a settings file can later replace it as a whole.
-    """
+    """What a model fills in for the documents of both Paperless inputs (fill.py)."""
 
     # Empty: off, and nothing is asked.
     fields: tuple[str, ...] = ()
@@ -534,7 +526,7 @@ class Settings:
         set_up = {
             "mistral": "MISTRAL_API_KEY" if api_key else "",
             "claude": "ANTHROPIC_API_KEY" if anthropic_key else "",
-            "openai": "OPENAI_API_KEY" if openai_key else "OPENAI_API_BASE" if openai_set_up("", openai_base) else "",
+            "openai": "OPENAI_API_KEY" if openai_key else "OPENAI_API_BASE" if openai_base != OPENAI_DEFAULT_BASE else "",
         }
         ready = [provider for provider in PROVIDERS if set_up[provider]]
         # The provider follows the one set up. With several, every setting
@@ -804,8 +796,8 @@ class Settings:
 
     @property
     def openai_set_up(self) -> bool:
-        """Whether OpenAI or a compatible server is in use (the module function of this name)."""
-        return openai_set_up(self.openai_api_key, self.openai_api_base)
+        """OpenAI by its key, or a compatible server at another OPENAI_API_BASE (maybe without a key)."""
+        return bool(self.openai_api_key) or self.openai_api_base != OPENAI_DEFAULT_BASE
 
     @property
     def paperless_share_kinds(self) -> tuple[str, ...]:

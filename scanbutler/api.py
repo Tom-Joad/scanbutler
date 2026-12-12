@@ -367,6 +367,12 @@ class Worker:
             with logging_setup.working_on(f"api/{job['id']}"), priority.marked(True):
                 pages = self._run(job, self.jobs.folder(job["id"]), self.settings)
         except Exception as exc:  # noqa: BLE001 - the job fails, the worker goes on
+            if self.stop.is_set():
+                # The service is ending (a save on the settings page, a
+                # container stop) and killed its OCR run: the job stays
+                # running, and recover() queues it again after the restart.
+                log.info("api job interrupted", extra={"job": job["id"], "reason": "service stopping"})
+                return True
             job = self.jobs.update(job["id"], status="failed", finished_at=_now(), error=str(exc)[:1000])
             log.exception("api job failed", extra={"job": job["id"]})
         else:
