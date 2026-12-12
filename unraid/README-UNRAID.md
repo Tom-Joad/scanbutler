@@ -127,7 +127,9 @@ token that has the `read:packages` scope.
   value wins and locks that setting on the page; clear the field under
   **Edit** to manage it on the page. A container installed before 2.3.0
   still has values in fields such as the model names: clear the ones you
-  want to set on the page. See *Settings page* in the project README.
+  want to set on the page. Unraid puts a field's default back when its
+  value is empty, so clear the default too (click **Edit** next to the
+  field) or remove the field. See *Settings page* in the project README.
 
 ### HTTP API
 
