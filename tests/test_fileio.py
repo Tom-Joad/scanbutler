@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,34 @@ def test_a_failure_mid_write_keeps_the_old_file(tmp_path, monkeypatch):
 
     assert json.loads(path.read_text()) == {"job": "paid"}
     assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_private_files_are_0600_even_over_an_old_tmp(tmp_path):
+    path = tmp_path / "users.json"
+    old = tmp_path / "users.json.tmp"
+    old.write_text("left over")
+    old.chmod(0o644)
+    fileio.write_private(path, "secret")
+    assert path.read_text() == "secret" and (path.stat().st_mode & 0o777) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["users.json"]
+
+
+def test_locked_queues_threads_of_one_process(tmp_path):
+    lock = tmp_path / "sub" / ".lock"
+    order = []
+
+    def second():
+        with fileio.locked(lock):
+            order.append("second")
+
+    with fileio.locked(lock):
+        thread = threading.Thread(target=second)
+        thread.start()
+        thread.join(0.3)
+        order.append("first")
+    thread.join(5)
+    assert order == ["first", "second"]
+    assert (lock.stat().st_mode & 0o777) == 0o600
 
 
 def test_an_unreadable_ink_file_is_measured_again(tmp_path):

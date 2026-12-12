@@ -494,6 +494,6 @@ def test_a_file_that_cant_be_written_is_a_clear_error(page, monkeypatch):
     def refuse(path, text):
         raise PermissionError(13, "Permission denied", str(path))
 
-    monkeypatch.setattr(settings_file, "_write_private", refuse)
+    monkeypatch.setattr(settings_file, "write_private", refuse)
     answer = page.save({"TITLE_LANGUAGE": "German"})
     assert answer.status_code == 503 and "Permission denied" in answer.json()["detail"] and page.restarts == 0

@@ -11,13 +11,14 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import re
 import secrets
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .fileio import write_private
 
 log = logging.getLogger(__name__)
 
@@ -96,12 +97,7 @@ class TokenStore:
 
     def _save(self, tokens: list[Token]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        data = {"tokens": [t.__dict__ for t in tokens]}
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-        tmp.replace(self.path)
+        write_private(self.path, json.dumps({"tokens": [t.__dict__ for t in tokens]}, indent=2))
 
     def add(self, name: str) -> str:
         """Create a token for `name` and return it; it can't be shown again."""

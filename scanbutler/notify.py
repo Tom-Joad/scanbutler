@@ -28,6 +28,8 @@ from .pause import PauseGates
 log = logging.getLogger(__name__)
 
 USAGE_SECONDS = 60.0
+# The counts per input and in total, in the webhook and on /api/status.
+COUNTS = ("waiting", "processing", "failed", "duplicates")
 
 
 def count_pdfs(directory, exclude=None) -> int:
@@ -97,8 +99,7 @@ class QueueReporter:
                 "failed": count_pdfs(profile.failed, exclude=profile.duplicates),
                 "duplicates": count_pdfs(profile.duplicates),
             }
-        keys = ("waiting", "processing", "failed", "duplicates")
-        totals = {key: sum(p[key] for p in per_profile.values()) for key in keys}
+        totals = {key: sum(p[key] for p in per_profile.values()) for key in COUNTS}
         pause = self.gate.status() if self.gate else {"paused": False, "pause_reason": None, "paused_since": None}
         state = {"queued": totals["waiting"] + totals["processing"], **totals, **pause, "profiles": per_profile}
         counted = usage.report()

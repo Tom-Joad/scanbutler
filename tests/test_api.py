@@ -161,6 +161,26 @@ def test_failed_job_keeps_the_error(setup):
     assert failed["status"] == "failed" and "ocrmypdf" in failed["error"]
 
 
+def test_job_interrupted_by_a_restart_runs_again(setup):
+    # A save on the settings page stops the service and kills its OCR run:
+    # the job must not end as failed, and nobody is told it did.
+    settings, jobs, tokens, client = setup
+    token = tokens.add("cookbutler")
+    job = client.post("/api/v1/jobs", headers=auth(token), content=PDF, params={"filename": "r.pdf"}).json()
+    stop = threading.Event()
+
+    def run(job, folder, settings):
+        stop.set()
+        raise RuntimeError("the service is stopping")
+
+    told = []
+    worker = api.Worker(jobs, settings, stop, run=run, notify=told.append)
+    assert worker.run_one()
+    assert jobs.read(job["id"])["status"] == "running" and not told
+    worker.recover()
+    assert jobs.read(job["id"])["status"] == "queued"
+
+
 def test_recover_and_clean(setup):
     settings, jobs, tokens, client = setup
     token = tokens.add("cookbutler")

@@ -41,7 +41,8 @@ lose their blank pages and are then uploaded to
 [Paperless-ngx](https://docs.paperless-ngx.com/).
 Paperless, or an AI tagger working with it such as
 [Zettelrobbe](https://github.com/admonstrator/zettelrobbe), takes care of
-the title, tags and correspondent:
+the title, tags and correspondent, or the container
+[fills them in itself](#filling-in-title-date-tags-and-more):
 
 ```
 paperless/inbox/scan.pdf  →  text layer  →  Paperless-ngx document #1234
@@ -51,7 +52,7 @@ Titles are written in the language of each document unless you set
 `TITLE_LANGUAGE`.
 
 A small [web interface](#web-interface) with a login shows the queue, a
-pause and the latest failed files.
+pause and the latest failed files, and changes most settings.
 
 Under the hood:
 
@@ -60,10 +61,11 @@ Under the hood:
 - A cloud OCR model reads stacks through its provider's batch API, at half
   the regular price: [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
   by Anthropic, or [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
-  (see [Mistral](#mistral-not-tested-by-the-maintainer)). OpenAI and servers compatible with it,
-  local ones included, read pages directly instead (see
-  [OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer)). Its structured text makes splitting more
-  reliable. Scanner files are read from the Tesseract layer instead, which
+  (see [Mistral](#mistral-not-tested-by-the-maintainer)). Its structured
+  text makes splitting more reliable. OpenAI and servers compatible with it,
+  local ones included, read pages in direct requests instead (see
+  [OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer)).
+  Scanner files are read from the Tesseract layer instead, which
   costs nothing and adds no waiting time.
 - A chat model of the same provider decides where documents begin and names
   them. The provider follows the API key you set; see
@@ -219,6 +221,7 @@ local build, see `docker-compose.yml`. Without Compose, the same container
 docker run -d --name scanbutler \
   -e ANTHROPIC_API_KEY=your-anthropic-api-key \
   -e PUID=1000 -e PGID=1000 -e TZ=Europe/Berlin \
+  -p 8484:8080 \
   -v /path/to/scanbutler/config:/config \
   -v /path/to/scanbutler/data:/data \
   ghcr.io/tom-joad/scanbutler:latest
@@ -252,6 +255,13 @@ docker compose exec scanbutler scanbutler process /data/some.pdf --profile stack
 
 Commands run with `docker exec` act as the `abc` user, so their files get
 the same owner as everything else.
+
+For the [web interface](#web-interface), create a user, then open
+`http://<server>:8484`:
+
+```bash
+docker compose exec scanbutler scanbutler user add anna
+```
 
 ## How it works
 
@@ -823,10 +833,10 @@ Scanbutler speaks OpenAI's Chat Completions protocol
 (`POST <OPENAI_API_BASE>/chat/completions` with a Bearer key). That covers
 OpenAI itself and every server that offers the same protocol: OpenRouter,
 Gemini's OpenAI compatibility, IONOS, LM Studio, Ollama, vLLM, LiteLLM and
-others. It does page text for splitting and naming
-(`STACKS_TEXT_SOURCE=openai`, `SCANNER_TEXT_SOURCE=openai`,
-`PAPERLESS_TEXT_SOURCE=openai`), splitting and naming (`LLM_PROVIDER=openai`)
-and the HTTP API's line correction (`API_TEXT_SOURCE=openai`).
+others. It can read the page text (`STACKS_TEXT_SOURCE=openai`,
+`SCANNER_TEXT_SOURCE=openai`, `PAPERLESS_TEXT_SOURCE=openai`), split and
+name documents (`LLM_PROVIDER=openai`) and correct the lines of the HTTP API
+(`API_TEXT_SOURCE=openai`).
 
 This provider is supported and gets fixes, but the maintainer doesn't use it
 and can't test it himself. He tried it once, against Ollama with small
@@ -1024,8 +1034,8 @@ SCANNER_NAMING=off
 ```
 
 A Paperless input with the default `PAPERLESS_TEXT_SOURCE=tesseract` needs
-no key either. Splitting stacks always needs a provider: finding where one
-document ends and the next begins takes the chat model. Without a key,
+no key either, as long as `PAPERLESS_FILL` is empty. Splitting stacks always
+needs a provider: finding where one document ends and the next begins takes the chat model. Without a key,
 nothing pauses for a spending limit, since nothing calls a provider.
 
 ## Paperless-ngx input
@@ -1047,8 +1057,8 @@ For each file:
    uploaded; it moves to `failed/`.
    A digitally signed PDF is uploaded byte for byte, without a text layer
    and with every page, so its signature stays valid. Paperless keeps such a
-   file as it is and uses its own text. With `PAPERLESS_TEXT_SOURCE=mistral`
-   or `claude`, the provider reads a copy of its pages, and the file itself
+   file as it is and uses its own text. With `PAPERLESS_TEXT_SOURCE=mistral`,
+   `claude` or `openai`, the provider reads a copy of its pages, and the file itself
    is not changed.
 3. The PDF is uploaded through `POST /api/documents/post_document/`, keeping
    its file name and adding `PAPERLESS_TAGS`, if set.
@@ -1175,9 +1185,9 @@ PAPERLESS_FILL=title,created,tags,correspondent,document_type
 | `PAPERLESS_FILL_MARKER_TAG` | | tag added to every document the container filled or tried to fill |
 | `PAPERLESS_FILL_UNFILLED_TAG` | `scanbutler-unfilled` | tag added when the model couldn't fill a document |
 
-The chat model is the one of `LLM_PROVIDER`, the text the best one there is:
-the provider's Markdown with `PAPERLESS_TEXT_SOURCE=mistral` or `claude`,
-otherwise the Tesseract text layer. A long document is cut to
+The fill uses the chat model of `LLM_PROVIDER` and the best text there is:
+the provider's Markdown with `PAPERLESS_TEXT_SOURCE=mistral`, `claude` or
+`openai`, otherwise the Tesseract text layer. A long document is cut to
 `METADATA_MAX_CHARS`, keeping its start and end.
 
 **The prompt.** Write your instructions into `/config/paperless-fill-prompt.txt`,
@@ -1203,8 +1213,8 @@ example, do no harm: Paperless-ngx has no field for it, and the answer
 leaves it out. The file is read for every document, so a change applies to
 the next one without a restart.
 
-**Names.** A name the model proposes is compared with the existing ones
-after rules, without asking a model: case, accents and umlauts (`Müller` is
+**Names.** A name the model proposes is compared with the existing ones by
+rules, without asking a model: case, accents and umlauts (`Müller` is
 `Mueller`), punctuation and word order are ignored, legal forms and articles
 of correspondents (`Example GmbH` is `Example`), and the plural of tags and
 document types (`Rechnungen` is `Rechnung`). A match uses the existing
@@ -1269,6 +1279,9 @@ read-only for everybody else (`PAPERLESS_SHARE_TAGS_READONLY`).
   unfilled tag.
 - If a custom field value is refused, the other fields are written without
   the custom fields (`paperless custom fields not accepted`).
+- If the token may not create a new correspondent, document type or tag
+  (HTTP 403), that name is left out and the other fields are written
+  (`paperless object not created`).
 - The answer is kept in the file's work folder until the upload is done, so a
   retry doesn't pay for it again, unless your lists of names changed in
   between.
@@ -1339,11 +1352,19 @@ kind may then see and change it.
 ## Web interface
 
 The container serves a web interface on the same port as the HTTP API
-(8080 in the container; the Unraid template maps it to 8484). It shows the
+(8080 in the container; `docker-compose.yml` and the Unraid template publish
+it as 8484). It shows the
 queue of every input, whether processing is paused and why, and the latest
 failed files with the start of their error note. The page updates itself
-every 10 seconds. Every page needs a login. `WEB_UI_ENABLED=false` turns it
-off.
+every 10 seconds. A [settings page](#settings-page) changes most settings.
+Every page needs a login. `WEB_UI_ENABLED=false` turns it off.
+
+**Updating from 2.2.** The HTTP server now runs while the web interface is
+on, so the container listens on `API_PORT` (8080) also without
+`API_ENABLED`; the API's routes still need `API_ENABLED=true`. A container
+without a published port works as before; publish the port to use the
+interface. With host networking, where another service may already hold
+8080, set `WEB_UI_ENABLED=false` or another `API_PORT`, or the service stops.
 
 **Users.** There is no sign-up page. Create the first user (and any other)
 in the container; the password is asked twice and needs at least 10
@@ -1427,13 +1448,14 @@ The user files live in `/config/web/` (`users.json`, `sessions.json`, mode
 
 ### Settings page
 
-**Settings** sets most of what the tables under
-[Configuration](#configuration) list, in the browser instead of in
-container variables: one card per section (providers, inputs, naming,
-Paperless, blank pages, OCR, notifications, HTTP API, maintenance), each with
-a line on what it does now, and "What the AI fills in" for
-[filling in Paperless fields](#filling-in-title-date-tags-and-more), with a
-switch per field and the prompt. **Edit** opens its fields, **Review
+**Settings** changes most of what the tables under
+[Configuration](#configuration) list in the browser, without container
+variables. It has one card per section (providers, inputs, naming,
+Paperless, blank pages, OCR, notifications, HTTP API, maintenance), each
+with a line on what it does now. The card "What the AI fills in" holds a
+switch per field for
+[filling in Paperless fields](#filling-in-title-date-tags-and-more) and the
+prompt. **Edit** opens a card's fields, **Review
 changes** lists what will change, and the current password saves it.
 Changes in several open sections are saved together: an address and its
 key, or a second provider and the settings that pick one.
@@ -1442,7 +1464,8 @@ key, or a second provider and the settings that pick one.
   the container decides its setting; its field is locked and says so. Only
   settings the container leaves unset or empty can be changed on the page.
   Clear a variable (or remove it) to manage that setting on the page.
-- **Only the admin** (the first user) changes settings; other users see
+- **Only the admin** (the first user; after `user remove` of the admin, the
+  oldest remaining user) changes settings; other users see
   them. Saving needs the current password.
 - **Keys and tokens are write-only.** API keys, Paperless tokens and the
   queue webhook address (its id works like a password) show only as set or
@@ -1685,6 +1708,11 @@ to it besides the requests themselves.
 - The web interface keeps its users (password hashes, passkeys) and the
   hashes of the login sessions in `/config/web/`, readable by the container's
   user only.
+- Settings made on the settings page are kept in `/config/settings.json`,
+  keys and tokens included, in plain text like container variables and
+  readable by the container's user only.
+- `/config/usage.json` holds token and page counts per provider, model and
+  day; nothing about the documents.
 - Languages beyond the built-in ones are downloaded from GitHub (or
   `TESSDATA_URL`) at startup. The request names only the language file.
 

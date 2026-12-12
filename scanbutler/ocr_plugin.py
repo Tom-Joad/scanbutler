@@ -56,9 +56,8 @@ HYBRID_DIR = "SCANBUTLER_HYBRID_DIR"
 HYBRID_PROVIDER = "SCANBUTLER_HYBRID_PROVIDER"
 # Sent smaller to the line-correcting models: Claude scales larger images
 # down anyway and refuses images over 5 MB; OpenAI scales to 2048 pixels.
+# These providers correct Tesseract's numbered lines (the rest: Mistral's blocks).
 LINE_MAX_SIDE = {"claude": 2400, "openai": 2048}
-# The providers that correct Tesseract's numbered lines (the rest: Mistral's blocks).
-LINE_PROVIDERS = ("claude", "openai")
 
 
 HYBRID_RATE = "SCANBUTLER_RATE_FILE"
@@ -226,7 +225,7 @@ class HybridOcrEngine(TesseractOcrEngine):
         record_path = folder / f"page-{page_number + 1:04d}.json"
         provider = os.environ.get(HYBRID_PROVIDER) or "mistral"
         try:
-            if provider in LINE_PROVIDERS:
+            if provider in LINE_MAX_SIDE:
                 numbered = hybrid.numbered_lines(page)
                 reading, digest = line_page(Path(input_file), folder, numbered, provider=provider)
                 merged, stats = hybrid.correct(page, *corrections(reading, len(numbered)))

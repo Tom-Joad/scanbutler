@@ -15,12 +15,10 @@ from __future__ import annotations
 
 import base64
 import copy
-import fcntl
 import hashlib
 import hmac
 import json
 import logging
-import os
 import re
 import secrets
 import threading
@@ -30,6 +28,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from .fileio import locked, write_private
 
 log = logging.getLogger(__name__)
 
@@ -205,18 +205,7 @@ class JsonFile:
 
     def save(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, indent=2, ensure_ascii=False)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            tmp.replace(self.path)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        write_private(self.path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
         stat = self.path.stat()
         with self._lock:  # what was just written needs no second read
             self._seen, self._data, self._broken = (stat.st_mtime_ns, stat.st_size, stat.st_ino), data, False
@@ -254,19 +243,10 @@ class Accounts:
         self.folder = folder
         self._users = JsonFile(folder / "users.json", {"users": []})
         self._sessions = JsonFile(folder / "sessions.json", {"sessions": []})
-        self._lock = threading.Lock()
 
-    @contextmanager
-    def _locked(self) -> Iterator[None]:
+    def _locked(self):
         """Exclusive against this process's threads and other processes (`docker exec`)."""
-        with self._lock:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.folder / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                yield
-            finally:
-                os.close(fd)  # releases the lock
+        return locked(self.folder / ".lock")
 
     @contextmanager
     def _change(self, which: JsonFile) -> Iterator[dict]:
@@ -338,6 +318,9 @@ class Accounts:
             with self._change(self._users) as data:
                 row = self._require_named(data, name)
                 data["users"].remove(row)
+                if row.get("admin") and data["users"] and not any(u.get("admin") for u in data["users"]):
+                    # Someone must still be able to change the settings: the oldest user.
+                    min(data["users"], key=lambda u: u["id"])["admin"] = True
             self._end_sessions(row["id"])
         return _user(row)
 

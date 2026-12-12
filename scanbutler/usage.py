@@ -23,14 +23,13 @@ older ones are dropped on the next write.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from .fileio import write_json
+from .fileio import locked, write_json
 
 log = logging.getLogger(__name__)
 
@@ -57,11 +56,7 @@ class UsageStore:
         if not counts or mode not in MODES:
             return
         today = self._now().date()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Opened anew each time, so the lock also queues this process's threads;
-        # closing the file releases it.
-        with open(self._lock_path, "a", encoding="ascii") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with locked(self._lock_path):
             data = self._load(keep_bad=True)
             for period, key in (("days", today.isoformat()), ("months", today.isoformat()[:7])):
                 entry = data[period].setdefault(key, {}).setdefault(provider, {}).setdefault(model or "unknown", {})

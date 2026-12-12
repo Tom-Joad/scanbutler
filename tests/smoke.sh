@@ -173,7 +173,7 @@ in_log '"event":"starting".*"version"' || fail "no starting line with the versio
 in_log '"event":"starting".*"stacks":\{"text":"mistral"' || fail "the starting line does not name Mistral"
 in_log '"level":"WARNING","event":"api_key_unchecked","provider":"mistral","reason":"connect_error"' \
     || fail "no WARNING that the key could not be checked"
-if docker logs "$NAME" 2>&1 | grep -v '"api_key_unchecked"' | grep -qE '"level":"WARNING".*[Mm]istral'; then
+if docker logs "$NAME" 2>&1 | grep -v '"api_key_unchecked"' | grep -E '"level":"WARNING".*[Mm]istral' >/dev/null; then
     fail "a warning about Mistral at start"
 fi
 in_log 'BASED ON IMAGES FROM LINUXSERVER\.IO' || fail "the startup banner is not ours"
@@ -188,6 +188,12 @@ for lang in deu eng fra osd; do
 done
 
 # The health check's own command (heartbeat and the web interface's /health).
+# The server and the first heartbeat follow the inboxes; slow machines (or an
+# emulated arm64) need a moment for them.
+for _ in $(seq 1 60); do
+    in_log '"event":"web interface listening"' && docker exec "$NAME" test -f /tmp/scanbutler.heartbeat && break
+    sleep 2
+done
 docker exec "$NAME" python3 -m scanbutler.health || fail "no fresh heartbeat"
 
 echo "== the web interface: login page, public counts, a user made with docker exec logs in"
@@ -196,7 +202,7 @@ in_log '"event":"web interface listening"' || fail "the web interface did not st
 WEB_PASSWORD=smoke-test-web-password-$$
 printf '%s\n' "$WEB_PASSWORD" | docker exec -i "$NAME" scanbutler user add smoke --password-stdin 2>/dev/null \
     || fail "user add failed"
-docker exec "$NAME" scanbutler user list | grep -q '^smoke' || fail "user list misses the user"
+docker exec "$NAME" scanbutler user list | grep '^smoke' >/dev/null || fail "user list misses the user"
 web=$(docker exec "$NAME" python3 -c "
 import sys, httpx
 base = 'http://127.0.0.1:8080'
@@ -232,7 +238,7 @@ for _ in $(seq 1 30); do
     sleep 2
 done
 in_log '"event":"restarting for new settings"' || fail "no restart after saving settings"
-docker logs "$NAME" 2>&1 | grep '"event":"starting"' | tail -1 | grep -q '"work_retention_days":7' \
+docker logs "$NAME" 2>&1 | grep '"event":"starting"' | tail -1 | grep '"work_retention_days":7' >/dev/null \
     || fail "the saved WORK_RETENTION_DAYS is not used after the restart"
 [[ $(docker inspect -f '{{.State.Running}}' "$NAME") == true ]] || fail "the container stopped after saving settings"
 [[ $(stat -c %u "$WORK/config/settings.json") == "$PUID" ]] || fail "settings.json not owned by PUID"
@@ -293,7 +299,7 @@ start_api
 in_log '"event":"api has no token yet' || fail "no warning about the missing token"
 token=$(docker exec "$NAME" scanbutler token add smoke) || fail "token add failed"
 [[ $token == sb_* ]] || fail "unexpected token: $token"
-docker exec "$NAME" scanbutler token list | grep -q '^smoke' || fail "token list misses the token"
+docker exec "$NAME" scanbutler token list | grep '^smoke' >/dev/null || fail "token list misses the token"
 for _ in $(seq 40); do docker exec "$NAME" test -f /tmp/scanbutler.heartbeat && break; sleep 1; done
 docker exec "$NAME" python3 -m scanbutler.health || fail "health check fails with the API on"
 text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" 2>&1) || fail "api round trip: $text"

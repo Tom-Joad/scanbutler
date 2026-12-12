@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
-## [Unreleased]
+## [2.3.0] - Unreleased
 
 ### Added
 - The queue webhook reports how much Scanbutler used each provider, today
@@ -25,16 +25,9 @@ layout, a changed webhook payload) only comes with a new major version.
   says when that is unsafe. With `WEB_PUBLIC_URL` set to an `https://`
   address, users can add passkeys and then switch their password login off.
   New settings: `WEB_UI_ENABLED` (on by default), `WEB_PUBLIC_URL`,
-  `WEB_SESSION_DAYS`, `WEB_TRUSTED_PROXIES`. The server now runs whenever
-  the web interface or the API is on; the API's routes still need
-  `API_ENABLED=true` and their tokens. After the update the container
-  listens on `API_PORT` (8080) also without `API_ENABLED`: with host
-  networking, where another service may hold that port, set
-  `WEB_UI_ENABLED=false` or another `API_PORT`, or the service stops.
+  `WEB_SESSION_DAYS`, `WEB_TRUSTED_PROXIES`.
 - `GET /api/status` answers without a login with the queue counts, like the
   queue webhook: no file names, settings or error texts.
-- The health check asks the server's new `/health` while the web interface
-  or the API is on.
 - A third provider: OpenAI and every server that speaks its Chat Completions
   protocol, such as OpenRouter, Gemini's OpenAI compatibility, LM Studio,
   Ollama, vLLM or LiteLLM (not tested by the maintainer). `openai` is a new
@@ -69,14 +62,26 @@ layout, a changed webhook payload) only comes with a new major version.
   browser, one card per section, and are kept in `/config/settings.json`.
   A container variable that is set wins and locks its field. Keys, tokens
   and the queue webhook address are write-only. Changes are checked as at
-  the start, the API key check included, and saving needs the admin's
-  current password; then Scanbutler restarts inside the container, and a stack in
+  the start, the API key check included, and saving needs the current
+  password of the admin (the first user; when it is removed, the oldest
+  user left). Then Scanbutler restarts inside the container, and a stack in
   progress goes on where it stopped. Folders, the port and the `WEB_*`
   settings stay container variables. A section "What the AI fills in" has a
   switch per Paperless field and edits the prompt, which needs no restart.
-  The Unraid template now leaves the optional settings empty, so new
-  installs can set them on the page; an installed container keeps its
-  values until a field is cleared in Unraid.
+
+### Changed
+- The HTTP server now runs whenever the web interface or the API is on, so
+  after the update the container listens on `API_PORT` (8080) also without
+  `API_ENABLED`; the API's routes still need `API_ENABLED=true` and their
+  tokens. `docker-compose.yml` now publishes it as 8484. With host
+  networking, where another service may hold that port, set
+  `WEB_UI_ENABLED=false` or another `API_PORT`, or the service stops.
+- The health check asks the server's new `/health` while the web interface
+  or the API is on.
+- The Unraid template leaves the optional settings empty and names their
+  default in the description, so new installs can set them on the settings
+  page. An installed container keeps its values until a field is cleared in
+  Unraid.
 
 ## [2.2.1] - 2026-12-10
 
