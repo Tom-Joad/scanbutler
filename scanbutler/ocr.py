@@ -1,4 +1,4 @@
-"""Page text from Mistral OCR or Claude over a large PDF, chunked and cached per chunk.
+"""Page text from Mistral OCR, Claude or OpenAI over a large PDF, chunked and cached per chunk.
 
 A 500-page scan easily exceeds the request size the OCR endpoint accepts, so
 the stack is cut into fixed-size chunks. Each chunk's answer is cached in the
@@ -308,6 +308,7 @@ def run_ocr(
         total = len(pdf.pages)
     # Claude answers for a whole chunk at once; more pages per request would
     # cross its output limit and Haiku's higher price above 100,000 prompt tokens.
+    # OpenAI reads one page image per request.
     chunk_pages = min(chunk_pages, getattr(backend, "max_chunk_pages", chunk_pages))
     chunk_pages = _cached_chunk_pages(cache_dir, total, chunk_pages)
     starts = list(range(0, total, chunk_pages))
@@ -321,7 +322,8 @@ def run_ocr(
     def make_bytes(start: int) -> bytes:
         return _chunk_bytes_of(pdf_path, start, start + expected[start])
 
-    if pending and batch is not None:
+    # OpenAI has no batch here: its pages go direct whatever OCR_MODE says.
+    if pending and batch is not None and getattr(backend, "supports_batch", True):
         log.info("ocr started (batch)", extra={"file": pdf_path.name, "pages": total, "chunks_to_fetch": len(pending)})
         _run_batches(pending, cache_dir, backend, batch, expected, make_bytes, chunk_pages)
         pending = [item for item in pending if not item[1].exists()]

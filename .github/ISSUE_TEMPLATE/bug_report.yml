@@ -29,11 +29,12 @@ body:
       label: Provider
       description: |
         Named in the `providers` field of the `starting` line. Reports
-        about Mistral are welcome: the maintainer can't test it himself
-        and fixes it from your log lines and settings, so please check the
-        release with the fix and say whether it works.
+        about Mistral or OpenAI and compatible servers are welcome: the
+        maintainer can't test them himself and fixes them from your log
+        lines and settings (with OpenAI: also the server and model), so
+        please check the release with the fix and say whether it works.
       multiple: true
-      options: [Claude, Mistral, Tesseract only (no API key), not provider-specific]
+      options: [Claude, Mistral, OpenAI or a compatible server, Tesseract only (no API key), not provider-specific]
     validations:
       required: true
   - type: textarea

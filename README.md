@@ -60,7 +60,9 @@ Under the hood:
 - A cloud OCR model reads stacks through its provider's batch API, at half
   the regular price: [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
   by Anthropic, or [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
-  (see [Mistral](#mistral-not-tested-by-the-maintainer)). Its structured text makes splitting more
+  (see [Mistral](#mistral-not-tested-by-the-maintainer)). OpenAI and servers compatible with it,
+  local ones included, read pages directly instead (see
+  [OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer)). Its structured text makes splitting more
   reliable. Scanner files are read from the Tesseract layer instead, which
   costs nothing and adds no waiting time.
 - A chat model of the same provider decides where documents begin and names
@@ -141,7 +143,7 @@ Images are built by GitHub Actions for every version tag (and manual workflow ru
 | CPU | 64-bit x86 (amd64) or ARM (arm64) | 4 or more cores |
 | Disk, work folder | a few GB free | several GB free for 500-page stacks |
 | Software | Docker 20.10 or newer | |
-| Network | HTTPS to `api.mistral.ai` or `api.anthropic.com`, depending on the provider; optionally Paperless and Home Assistant on the LAN | |
+| Network | HTTPS to `api.anthropic.com`, `api.mistral.ai` or the server in `OPENAI_API_BASE`, depending on the provider; optionally Paperless and Home Assistant on the LAN | |
 
 The container adapts to its memory. With `OCRMYPDF_JOBS=auto`, the default,
 it runs as many OCR pages in parallel as its memory limit allows: 1 GB as a
@@ -198,7 +200,8 @@ them.
 
 You need Docker and an API key from [Anthropic](https://platform.claude.com/)
 for Claude. A [Mistral](https://console.mistral.ai/) key works too, see
-[Mistral](#mistral-not-tested-by-the-maintainer).
+[Mistral](#mistral-not-tested-by-the-maintainer), and so do OpenAI and servers compatible with it, see
+[OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
 
 ```bash
 git clone https://github.com/Tom-Joad/scanbutler.git
@@ -271,6 +274,10 @@ the same owner as everything else.
    timeout may remain in Mistral's file storage, because the request is not
    repeated blindly: check the Files page of the Mistral console if that
    matters to you.
+
+   With OpenAI or a compatible server, each page goes as an image in its own
+   direct request: there is no batch, whatever `OCR_MODE` says. The cache and
+   the fallback to Tesseract's text work as with Claude.
 
    Scanner files skip this step by default. Their text comes from the
    Tesseract layer that step 5 adds anyway. Either input can be switched with
@@ -401,8 +408,8 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_PROVIDER` | the provider whose key is set | `mistral` or `claude`: whose chat model splits and names. Required when both keys are set and an input names files |
-| `OCR_MODE` | `batch` | `batch` (half price, minutes) or `direct` (full price, seconds); for either provider |
+| `LLM_PROVIDER` | the provider that is set up | `mistral`, `claude` or `openai`: whose chat model splits and names. Required when more than one provider is set up and an input names files |
+| `OCR_MODE` | `batch` | `batch` (half price, minutes) or `direct` (full price, seconds), for Claude and Mistral; OpenAI is always direct |
 | `BATCH_POLL_SECONDS` | `15` | How often a running batch job is checked |
 | `BATCH_MAX_WAIT_HOURS` | `24` | A job still running after this is cancelled; its chunks are retried directly |
 | `PAUSE_RETRY_MINUTES` | `30` | Probe interval while paused, see [Spending limit](#spending-limit-and-paused-processing) |
@@ -432,6 +439,18 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `MISTRAL_API_BASE` | `https://api.mistral.ai/v1` | API endpoint; see [Privacy](#privacy) for the EU endpoint |
 | `MISTRAL_TIMEOUT` | `300` | Seconds per request |
 
+**OpenAI and compatible servers** (see [OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer))
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OPENAI_API_KEY` | — | Required by inputs that call OpenAI, as for the other keys; may stay empty for a server that needs no key when `OPENAI_API_BASE` is set |
+| `OPENAI_API_BASE` | `https://api.openai.com/v1` | Server address up to `/v1`: OpenAI, OpenRouter, Gemini's compatibility, LM Studio, Ollama and others. Any other address sets the provider up, also without a key |
+| `OPENAI_LLM_MODEL` | `gpt-6-luna` | Model for splitting and naming |
+| `OPENAI_OCR_MODEL` | `gpt-6-luna` | Model that reads the page images; must accept images |
+| `OPENAI_REASONING_EFFORT` | `low` with OpenAI, else unset | Sent as `reasoning_effort`; `off` never sends it |
+| `OPENAI_MAX_RPS` | `1` | Requests per second across all workers; set it below your account's limit |
+| `OPENAI_TIMEOUT` | `300` | Seconds per request; more for a local server on a CPU |
+
 **Folders and inputs**
 
 | Variable | Default | Purpose |
@@ -440,7 +459,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `STACKS_DIR` / `SCANNER_DIR` | `$DATA_DIR/stacks`, `$DATA_DIR/scanner` | Root of each input; `inbox/`, `output/`, `archive/` and `failed/` live below it |
 | `STACKS_ENABLED` / `SCANNER_ENABLED` | `true` | Switch an input off |
 | `SCANNER_NAMING` | `on` | `off`: scanner files keep their file name and get only the Tesseract text layer; no cloud provider, see [OCR only, without an API key](#ocr-only-without-an-api-key) |
-| `STACKS_TEXT_SOURCE` / `SCANNER_TEXT_SOURCE` | the provider / `tesseract` | Text for splitting and naming: `mistral` (Mistral OCR), `claude` or `tesseract` (free, from the text layer). The scanner falls back to the provider when `OCRMYPDF_ENABLED=false`. Required for stacks when both keys are set |
+| `STACKS_TEXT_SOURCE` / `SCANNER_TEXT_SOURCE` | the provider / `tesseract` | Text for splitting and naming: `mistral` (Mistral OCR), `claude`, `openai` or `tesseract` (free, from the text layer). The scanner falls back to the provider when `OCRMYPDF_ENABLED=false`. Required for stacks when more than one provider is set up |
 | `WORK_DIR` | `/config` | OCR results, plans and review files |
 | `WORK_RETENTION_DAYS` | `30` | Days after which the work folder of a processed file is deleted; `rebuild` works until then. A `rebuild` restarts the count. `0` keeps everything. A fraction is rounded and a negative value counts as 0, with a warning in the log |
 | `TMPDIR` | `$WORK_DIR/tmp` | Temporary page images, several GB for a large stack; on disk, not in RAM |
@@ -455,7 +474,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `PAPERLESS_TOKEN` | — | API token of the Paperless user that should own the documents |
 | `PAPERLESS_DIR` | `$DATA_DIR/paperless` | Root of the input; `inbox/`, `archive/` and `failed/` live below it |
 | `PAPERLESS_TAGS` | — | Comma-separated tag ids to add on upload, e.g. `3,7` |
-| `PAPERLESS_TEXT_SOURCE` | `tesseract` | `mistral` or `claude` replaces the document's content in Paperless with that provider's text, tables included; see [below](#content-from-cloud-ocr) |
+| `PAPERLESS_TEXT_SOURCE` | `tesseract` | `mistral`, `claude` or `openai` replaces the document's content in Paperless with that provider's text, tables included; see [below](#content-from-cloud-ocr) |
 | `PAPERLESS_MAX_WAIT_MINUTES` | `30` | How long to wait for Paperless to consume a file before trying again later |
 | `PAPERLESS_2_TOKEN` | — | API token of a second Paperless user; setting it enables `paperless-2/inbox/`, whose uploads belong to that user; see [A second Paperless user](#a-second-paperless-user) |
 | `PAPERLESS_2_URL` | `PAPERLESS_URL` | Paperless URL for the second input |
@@ -516,7 +535,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | Variable | Default | Purpose |
 |---|---|---|
 | `API_ENABLED` | `false` | `true` adds the API to the HTTP server (port 8080 in the container) |
-| `API_TEXT_SOURCE` | the provider whose key is set | `mistral` or `claude`: who reads the pages next to Tesseract. Required when both keys are set |
+| `API_TEXT_SOURCE` | the provider that is set up | `mistral`, `claude` or `openai`: who reads the pages next to Tesseract. Required when more than one provider is set up |
 | `API_PORT` | `8080` | Port of the HTTP server (web interface and API) inside the container (1-65535); change it only together with the published port |
 | `API_MAX_UPLOAD_MB` | `100` | Largest file the API accepts |
 | `API_RESULT_HOURS` | `24` | Hours a finished job and its results are kept (at least 1) |
@@ -525,7 +544,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OCR_CHUNK_PAGES` | `50` | Pages per OCR request; at most 5 with Claude |
+| `OCR_CHUNK_PAGES` | `50` | Pages per OCR request; at most 5 with Claude, 1 with OpenAI |
 | `OCR_CONCURRENCY` / `LLM_CONCURRENCY` | `3` / `4` | Parallel requests; the provider's `*_MAX_RPS` still applies |
 | `QUEUE_WEBHOOK_URL` | — | Report queue counts here, see [below](#queue-webhook-home-assistant) |
 | `QUEUE_WEBHOOK_CHECK_SECONDS` | `10` | How often the queue is counted |
@@ -658,7 +677,7 @@ own prices, for example in Home Assistant (below).
 }
 ```
 
-- `today` and `month` are grouped by provider (`claude`, `mistral`), then
+- `today` and `month` are grouped by provider (`claude`, `mistral`, `openai`), then
   by model as set in the settings (`ANTHROPIC_OCR_MODEL`,
   `MISTRAL_LLM_MODEL` and so on), then by `direct` or `batch`. Batch
   requests usually cost half, so they are counted apart.
@@ -717,23 +736,27 @@ tokens, and per 1,000 pages for Mistral OCR.
 
 ## Choosing a provider
 
-Scanbutler reads pages and asks a chat model through one of two providers:
-Claude by Anthropic (`ANTHROPIC_API_KEY`) or Mistral (`MISTRAL_API_KEY`).
-The provider follows the key you set:
+Scanbutler reads pages and asks a chat model through one of three providers:
+Claude by Anthropic (`ANTHROPIC_API_KEY`), Mistral (`MISTRAL_API_KEY`), or
+OpenAI and servers compatible with it (`OPENAI_API_KEY`, or `OPENAI_API_BASE`
+for a server that needs no key). The provider follows the one you set up:
 
 - Only `ANTHROPIC_API_KEY`: Claude for everything.
 - Only `MISTRAL_API_KEY`: Mistral for everything, as in earlier versions.
-- No key: Tesseract only, see
+- Only `OPENAI_API_KEY` or `OPENAI_API_BASE`: OpenAI or the compatible
+  server for everything, see
+  [OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
+- None: Tesseract only, see
   [OCR only, without an API key](#ocr-only-without-an-api-key). An input
   that needs a provider asks for `ANTHROPIC_API_KEY`.
-- Both keys: say which provider does what. `LLM_PROVIDER` picks the chat
-  model, `STACKS_TEXT_SOURCE` and `SCANNER_TEXT_SOURCE` (or
+- More than one: say which provider does what. `LLM_PROVIDER` picks the chat
+  model (`claude`, `mistral` or `openai`), `STACKS_TEXT_SOURCE` and `SCANNER_TEXT_SOURCE` (or
   `PAPERLESS_TEXT_SOURCE`) the OCR of each input, and `API_TEXT_SOURCE` the
   reader of the HTTP API. If one that matters for your enabled inputs is
   left unset, nothing is processed: the container logs
   `WARNING: provider not chosen, nothing is processed` and stops at start
   with `ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set, …`,
-  naming the settings to set. With all of them set, both
+  naming the settings to set. With all of them set, the
   providers can run side by side, for example Claude for stacks and Mistral
   for the HTTP API.
 
@@ -754,7 +777,7 @@ you check the release with the fix. Security and privacy problems are fixed
 as anywhere else (see [SECURITY.md](SECURITY.md)).
 
 Each provider keeps its own request rate (`MISTRAL_MAX_RPS`,
-`ANTHROPIC_MAX_RPS`) and its own pause, see
+`ANTHROPIC_MAX_RPS`, `OPENAI_MAX_RPS`) and its own pause, see
 [Spending limit](#spending-limit-and-paused-processing).
 
 **How they compared.** One test stack was put together from 21 real
@@ -786,20 +809,105 @@ pages. Handwriting: see [HTTP API](#http-api). One household's documents,
 German only, little handwriting: treat these numbers as a hint, not a
 benchmark.
 
+### OpenAI and compatible servers (not tested by the maintainer)
+
+Scanbutler speaks OpenAI's Chat Completions protocol
+(`POST <OPENAI_API_BASE>/chat/completions` with a Bearer key). That covers
+OpenAI itself and every server that offers the same protocol: OpenRouter,
+Gemini's OpenAI compatibility, IONOS, LM Studio, Ollama, vLLM, LiteLLM and
+others. It does page text for splitting and naming
+(`STACKS_TEXT_SOURCE=openai`, `SCANNER_TEXT_SOURCE=openai`,
+`PAPERLESS_TEXT_SOURCE=openai`), splitting and naming (`LLM_PROVIDER=openai`)
+and the HTTP API's line correction (`API_TEXT_SOURCE=openai`).
+
+This provider is supported and gets fixes, but the maintainer doesn't use it
+and can't test it himself. He tried it once, against Ollama with small
+models, to see that the protocol works; how well a given model reads and
+names documents is up to the model. Questions and bug reports are welcome:
+send the version, the `starting` line and the log lines around the problem,
+the server and model you use, and your settings (without keys). Fixes are
+made from that information, and you check the release with the fix.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | | The key. Can stay empty for a server that needs none (a local one). |
+| `OPENAI_API_BASE` | `https://api.openai.com/v1` | The server's address up to `/v1`. Any other address counts as set up, also without a key. |
+| `OPENAI_OCR_MODEL` | `gpt-6-luna` | Model that reads the page images. It must accept images (a vision model). |
+| `OPENAI_LLM_MODEL` | `gpt-6-luna` | Model for splitting and naming. |
+| `OPENAI_REASONING_EFFORT` | `low` with OpenAI, not sent otherwise | Sent as `reasoning_effort` (`none`, `low`, `medium`, …). `off` never sends it, for an OpenAI model that doesn't reason; other servers get it only when set, as some reject it. |
+| `OPENAI_MAX_RPS` | `1` | Requests per second, a little below your account's limit; `0` turns the throttle off. |
+| `OPENAI_TIMEOUT` | `300` | Seconds to wait for one answer. A local server on a CPU may need more. |
+
+Examples (keys shortened):
+
+```yaml
+# OpenAI
+OPENAI_API_KEY: sk-...
+
+# OpenRouter: its models are named <maker>/<model>
+OPENAI_API_KEY: sk-or-...
+OPENAI_API_BASE: https://openrouter.ai/api/v1
+OPENAI_OCR_MODEL: <maker>/<a vision model>
+OPENAI_LLM_MODEL: <maker>/<model>
+
+# Gemini through its OpenAI compatibility
+OPENAI_API_KEY: AIza...
+OPENAI_API_BASE: https://generativelanguage.googleapis.com/v1beta/openai
+OPENAI_OCR_MODEL: gemini-4-hydrogen
+OPENAI_LLM_MODEL: gemini-4-hydrogen
+
+# LM Studio on another computer, no key
+OPENAI_API_BASE: http://<host>:1234/v1
+OPENAI_OCR_MODEL: <a vision model loaded in LM Studio>
+OPENAI_LLM_MODEL: <a model loaded in LM Studio>
+
+# Ollama, no key
+OPENAI_API_BASE: http://<host>:11434/v1
+OPENAI_OCR_MODEL: granite3.2-vision:2b
+OPENAI_LLM_MODEL: qwen2.5:7b
+OPENAI_TIMEOUT: 900
+```
+
+Model names change; use the ones your server lists. Things to know:
+
+- **Direct requests only.** There is no batch API for this provider: page
+  text always goes as direct requests, whatever `OCR_MODE` says, so there is
+  no batch discount.
+- **One page per request.** Each page is rendered as a JPEG and sent alone:
+  many local vision models read one image at a time. `OCR_CONCURRENCY`
+  requests run side by side, within `OPENAI_MAX_RPS`.
+- **A vision model for page text.** `OPENAI_OCR_MODEL` must accept images;
+  a text-only model fails every page. Small local models read noticeably
+  worse than the large hosted ones: a page they answer with nothing usable
+  keeps Tesseract's text.
+- **Answer formats.** Requests ask for a JSON schema. A server that refuses
+  that (HTTP 400 naming `response_format` or the schema) is asked for a
+  plain JSON object instead, and one that refuses that too for text, with
+  the schema in the prompt; the log says so once with
+  `answer format refused, using a simpler one`.
+- **A local server keeps the documents in your network.** With
+  `OPENAI_API_BASE` pointing at a server in your network (Ollama, LM Studio,
+  vLLM), page images and text never leave it. With OpenAI, OpenRouter or
+  Gemini they go to that service, as with Claude or Mistral.
+- **Keyless servers.** Without `OPENAI_API_KEY` no `Authorization` header is
+  sent. Next to another provider's key, a set `OPENAI_API_BASE` counts as a
+  second provider: say which one does what, as described above.
+
 ## API key check at start
 
 Right after the `starting` line, the container checks the key of each
 provider it will call, once and free of charge: it asks the provider for the
-configured models (Claude: `GET /v1/models/<model>`, Mistral:
+configured models (Claude and OpenAI: `GET /v1/models/<model>`, Mistral:
 `GET /v1/models`), which uses no tokens. Only providers that an enabled
-input or the HTTP API calls are checked; without a key (OCR only) there is
-no check. The result is one log line per model:
+input or the HTTP API calls are checked; without a provider (OCR only) there
+is no check. A compatible server at `OPENAI_API_BASE` is checked the same way,
+without a key if none is set. The result is one log line per model:
 
 | Log line | Meaning | Container |
 | --- | --- | --- |
 | `INFO api_key_ok` with `provider`, `model` | key accepted, model available | starts |
 | `ERROR api_key_invalid` with `provider`, `status` | the key was rejected (HTTP 401 or 403) | **stops** |
-| `ERROR model_unknown` with `provider`, `model` | the model doesn't exist (or, with Claude, is retired): check `ANTHROPIC_OCR_MODEL`, `ANTHROPIC_LLM_MODEL`, `MISTRAL_OCR_MODEL` or `MISTRAL_LLM_MODEL` | **stops** |
+| `ERROR model_unknown` with `provider`, `model` | the model doesn't exist (or, with Claude, is retired): check `ANTHROPIC_OCR_MODEL`, `ANTHROPIC_LLM_MODEL`, `MISTRAL_OCR_MODEL`, `MISTRAL_LLM_MODEL`, `OPENAI_OCR_MODEL` or `OPENAI_LLM_MODEL`. With `openai`, only when the server's answer names the model as not found (OpenAI, Ollama); a plain 404 from a server without this path only warns | **stops** |
 | `WARNING model_deprecated` with `model` and `retires_at` | Claude still serves the model, but will retire it | starts |
 | `WARNING api_key_unchecked` with `provider`, `reason` | no answer to judge by: no network, a timeout, a busy service (`timeout`, `connect_error`, `http_503`, …) | starts |
 
@@ -816,14 +924,17 @@ that. An empty balance still shows up on the first file, as described next.
 
 ## Spending limit and paused processing
 
-Mistral or Anthropic can refuse an account, for example because its
+Mistral, Anthropic, OpenAI or a compatible server can refuse an account, for example because its
 spending limit is reached, its credit is used up or its API key is
 rejected. In that case, processing pauses instead of moving file after file
 to `failed/`.
 
 A refusal is an HTTP 401, 402 or 403, or a 429 that is not the ordinary
 per-second rate limit. From Anthropic, a 400 or 429 that speaks of the
-credit balance, billing or a usage limit counts as well. Neither provider
+credit balance, billing or a usage limit counts as well. From OpenAI or a
+compatible server, a 429 counts when it speaks of a quota, billing or
+credit (OpenAI's `insufficient_quota`), and a 400 that says the API key is
+not valid (Gemini). No provider
 documents every way a reached spending limit is answered, so this errs on
 the side of pausing.
 
@@ -841,10 +952,12 @@ provider wait, the others carry on. While paused:
 ## Choosing the text source
 
 Splitting and naming read the text of each page. Per input, it can come from
-Mistral OCR (`mistral`), from Claude (`claude`) or from the Tesseract text
-layer (`tesseract`). The Tesseract layer is added to every output PDF either
-way. By default, stacks use the provider whose key is set and scanner files
-use `tesseract`.
+Mistral OCR (`mistral`), from Claude (`claude`), from OpenAI or a compatible
+server (`openai`) or from the Tesseract text layer (`tesseract`). The
+Tesseract layer is added to every output PDF either way. By default, stacks
+use the provider that is set up and scanner files use `tesseract`. For
+`openai`, cost and quality depend on the server and model; see
+[OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
 
 | | `mistral` | `claude` | `tesseract` |
 |---|---|---|---|
@@ -936,8 +1049,9 @@ and tag itself, for example with an AI tagger such as
 
 By default, the content field Paperless shows and searches comes from the
 Tesseract text layer. In that text, tables lose their structure. Set
-`PAPERLESS_TEXT_SOURCE=mistral` or `claude`, and that provider reads each
-file before the upload, through its batch API (`OCR_MODE=direct` skips it).
+`PAPERLESS_TEXT_SOURCE=mistral`, `claude` or `openai`, and that provider reads
+each file before the upload, through its batch API (`OCR_MODE=direct` skips
+it; `openai` always reads directly).
 Right after Paperless confirms the new document, its content is replaced
 with the provider's Markdown text. A lab report then reads:
 
@@ -961,6 +1075,8 @@ line per row, with no columns.
 - A page Claude refuses to read, or leaves out of its answer, keeps
   Tesseract's text in the content. The log shows
   `ocr pages unread, using the text layer` with the page numbers.
+  With `openai`, a page the model answers with nothing usable does the
+  same; the log shows `openai page text unusable`.
 - An AI tagger such as Zettelrobbe should see the better text. The content is
   replaced a few seconds after the document appears, and taggers usually poll
   less often. If yours reacts instantly, it may read Tesseract's text first.
@@ -1167,8 +1283,10 @@ image:
   Tesseract's lines, numbered, and answers with each line corrected, plus
   the lines Tesseract missed and the line each one follows. It returns no
   positions; those stay Tesseract's.
+- **OpenAI** (`openai`): the same as Claude, with the model in
+  `OPENAI_OCR_MODEL`, which must accept images.
 
-Either way, a line both read alike keeps Tesseract's words, which sit
+In each case, a line both read alike keeps Tesseract's words, which sit
 exactly on the printed words, so a search hit or a selection fits word by
 word. Every other line (handwriting, faint print) gets the provider's
 reading instead, on the same line; lines Tesseract didn't find at all are
@@ -1233,12 +1351,13 @@ reverse proxy with HTTPS in front of it.
 
 ## Rate limits and cost
 
-Both providers limit requests and tokens per minute; the limits depend on
+Hosted providers limit requests and tokens per minute; the limits depend on
 the model and the account tier. Look yours up in Mistral's console under
 **API › Limits**, or on the Limits page of the
 [Claude Console](https://platform.claude.com/) (see Anthropic's
-[rate limits](https://platform.claude.com/docs/en/api/rate-limits)). Set
-`MISTRAL_MAX_RPS` or `ANTHROPIC_MAX_RPS` a little below the
+[rate limits](https://platform.claude.com/docs/en/api/rate-limits)); for OpenAI or a
+compatible service, in its own console. Set
+`MISTRAL_MAX_RPS`, `ANTHROPIC_MAX_RPS` or `OPENAI_MAX_RPS` a little below the
 requests-per-second limit of your chat model. If a request still runs into
 the limit, all workers of that provider pause together and retry. Requests
 for scanner and Paperless files take the next free slot, ahead of those for
@@ -1274,6 +1393,12 @@ request above 100,000 prompt tokens; Scanbutler's requests stay far below.
 [Anthropic's pricing](https://platform.claude.com/docs/en/about-claude/pricing)
 for current figures.
 
+With OpenAI or a compatible service, cost depends on the model and was not
+measured. Page text goes as direct requests at full price, one page each;
+there is no batch discount. A local server costs nothing per request, and is
+as fast as its hardware: on a small machine without a GPU a page can take
+minutes, so raise `OPENAI_TIMEOUT`.
+
 The queue webhook reports the tokens and pages Scanbutler used, today and
 this month, see [Usage in tokens and pages](#usage-in-tokens-and-pages).
 
@@ -1281,8 +1406,9 @@ this month, see [Usage in tokens and pages](#usage-in-tokens-and-pages).
 
 Every page of a stack is sent to the provider's API, first for OCR, then
 for splitting and naming. Stacks and named scanner files always send text
-to the chat model, even with `tesseract` as the text source. Only use this
-for documents you are entitled to process that way. If the documents belong
+to the chat model, even with `tesseract` as the text source. With
+`OPENAI_API_BASE` pointing at a server in your own network (Ollama, LM
+Studio, vLLM), nothing leaves the network. Only use this for documents you are entitled to process that way. If the documents belong
 to someone else, get their consent first, especially for health or
 financial records.
 
@@ -1300,6 +1426,11 @@ alone (see [OCR only, without an API key](#ocr-only-without-an-api-key)).
 Details: Mistral's [regional inference](https://docs.mistral.ai/inference/regional-inference) and
 Anthropic's [data residency](https://platform.claude.com/docs/en/manage-claude/data-residency)
 and [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
+
+With OpenAI or a compatible service (OpenRouter, Gemini, IONOS and others),
+where pages are processed and how long they are kept is up to that service:
+check its terms. Scanbutler uses no batch API there, so nothing is uploaded
+to it besides the requests themselves.
 
 - The work directories hold the full OCR text of every input file and a
   searchable copy of it. They are deleted `WORK_RETENTION_DAYS` (30) days
@@ -1344,7 +1475,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 docker build -t scanbutler:dev .
 ```
 
-The tests replace Mistral and Claude with fakes and need no API key. A smoke test
+The tests replace Mistral, Claude and OpenAI with fakes and need no API key. A smoke test
 checks the built image itself (watcher, health check, OCR models, file
 owners), also without a key:
 
@@ -1374,7 +1505,7 @@ add a test for new behaviour, and add a line to the changelog.
 ## Disclaimer
 
 This is an independent project, not affiliated with or endorsed by Mistral
-AI, Anthropic, Paperless-ngx or any scanner manufacturer. Product names belong to their
+AI, Anthropic, OpenAI, Paperless-ngx or any scanner manufacturer. Product names belong to their
 owners.
 
 Splitting and naming are automated and can be wrong. Check `review.md` and

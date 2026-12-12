@@ -19,6 +19,8 @@ import pikepdf
 import pypdfium2 as pdfium
 from PIL import ImageFilter
 
+from . import images
+
 log = logging.getLogger(__name__)
 
 # The page is rendered at this resolution to look for ink.
@@ -132,6 +134,25 @@ def measure_ink(path: Path) -> list[Ink]:
         finally:
             doc.close()
     return result
+
+
+def page_jpegs(pdf_bytes: bytes, dpi: int, max_side: int) -> list[bytes]:
+    """Every page of a PDF as a JPEG, for a model that reads images, not PDFs.
+
+    Rendered at `dpi`, but never larger than `max_side` pixels on the long
+    side: vision models scale larger images down anyway. Only the rendering
+    holds the pdfium lock; the JPEGs are encoded after it.
+    """
+    with _PDFIUM:
+        doc = pdfium.PdfDocument(pdf_bytes)
+        try:
+            pages = []
+            for page in doc:
+                scale = min(dpi / 72, max_side / max(page.get_size()))
+                pages.append(page.render(scale=scale).to_pil().convert("RGB"))  # a copy, off the bitmap
+        finally:
+            doc.close()
+    return [images.to_jpeg(image, max_side) for image in pages]
 
 
 # ocrmypdf modes, best first. A pure scan gets the full treatment: any old

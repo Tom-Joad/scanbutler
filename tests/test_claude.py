@@ -86,7 +86,7 @@ def test_a_chosen_provider_needs_its_key(settings, monkeypatch):
 
 @pytest.mark.parametrize(
     "name, value",
-    [("STACKS_TEXT_SOURCE", "openai"), ("LLM_PROVIDER", "tesseract"), ("ANTHROPIC_EFFORT", "none"),
+    [("STACKS_TEXT_SOURCE", "gemini"), ("LLM_PROVIDER", "tesseract"), ("ANTHROPIC_EFFORT", "none"),
      ("ANTHROPIC_INFERENCE_GEO", "eu")],
 )
 def test_invalid_provider_settings(env, monkeypatch, name, value):

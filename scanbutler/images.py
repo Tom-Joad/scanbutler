@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -53,6 +54,16 @@ def to_8bit(image: Image.Image) -> Image.Image:
         # point() keeps the mode; the values fit 8 bits afterwards, so convert() doesn't clip.
         return image.point(lambda value: value * (1 / 256)).convert("L")
     return image.convert("L" if image.mode in _GREY_MODES else "RGB")
+
+
+def to_jpeg(image: Image.Image, max_side: int = 0) -> bytes:
+    """A page image as JPEG for a model that reads images, at most `max_side` pixels on the long side."""
+    image = to_8bit(image)
+    if max_side:
+        image.thumbnail((max_side, max_side))  # to_8bit made a copy; never enlarges
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=90)
+    return buffer.getvalue()
 
 
 def to_pdf(src: Path, dst: Path) -> None:
