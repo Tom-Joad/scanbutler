@@ -282,3 +282,23 @@ def test_sanitize_limits_the_name_to_utf8_bytes_without_splitting_a_character():
         name.encode("utf-8").decode("utf-8")  # still valid text
     assert len((sanitize("文" * 400) + " (99).pdf").encode("utf-8")) <= 255
     assert sanitize("a" * 400) == "a" * 150
+
+
+def test_ocr_runs_end_with_the_service():
+    # A restart inside the container (the settings page) must not leave an OCR run behind.
+    import threading
+
+    from scanbutler import pdfops
+
+    result = {}
+    worker = threading.Thread(target=lambda: result.setdefault("r", pdfops.run_group(["sleep", "30"], 60)))
+    worker.start()
+    for _ in range(100):
+        if pdfops._GROUPS:
+            break
+        threading.Event().wait(0.02)
+    pdfops.kill_groups()
+    worker.join(5)
+    assert not worker.is_alive() and result["r"].returncode != 0
+    with pytest.raises(RuntimeError, match="stopping"):
+        pdfops.run_group(["true"], 5)

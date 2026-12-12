@@ -13,6 +13,7 @@ Never logged: the key, and response bodies, which might echo it.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import time
 from urllib.parse import quote
@@ -20,13 +21,26 @@ from urllib.parse import quote
 import httpx
 
 from . import __version__, openai
+from .claude import ClaudeClient
 from .config import Settings
+from .mistral import MistralClient
+from .openai import OpenAIClient
 from .provider import ApiClient, Providers
 
 log = logging.getLogger("scanbutler")
 
 TIMEOUT = 10.0
 RETRY_DELAY = 2.0
+# What stopped the check, in words, while verify() collects it.
+_PROBLEMS: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("problems", default=None)
+
+
+def _refuse(event: str, text: str, **extra) -> None:
+    """Log a verdict that stops the service; verify() also hands `text` to the settings page."""
+    log.error(event, extra=extra)
+    problems = _PROBLEMS.get()
+    if problems is not None:
+        problems.append(text)
 
 
 class _Unchecked(Exception):
@@ -54,7 +68,7 @@ def _get(client: ApiClient, path: str) -> httpx.Response:
     except httpx.TransportError:
         raise _Unchecked("network_error") from None
     if response.status_code in (401, 403):
-        log.error("api_key_invalid", extra={"provider": client.provider, "status": response.status_code})
+        _refuse("api_key_invalid", f"{client.provider}: the API key was refused (HTTP {response.status_code})", provider=client.provider, status=response.status_code)
         raise _Rejected
     return response
 
@@ -77,7 +91,7 @@ def _claude_model(client: ApiClient, model: str) -> bool:
             unknown = False
         if not unknown:
             raise _Unchecked("http_404")
-        log.error("model_unknown", extra={"provider": "claude", "model": model})
+        _refuse("model_unknown", f"claude: the model {model} doesn't exist", provider="claude", model=model)
         return False
     if response.status_code != 200:
         raise _Unchecked(f"http_{response.status_code}")
@@ -87,7 +101,7 @@ def _claude_model(client: ApiClient, model: str) -> bool:
     lifecycle = info.get("lifecycle")
     if lifecycle == "retired":
         # Still listed for the record, but every request naming it fails.
-        log.error("model_unknown", extra={"provider": "claude", "model": model, "lifecycle": "retired"})
+        _refuse("model_unknown", f"claude: the model {model} is retired", provider="claude", model=model, lifecycle="retired")
         return False
     log.info("api_key_ok", extra={"provider": "claude", "model": model})
     if lifecycle == "deprecated":
@@ -138,7 +152,7 @@ def _check_mistral(client: ApiClient, models: list[str]) -> bool:
         if model in known:
             log.info("api_key_ok", extra={"provider": "mistral", "model": model})
         else:
-            log.error("model_unknown", extra={"provider": "mistral", "model": model})
+            _refuse("model_unknown", f"mistral: the model {model} doesn't exist", provider="mistral", model=model)
             ok = False
     return ok
 
@@ -147,7 +161,7 @@ def _openai_model(client: ApiClient, model: str) -> bool:
     response = _get(client, f"/models/{quote(model, safe='')}")
     # Gemini's compatibility answers a wrong key with a 400 naming it.
     if openai.is_key_rejected(response):
-        log.error("api_key_invalid", extra={"provider": client.provider, "status": 400})
+        _refuse("api_key_invalid", f"{client.provider}: the API key was refused (HTTP 400)", provider=client.provider, status=400)
         raise _Rejected
     if response.status_code == 404:
         # Only an answer that names the model as unknown stops (OpenAI's
@@ -158,7 +172,7 @@ def _openai_model(client: ApiClient, model: str) -> bool:
         unknown = error.get("code") == "model_not_found" or (model in message and "not found" in message.lower())
         if not unknown:
             raise _Unchecked("http_404")
-        log.error("model_unknown", extra={"provider": client.provider, "model": model})
+        _refuse("model_unknown", f"{client.provider}: the model {model} doesn't exist", provider=client.provider, model=model)
         return False
     if response.status_code != 200:
         raise _Unchecked(f"http_{response.status_code}")
@@ -192,3 +206,76 @@ def check(settings: Settings, clients: Providers) -> bool:
         except _Unchecked as exc:
             _unchecked(provider, exc)
     return ok
+
+
+def clients(settings: Settings) -> Providers:
+    """A client for each provider that is set up (its key, or OpenAI's OPENAI_API_BASE)."""
+    built = Providers()
+    if settings.api_key:
+        built["mistral"] = MistralClient(
+            settings.api_key,
+            settings.api_base,
+            settings.ocr_model,
+            settings.llm_model,
+            settings.request_timeout,
+            max_rps=settings.max_rps,
+            reasoning_effort=settings.reasoning_effort,
+            rate_file=settings.rate_file("mistral") if settings.api_enabled else None,
+        )
+    if settings.anthropic_api_key:
+        built["claude"] = ClaudeClient(
+            settings.anthropic_api_key,
+            settings.anthropic_api_base,
+            settings.anthropic_ocr_model,
+            settings.anthropic_llm_model,
+            settings.anthropic_timeout,
+            max_rps=settings.anthropic_max_rps,
+            effort=settings.anthropic_effort,
+            inference_geo=settings.anthropic_inference_geo,
+            rate_file=settings.rate_file("claude") if settings.api_enabled else None,
+        )
+    if settings.openai_set_up:
+        built["openai"] = OpenAIClient(
+            settings.openai_api_key,
+            settings.openai_api_base,
+            settings.openai_ocr_model,
+            settings.openai_llm_model,
+            settings.openai_timeout,
+            max_rps=settings.openai_max_rps,
+            reasoning_effort=settings.openai_reasoning_effort,
+            rate_file=settings.rate_file("openai") if settings.api_enabled else None,
+        )
+    return built
+
+
+def verify(settings: Settings) -> list[str]:
+    """Check the keys and models of `settings` as the service does at start.
+
+    Returns what would stop it, in words; empty when it would start (a check
+    that got no answer, say without network, doesn't stop it either). The
+    settings page runs it before saving.
+    """
+    problems: list[str] = []
+    token = _PROBLEMS.set(problems)
+    built = clients(settings)
+    try:
+        if not check(settings, built) and not problems:
+            problems.append("a provider refused the settings; see the log")
+    finally:
+        built.close()
+        _PROBLEMS.reset(token)
+    return problems
+
+
+def checked(settings: Settings) -> tuple:
+    """What check() looks at: each provider in use, with its key, address and models.
+
+    Settings that agree on it pass or fail the check alike, so a change that
+    leaves it as it is needn't be checked again.
+    """
+    setup = {
+        "mistral": (settings.api_key, settings.api_base, settings.ocr_model, settings.llm_model),
+        "claude": (settings.anthropic_api_key, settings.anthropic_api_base, settings.anthropic_ocr_model, settings.anthropic_llm_model),
+        "openai": (settings.openai_api_key, settings.openai_api_base, settings.openai_ocr_model, settings.openai_llm_model),
+    }
+    return tuple(sorted((provider, role, setup[provider]) for provider, role in settings.calls))

@@ -350,12 +350,14 @@ def test_changes_need_the_csrf_header(web_settings):
 
 
 def test_every_page_and_json_route_needs_a_login(client, web_settings):
-    for path in ("/", "/account"):
+    for path in ("/", "/settings", "/account"):
         answer = client.get(path, follow_redirects=False)
         assert answer.status_code == 303 and answer.headers["location"] == "/login"
     for method, path in (
         ("GET", "/api/status/details"),
         ("GET", "/api/account"),
+        ("GET", "/api/settings"),
+        ("PUT", "/api/settings"),
         ("POST", "/api/account/password"),
         ("PUT", "/api/account/password-login"),
         ("POST", "/api/account/passkeys/options"),
@@ -364,7 +366,7 @@ def test_every_page_and_json_route_needs_a_login(client, web_settings):
         assert client.request(method, path, json={}).status_code == 401, path
     # Every route of the app is either listed here, public, or the API's.
     public = {"/login", "/api/status", "/api/login", "/api/session", "/api/session/passkey/options", "/api/session/passkey", "/health", "/static"}
-    checked = {"/", "/account", "/api/status/details", "/api/account", "/api/account/password", "/api/account/password-login",
+    checked = {"/", "/settings", "/api/settings", "/account", "/api/status/details", "/api/account", "/api/account/password", "/api/account/password-login",
                "/api/account/passkeys/options", "/api/account/passkeys", "/api/account/passkeys/{passkey_id}"}
     ui = web.WebUI(web_settings, Accounts(web_settings.work_dir / "web"), web.StatusSource())
     paths = {route.path for route in ui.router().routes} | {"/static", "/health"}

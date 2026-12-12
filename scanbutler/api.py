@@ -26,7 +26,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, images, logging_setup, pdfops, priority
+from . import __version__, images, keycheck, logging_setup, pdfops, priority
 from .config import Settings
 from .fileio import write_json
 from .provider import NAMES
@@ -567,7 +567,9 @@ def serve(settings: Settings, stop: threading.Event, reporter=None) -> list[thre
         worker.start()
         threads.append(worker)
     if settings.web_ui_enabled:
-        web = WebUI(settings, Accounts(settings.work_dir / "web"), StatusSource(reporter))
+        # A save on the settings page stops the service the way a SIGTERM does;
+        # s6 starts it again (exit code 0), and it reads the new settings.
+        web = WebUI(settings, Accounts(settings.work_dir / "web"), StatusSource(reporter), restart=stop.set, verify=keycheck.verify)
         web.warn_if_no_user()
     server = uvicorn.Server(
         uvicorn.Config(

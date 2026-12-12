@@ -40,7 +40,7 @@ def mistral_settings(monkeypatch, tmp_path, **env) -> Settings:
 
 def clients(settings, handler):
     """The service's own clients, talking to `handler` instead of the network."""
-    built = cli._clients(settings)
+    built = keycheck.clients(settings)
     for client in built.values():
         http = client._http
         client._http = httpx.Client(base_url=http.base_url, headers=http.headers, transport=httpx.MockTransport(handler))

@@ -70,7 +70,7 @@ def test_a_local_server_without_a_key_is_set_up_by_its_base(settings, monkeypatc
     assert settings.profile("stacks").text_source == "openai" and settings.llm_provider == "openai"
     # Not sent to compatible servers unless set: some reject it.
     assert settings.openai_reasoning_effort == ""
-    built = cli._clients(settings)
+    built = keycheck.clients(settings)
     assert list(built) == ["openai"] and "authorization" not in built["openai"]._http.headers
     built.close()
 
@@ -430,7 +430,7 @@ def test_the_api_hands_the_openai_settings_to_the_plugin(env, monkeypatch, tmp_p
 
 def _check(settings, fake, caplog) -> bool:
     caplog.set_level(logging.INFO, logger="scanbutler")
-    built = cli._clients(settings)
+    built = keycheck.clients(settings)
     for c in built.values():
         http = c._http
         c._http = httpx.Client(base_url=http.base_url, headers=http.headers, transport=httpx.MockTransport(fake))

@@ -382,7 +382,8 @@ The files listed in `written_files` are replaced, as long as they are still the 
 ## Configuration
 
 All settings are environment variables. [`.env.example`](.env.example) lists
-them with comments.
+them with comments. Most of them can also be set on the web interface's
+[settings page](#settings-page); a container variable wins over it.
 
 **Container** (linuxserver.io conventions)
 
@@ -1180,7 +1181,8 @@ otherwise the Tesseract text layer. A long document is cut to
 `METADATA_MAX_CHARS`, keeping its start and end.
 
 **The prompt.** Write your instructions into `/config/paperless-fill-prompt.txt`,
-in plain words. The container adds the rest around them: the lists of your
+or on the [settings page](#settings-page), in plain words. The container adds
+the rest around them: the lists of your
 tags, correspondents and document types (only those it fills), which of them
 must come from the list, and the exact form of the answer. Without the file,
 built-in English instructions are used: a short title in the document's
@@ -1422,6 +1424,74 @@ because the provider's error text can say more than a count.
 
 The user files live in `/config/web/` (`users.json`, `sessions.json`, mode
 600). Only hashes of passwords and session tokens are stored there.
+
+### Settings page
+
+**Settings** sets most of what the tables under
+[Configuration](#configuration) list, in the browser instead of in
+container variables: one card per section (providers, inputs, naming,
+Paperless, blank pages, OCR, notifications, HTTP API, maintenance), each with
+a line on what it does now, and "What the AI fills in" for
+[filling in Paperless fields](#filling-in-title-date-tags-and-more), with a
+switch per field and the prompt. **Edit** opens its fields, **Review
+changes** lists what will change, and the current password saves it.
+Changes in several open sections are saved together: an address and its
+key, or a second provider and the settings that pick one.
+
+- **A container variable wins.** A variable that is set and not empty in
+  the container decides its setting; its field is locked and says so. Only
+  settings the container leaves unset or empty can be changed on the page.
+  Clear a variable (or remove it) to manage that setting on the page.
+- **Only the admin** (the first user) changes settings; other users see
+  them. Saving needs the current password.
+- **Keys and tokens are write-only.** API keys, Paperless tokens and the
+  queue webhook address (its id works like a password) show only as set or
+  not set. A new value replaces the old one; **Remove** deletes it. Changing
+  an API or Paperless address needs its key or token entered again, since it
+  would be sent to the new address, and an address is locked while its key
+  or token comes from a container variable.
+- **Checked before saving.** The page checks the changes as the service
+  would at its start, the API key check included, and saves nothing that
+  would stop the container: the error appears next to the form.
+- **Saving restarts Scanbutler** inside the container, and the page reloads
+  when it answers again. A stack in the middle of its run goes on where it
+  stopped, as after `docker restart`: plans and OCR results are kept.
+  The prompt is the exception: it is read for every document, so a change
+  to it alone applies to the next one without a restart. Emptied, it goes
+  back to the built-in instructions, which the empty field shows.
+- **Not on the page:** folders and paths (`DATA_DIR`, `*_DIR`, `WORK_DIR`,
+  `TMPDIR`, `PAPERLESS_FILL_PROMPT_FILE`: the page edits the text of that
+  file), `API_PORT`, the `WEB_*` settings (a wrong value could lock everyone out or
+  break the reverse proxy), `OCRMYPDF_EXTRA_ARGS` (ocrmypdf options can load
+  code), `TESSDATA_URL`, and the container's `PUID`, `PGID`, `UMASK` and
+  `TZ`. They stay container variables.
+
+Each save is logged as `settings_saved` with the user and the names of the
+changed settings, never their values. The settings live in
+`/config/settings.json` (mode 600), readable and editable by hand while the
+container is stopped:
+
+```json
+{
+  "version": 1,
+  "settings": {
+    "ANTHROPIC_LLM_MODEL": "claude-sonnet-5-5",
+    "TITLE_LANGUAGE": "German"
+  }
+}
+```
+
+Values are strings, as in the environment; names the page doesn't offer are
+ignored. The `docker exec scanbutler scanbutler ...` commands read the file
+too. A file that isn't valid stops the container at its start with
+`config_invalid`, like a wrong variable.
+
+**Unraid.** Unraid passes every field of its template as a variable, so a
+field with a value locks that setting on the page. The template leaves the
+optional settings empty and names their default in the description. A
+container installed from an older template keeps its values (Unraid never
+updates the template of an installed container): clear a field under
+**Edit** in Unraid to manage that setting on the page.
 
 ## HTTP API
 

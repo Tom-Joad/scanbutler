@@ -6,9 +6,11 @@ tuning knobs all come from the container's environment (see .env.example).
 
 from __future__ import annotations
 
+import contextvars
 import ipaddress
 import math
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -36,18 +38,29 @@ OPENAI_DEFAULT_BASE = "https://api.openai.com/v1"
 OPENAI_DEFAULT_MODEL = "gpt-6-luna"
 
 
+# The environment the settings are read from: the process environment, or the
+# one Settings.from_env(environ=...) was given (the settings page checks a
+# change with it before saving, without touching os.environ).
+_ENVIRON: contextvars.ContextVar[Mapping[str, str] | None] = contextvars.ContextVar("environ", default=None)
+
+
+def _env() -> Mapping[str, str]:
+    environ = _ENVIRON.get()
+    return os.environ if environ is None else environ
+
+
 def openai_set_up(key: str, base: str) -> bool:
     """OpenAI by its key, or a compatible server at another OPENAI_API_BASE (maybe without a key)."""
     return bool(key) or base != OPENAI_DEFAULT_BASE
 
 
 def _str(name: str, default: str) -> str:
-    value = os.environ.get(name, "").strip()
+    value = _env().get(name, "").strip()
     return value or default
 
 
 def _int(name: str, default: int, minimum: int = 0, maximum: int | None = None) -> int:
-    raw = os.environ.get(name, "").strip()
+    raw = _env().get(name, "").strip()
     if not raw:
         return default
     try:
@@ -80,7 +93,7 @@ def _float(
     above: float | None = None,
 ) -> float:
     """A finite number; `minimum`/`maximum` are inclusive, `above` is exclusive."""
-    raw = os.environ.get(name, "").strip()
+    raw = _env().get(name, "").strip()
     if not raw:
         return default
     value = _number(name, raw)
@@ -94,6 +107,9 @@ def _float(
 
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+# How a true/false setting may be written.
+TRUE_WORDS = frozenset({"1", "true", "yes", "on"})
+FALSE_WORDS = frozenset({"0", "false", "no", "off"})
 
 
 def _retention_days(notes: list[str]) -> int:
@@ -102,7 +118,7 @@ def _retention_days(notes: list[str]) -> int:
     Until the next major version, so that an automatic update doesn't stop a
     container over a value the previous version took; `notes` gets what to warn about.
     """
-    raw = os.environ.get("WORK_RETENTION_DAYS", "").strip()
+    raw = _env().get("WORK_RETENTION_DAYS", "").strip()
     if not raw:
         return 30
     value = _number("WORK_RETENTION_DAYS", raw)
@@ -113,19 +129,19 @@ def _retention_days(notes: list[str]) -> int:
 
 
 def _bool(name: str, default: bool) -> bool:
-    raw = os.environ.get(name, "").strip().lower()
+    raw = _env().get(name, "").strip().lower()
     if not raw:
         return default
-    if raw in {"1", "true", "yes", "on"}:
+    if raw in TRUE_WORDS:
         return True
-    if raw in {"0", "false", "no", "off"}:
+    if raw in FALSE_WORDS:
         return False
     raise ConfigError(f"{name} must be true/false, got {raw!r}")
 
 
 def _public_url() -> str:
     """WEB_PUBLIC_URL: the address users open the web interface at; passkeys are bound to its host name."""
-    raw = os.environ.get("WEB_PUBLIC_URL", "").strip().rstrip("/")
+    raw = _env().get("WEB_PUBLIC_URL", "").strip().rstrip("/")
     if not raw:
         return ""
     parts = urlsplit(raw)
@@ -164,10 +180,10 @@ def _openai_effort(base: str) -> str:
 
 def _naming(name: str) -> bool:
     """on/off, also true/false: whether an input names its documents."""
-    raw = os.environ.get(name, "").strip().lower()
-    if raw in ("", "on", "true", "1", "yes"):
+    raw = _env().get(name, "").strip().lower()
+    if not raw or raw in TRUE_WORDS:
         return True
-    if raw in ("off", "false", "0", "no"):
+    if raw in FALSE_WORDS:
         return False
     raise ConfigError(f"{name} must be on or off, got {raw!r}")
 
@@ -251,7 +267,7 @@ FILL_PROMPT_FILE = CONFIG_DIR / "paperless-fill-prompt.txt"
 
 def _names(name: str, default: str = "") -> tuple[str, ...]:
     """A comma-separated list, without blanks and repeats; empty means `default`, `none` nothing."""
-    raw = os.environ.get(name, "").strip() or default
+    raw = _env().get(name, "").strip() or default
     if raw.lower() == "none":
         return ()
     return tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
@@ -300,7 +316,7 @@ class PaperlessFill:
             raise ConfigError("PAPERLESS_FILL lists custom_fields, but PAPERLESS_FILL_CUSTOM_FIELDS names none")
         if custom and "custom_fields" not in fields:
             raise ConfigError("PAPERLESS_FILL_CUSTOM_FIELDS is set, but PAPERLESS_FILL doesn't list custom_fields")
-        prompt = os.environ.get("PAPERLESS_FILL_PROMPT_FILE", "").strip()
+        prompt = _env().get("PAPERLESS_FILL_PROMPT_FILE", "").strip()
         if prompt and fields and not Path(prompt).is_file():
             raise ConfigError(f"PAPERLESS_FILL_PROMPT_FILE={prompt} doesn't exist; leave it empty for the built-in prompt")
         return cls(
@@ -308,9 +324,9 @@ class PaperlessFill:
             existing_only=_choices("PAPERLESS_FILL_EXISTING_ONLY", FILL_OBJECT_FIELDS, "tags,document_type"),
             custom_fields=custom,
             prompt_file=Path(prompt) if prompt else FILL_PROMPT_FILE,
-            token=os.environ.get("PAPERLESS_FILL_TOKEN", "").strip(),
+            token=_env().get("PAPERLESS_FILL_TOKEN", "").strip(),
             unfilled_tag=_str("PAPERLESS_FILL_UNFILLED_TAG", "scanbutler-unfilled"),
-            marker_tag=os.environ.get("PAPERLESS_FILL_MARKER_TAG", "").strip(),
+            marker_tag=_env().get("PAPERLESS_FILL_MARKER_TAG", "").strip(),
         )
 
 
@@ -499,10 +515,19 @@ class Settings:
     notes: tuple[str, ...] = field(default=(), repr=False)
 
     @classmethod
-    def from_env(cls, require_api_key: bool = True) -> "Settings":
-        api_key = os.environ.get("MISTRAL_API_KEY", "").strip()
-        anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-        openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    def from_env(cls, require_api_key: bool = True, environ: Mapping[str, str] | None = None) -> "Settings":
+        """The settings from `environ`, by default the process environment."""
+        token = _ENVIRON.set(environ)
+        try:
+            return cls._from_env(require_api_key)
+        finally:
+            _ENVIRON.reset(token)
+
+    @classmethod
+    def _from_env(cls, require_api_key: bool) -> "Settings":
+        api_key = _env().get("MISTRAL_API_KEY", "").strip()
+        anthropic_key = _env().get("ANTHROPIC_API_KEY", "").strip()
+        openai_key = _env().get("OPENAI_API_KEY", "").strip()
         openai_base = _str("OPENAI_API_BASE", OPENAI_DEFAULT_BASE).rstrip("/")
         # How each provider is set up: by its key; OpenAI also by another
         # OPENAI_API_BASE, a compatible server that may need no key (a local one).
@@ -520,7 +545,7 @@ class Settings:
         undecided: list[str] = []
 
         def provider_setting(name: str, fallback: str | None, allowed: tuple[str, ...]) -> str:
-            value = os.environ.get(name, "").strip().lower()
+            value = _env().get(name, "").strip().lower()
             if not value:
                 if fallback is None:
                     undecided.append(name)
@@ -576,7 +601,7 @@ class Settings:
         # Only asked for when an input names documents or fills in Paperless fields.
         llm_provider = (
             provider_setting("LLM_PROVIDER", default_provider, PROVIDERS)
-            if any(naming for *_, naming in enabled) or fill.enabled or os.environ.get("LLM_PROVIDER", "").strip()
+            if any(naming for *_, naming in enabled) or fill.enabled or _env().get("LLM_PROVIDER", "").strip()
             else default_provider or "claude"
         )
         profiles = [
@@ -590,15 +615,15 @@ class Settings:
             )
             for name, split, default_source, naming in enabled
         ]
-        paperless_url = os.environ.get("PAPERLESS_URL", "").strip()
-        paperless_token = os.environ.get("PAPERLESS_TOKEN", "").strip()
+        paperless_url = _env().get("PAPERLESS_URL", "").strip()
+        paperless_token = _env().get("PAPERLESS_TOKEN", "").strip()
         if paperless_url and not paperless_token:
             raise ConfigError("PAPERLESS_URL is set but PAPERLESS_TOKEN is not")
         # The second input uploads with its own token, so its documents
         # belong to another Paperless user; by default on the same instance.
-        second_token = os.environ.get("PAPERLESS_2_TOKEN", "").strip()
+        second_token = _env().get("PAPERLESS_2_TOKEN", "").strip()
         second_url = _str("PAPERLESS_2_URL", paperless_url)
-        if os.environ.get("PAPERLESS_2_URL", "").strip() and not second_token:
+        if _env().get("PAPERLESS_2_URL", "").strip() and not second_token:
             raise ConfigError("PAPERLESS_2_URL is set but PAPERLESS_2_TOKEN is not")
         if second_token and not second_url:
             raise ConfigError("PAPERLESS_2_TOKEN needs PAPERLESS_URL or PAPERLESS_2_URL")
@@ -607,7 +632,7 @@ class Settings:
                 continue
             prefix = name.upper().replace("-", "_")
             try:
-                tags = tuple(int(t) for t in os.environ.get(f"{prefix}_TAGS", "").replace(" ", "").split(",") if t)
+                tags = tuple(int(t) for t in _env().get(f"{prefix}_TAGS", "").replace(" ", "").split(",") if t)
             except ValueError as exc:
                 raise ConfigError(f"{prefix}_TAGS must be comma-separated tag ids, e.g. 3,7") from exc
             # Paperless (and an AI tagger behind it) does the naming and
@@ -692,7 +717,7 @@ class Settings:
             request_timeout=_float("MISTRAL_TIMEOUT", 300.0, above=0),
             max_rps=_float("MISTRAL_MAX_RPS", 1.0, minimum=0),
             profiles=tuple(profiles),
-            work_dir=Path(os.environ["WORK_DIR"]) if os.environ.get("WORK_DIR", "").strip() else default_work_dir(data),
+            work_dir=Path(_env()["WORK_DIR"]) if _env().get("WORK_DIR", "").strip() else default_work_dir(data),
             poll_interval=_int("POLL_INTERVAL", 30, minimum=1),
             stable_seconds=_int("STABLE_SECONDS", 60, minimum=0),
             ocr_chunk_pages=_int("OCR_CHUNK_PAGES", 50, minimum=1),
@@ -721,7 +746,7 @@ class Settings:
                 if _str("OCRMYPDF_JOBS", "auto").lower() == "auto"
                 else _int("OCRMYPDF_JOBS", 1, minimum=1)
             ),
-            ocrmypdf_extra_args=os.environ.get("OCRMYPDF_EXTRA_ARGS", "").strip(),
+            ocrmypdf_extra_args=_env().get("OCRMYPDF_EXTRA_ARGS", "").strip(),
             ocr_limits=OcrLimits(
                 max_ocr_mpixels=_int("OCRMYPDF_MAX_OCR_MPIXELS", 50, minimum=1),
                 page_timeout=_int("OCRMYPDF_PAGE_TIMEOUT", 300, minimum=10),
@@ -737,10 +762,10 @@ class Settings:
             paperless_share_correspondents=share_correspondents,
             paperless_share_document_types=share_document_types,
             paperless_share_tags_readonly=tuple(
-                name.strip() for name in os.environ.get("PAPERLESS_SHARE_TAGS_READONLY", "").split(",") if name.strip()
+                name.strip() for name in _env().get("PAPERLESS_SHARE_TAGS_READONLY", "").split(",") if name.strip()
             ),
             paperless_share_tags_minutes=share_minutes,
-            queue_webhook_url=os.environ.get("QUEUE_WEBHOOK_URL", "").strip(),
+            queue_webhook_url=_env().get("QUEUE_WEBHOOK_URL", "").strip(),
             queue_webhook_check_seconds=_int("QUEUE_WEBHOOK_CHECK_SECONDS", 10, minimum=1),
             queue_webhook_heartbeat_seconds=_int("QUEUE_WEBHOOK_HEARTBEAT_SECONDS", 300, minimum=10),
             work_retention_days=_retention_days(notes),

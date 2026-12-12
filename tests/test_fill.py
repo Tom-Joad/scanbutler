@@ -591,7 +591,7 @@ def test_dry_run_prints_current_and_proposed_and_writes_nothing(env, monkeypatch
     input_client = FillPaperless()
     monkeypatch.setattr("scanbutler.__main__.client_for", lambda target: input_client)
     backend = FillBackend([], answer=dict(ANSWER, correspondent="Ganz Neu AG", tags=["Strom", "Unbekannt"]))
-    monkeypatch.setattr("scanbutler.__main__._clients", lambda settings: _Closing(backend))
+    monkeypatch.setattr("scanbutler.__main__.keycheck.clients", lambda settings: _Closing(backend))
 
     from scanbutler.__main__ import main
 
