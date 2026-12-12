@@ -6,6 +6,8 @@
 # `starting` line), or a setting the init step's check let through. Restarting
 # would only repeat the same error every second, so the container stops, as
 # after a failed init step.
+# Any other code, 0 included, starts the service again: 0 is also how it
+# stops itself after a save on the settings page, to read the new settings.
 if [[ ${1} == 2 ]]; then
     echo 1 > /run/s6-linux-init-container-results/exitcode
     exec /run/s6/basedir/bin/halt

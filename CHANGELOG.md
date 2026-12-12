@@ -65,6 +65,18 @@ layout, a changed webhook payload) only comes with a new major version.
   `PAPERLESS_FILL_EXISTING_ONLY`, `PAPERLESS_FILL_CUSTOM_FIELDS`,
   `PAPERLESS_FILL_PROMPT_FILE`, `PAPERLESS_FILL_TOKEN`,
   `PAPERLESS_FILL_MARKER_TAG`, `PAPERLESS_FILL_UNFILLED_TAG`.
+- A settings page in the web interface: most settings can be changed in the
+  browser, one card per section, and are kept in `/config/settings.json`.
+  A container variable that is set wins and locks its field. Keys, tokens
+  and the queue webhook address are write-only. Changes are checked as at
+  the start, the API key check included, and saving needs the admin's
+  current password; then Scanbutler restarts inside the container, and a stack in
+  progress goes on where it stopped. Folders, the port and the `WEB_*`
+  settings stay container variables. A section "What the AI fills in" has a
+  switch per Paperless field and edits the prompt, which needs no restart.
+  The Unraid template now leaves the optional settings empty, so new
+  installs can set them on the page; an installed container keeps its
+  values until a field is cleared in Unraid.
 
 ## [2.2.1] - 2026-12-10
 

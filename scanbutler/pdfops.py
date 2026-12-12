@@ -567,6 +567,11 @@ def _run_modes(
     raise RuntimeError("ocrmypdf failed in every mode. " + " || ".join(errors))
 
 
+_GROUPS: set[int] = set()
+_GROUPS_LOCK = threading.Lock()
+_ending = threading.Event()  # set by kill_groups(): nothing new starts
+
+
 def run_group(cmd: list[str], timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Run `cmd` in its own process group; on a timeout, kill the whole group.
 
@@ -575,19 +580,45 @@ def run_group(cmd: list[str], timeout: float, env: dict[str, str] | None = None)
     carry on with their memory while the next mode starts with the same job
     budget.
     """
-    with subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True
-    ) as process:
+    with _GROUPS_LOCK:
+        if _ending.is_set():
+            raise RuntimeError("the service is stopping")
+        process = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True
+        )
+        _GROUPS.add(process.pid)
+    with process:
         try:
             out, err = process.communicate(timeout=timeout)
         except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            _kill_group(process.pid)
             process.communicate()  # reap it; the pipes close once the group is gone
             raise
+        finally:
+            with _GROUPS_LOCK:
+                _GROUPS.discard(process.pid)
         return subprocess.CompletedProcess(cmd, process.returncode, out, err)
+
+
+def _kill_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def kill_groups() -> None:
+    """Kill every process group run_group() still runs: the service is ending.
+
+    Its own process group isn't theirs, so they would outlive it; after a
+    restart inside the container (a save on the settings page) the new
+    service would work on the same file next to them.
+    """
+    with _GROUPS_LOCK:
+        _ending.set()
+        groups = list(_GROUPS)
+    for pid in groups:
+        _kill_group(pid)
 
 
 def drop_pages(src: Path, page_indices: set[int], dst: Path) -> None:

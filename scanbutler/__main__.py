@@ -14,12 +14,9 @@ import threading
 import traceback
 from pathlib import Path, PurePosixPath
 
-from . import __version__, dns, fill, keycheck, languages, logging_setup, pdfops, usage
+from . import __version__, dns, fill, keycheck, languages, logging_setup, pdfops, settings_file, usage
 from .accounts import AccountError, Accounts, Busy, StoreUnreadable, check_name
-from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
-from .claude import ClaudeClient
-from .mistral import MistralClient
-from .openai import OpenAIClient
+from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, memory_limit_bytes
 from .paperless import client_for
 from .pipeline import mark_archived, process_for_paperless, process_stack, rebuild, sha256
 from .provider import Providers, pick
@@ -27,46 +24,6 @@ from .tokens import TokenError, TokenStore
 from .watcher import run_all
 
 log = logging.getLogger("scanbutler")
-
-
-def _clients(settings: Settings) -> Providers:
-    """A client for each provider that is set up (its key, or OpenAI's OPENAI_API_BASE)."""
-    clients = Providers()
-    if settings.api_key:
-        clients["mistral"] = MistralClient(
-            settings.api_key,
-            settings.api_base,
-            settings.ocr_model,
-            settings.llm_model,
-            settings.request_timeout,
-            max_rps=settings.max_rps,
-            reasoning_effort=settings.reasoning_effort,
-            rate_file=settings.rate_file("mistral") if settings.api_enabled else None,
-        )
-    if settings.anthropic_api_key:
-        clients["claude"] = ClaudeClient(
-            settings.anthropic_api_key,
-            settings.anthropic_api_base,
-            settings.anthropic_ocr_model,
-            settings.anthropic_llm_model,
-            settings.anthropic_timeout,
-            max_rps=settings.anthropic_max_rps,
-            effort=settings.anthropic_effort,
-            inference_geo=settings.anthropic_inference_geo,
-            rate_file=settings.rate_file("claude") if settings.api_enabled else None,
-        )
-    if settings.openai_set_up:
-        clients["openai"] = OpenAIClient(
-            settings.openai_api_key,
-            settings.openai_api_base,
-            settings.openai_ocr_model,
-            settings.openai_llm_model,
-            settings.openai_timeout,
-            max_rps=settings.openai_max_rps,
-            reasoning_effort=settings.openai_reasoning_effort,
-            rate_file=settings.rate_file("openai") if settings.api_enabled else None,
-        )
-    return clients
 
 
 def provider_summary(settings: Settings) -> dict:
@@ -152,7 +109,7 @@ def _fill(args: argparse.Namespace, settings: Settings) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     paperless = client_for(profile.paperless)
-    clients = _clients(settings)
+    clients = keycheck.clients(settings)
     try:
         filler = fill.Filler(settings, profile, paperless)
         results = []
@@ -177,9 +134,7 @@ def _fill(args: argparse.Namespace, settings: Settings) -> int:
 def _work_dir() -> Path:
     # Only WORK_DIR matters to the token and user commands; the other
     # settings may be incomplete.
-    if os.environ.get("WORK_DIR", "").strip():
-        return Path(os.environ["WORK_DIR"])
-    return default_work_dir(Path(os.environ.get("DATA_DIR", "/data").strip() or "/data"))
+    return settings_file.path_in(os.environ).parent
 
 
 def _token(args: argparse.Namespace) -> int:
@@ -320,6 +275,7 @@ def _main(argv: list[str] | None) -> int:
     stream = None if command == "run" else sys.stderr
     if command == "check-config":
         try:
+            settings_file.apply()
             Settings.from_env()
         except AmbiguousProvider as exc:
             print(exc, file=sys.stderr)
@@ -330,6 +286,8 @@ def _main(argv: list[str] | None) -> int:
         return 0
 
     try:
+        # Settings made on the web interface fill in what the container leaves unset.
+        settings_file.apply()
         settings = Settings.from_env(require_api_key=command != "rebuild")
     except ConfigError as exc:
         # A JSON line like every other; LOG_LEVEL itself may be what's wrong.
@@ -365,7 +323,7 @@ def _main(argv: list[str] | None) -> int:
     # (exit code 2, like a wrong setting; the service's finish script then
     # stops the container) instead of moving file after file aside.
     if command == "run":
-        clients = _clients(settings)
+        clients = keycheck.clients(settings)
         try:
             ok = keycheck.check(settings, clients)
         finally:
@@ -382,7 +340,7 @@ def _main(argv: list[str] | None) -> int:
         work = Path(args.work_dir)
         if not work.is_absolute():
             work = settings.work_dir / work
-        backend = _clients(settings)
+        backend = keycheck.clients(settings)
         try:
             files = rebuild(work, settings, backend or None)
         finally:
@@ -391,13 +349,16 @@ def _main(argv: list[str] | None) -> int:
             print(path)
         return 0
 
-    client = _clients(settings)
+    client = keycheck.clients(settings)
     try:
         if command == "process":
             with logging_setup.working_on((PurePosixPath(args.folder) / args.pdf.name).as_posix()):
                 _process_one(args, settings, client)
         else:
             run_all(settings, client)
+            # An OCR run still going would outlive the service and, after a
+            # restart inside the container, run next to the new one on the same file.
+            pdfops.kill_groups()
     finally:
         client.close()
     return 0

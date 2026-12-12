@@ -1,0 +1,15 @@
+<section>
+  <p class="eyebrow">Scanbutler · $version</p>
+  <h1>Settings</h1>
+  <p class="hint lead">A container variable always wins: its field is locked here. Saving restarts Scanbutler with the new settings; a stack in the middle of its run goes on where it stopped, as after <code>docker restart</code>. Keys and tokens are never shown again once saved. Changes in several open sections are saved together.</p>
+  <div class="notice" id="restart-notice" hidden>
+    <p class="label">Restarting</p>
+    <p id="restart-text">Scanbutler restarts with the new settings. This page reloads when it answers again.</p>
+  </div>
+  <p class="message" id="settings-message" role="status" hidden></p>
+</section>
+
+<div class="settings">
+  <nav class="settings-nav" aria-label="Sections" id="settings-nav"></nav>
+  <div class="settings-cards" id="settings-cards"></div>
+</div>

@@ -123,6 +123,11 @@ token that has the `read:packages` scope.
   HTTPS reverse proxy, set `WEB_PUBLIC_URL` to its address to use passkeys.
   See *Web interface* in the project README, also for a forgotten password
   (`scanbutler user reset <name>`).
+- **Settings** changes most settings in the browser. A template field with a
+  value wins and locks that setting on the page; clear the field under
+  **Edit** to manage it on the page. A container installed before 2.3.0
+  still has values in fields such as the model names: clear the ones you
+  want to set on the page. See *Settings page* in the project README.
 
 ### HTTP API
 

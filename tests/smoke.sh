@@ -6,7 +6,8 @@
 # the OCR tools and language models are installed, and a language beyond
 # the built-in ones is downloaded (or left out when it can't be), and a scan
 # with fax images pikepdf can't decode still gets its text layer. The web
-# interface answers, a user made with docker exec logs in. The API
+# interface answers, a user made with docker exec logs in, and a setting
+# saved on its settings page is used after the restart it triggers. The API
 # takes an image and returns a searchable PDF, against a fake Mistral in the
 # container (tests/fake_mistral.py) and a fake Claude (tests/fake_claude.py);
 # the real services are never called. Both keys without a chosen provider
@@ -214,6 +215,29 @@ print('web ok')
 [[ $(docker exec "$NAME" stat -c %a /config/web/users.json) == 600 ]] || fail "users.json readable by others"
 if docker exec "$NAME" grep -rqs "$WEB_PASSWORD" /config /tmp /app; then fail "the web password was written to a file"; fi
 if in_log "$WEB_PASSWORD"; then fail "the web password is in the log"; fi
+
+echo "== the settings page: a saved value is used after the restart, a variable wins"
+saved=$(docker exec "$NAME" python3 -c "
+import sys, httpx
+with httpx.Client(base_url='http://127.0.0.1:8080', headers={'X-Scanbutler': '1'}, timeout=60) as client:
+    client.post('/api/session', json={'username': 'smoke', 'password': sys.argv[1]}).raise_for_status()
+    refused = client.put('/api/settings', json={'password': sys.argv[1], 'changes': {'OCRMYPDF_LANGUAGES': 'deu'}})
+    assert refused.status_code == 400 and 'container variable' in refused.text, refused.text
+    answer = client.put('/api/settings', json={'password': sys.argv[1], 'changes': {'WORK_RETENTION_DAYS': '7'}})
+    assert answer.json()['restart'] is True and answer.json()['changed'] == ['WORK_RETENTION_DAYS'], answer.text
+print('saved')
+" "$WEB_PASSWORD" 2>&1) || fail "settings page: $saved"
+for _ in $(seq 1 30); do
+    [[ $(docker logs "$NAME" 2>&1 | grep -c '"event":"starting"') == 2 ]] && break
+    sleep 2
+done
+in_log '"event":"restarting for new settings"' || fail "no restart after saving settings"
+docker logs "$NAME" 2>&1 | grep '"event":"starting"' | tail -1 | grep -q '"work_retention_days":7' \
+    || fail "the saved WORK_RETENTION_DAYS is not used after the restart"
+[[ $(docker inspect -f '{{.State.Running}}' "$NAME") == true ]] || fail "the container stopped after saving settings"
+[[ $(stat -c %u "$WORK/config/settings.json") == "$PUID" ]] || fail "settings.json not owned by PUID"
+[[ $(docker exec "$NAME" stat -c %a /config/settings.json) == 600 ]] || fail "settings.json readable by others"
+docker exec "$NAME" scanbutler check-config 2>&1 || fail "check-config refuses the saved settings"
 
 USERS=$(docker exec "$NAME" ps -eo user,args | awk '/python3 -m scanbutler run/ && !/awk/ {print $1}')
 [[ -n $USERS ]] || fail "watcher not running"

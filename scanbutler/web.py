@@ -16,6 +16,7 @@ the cookie.
 import functools
 import html
 import logging
+import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -26,14 +27,14 @@ from pathlib import Path
 from string import Template
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import __version__, passkeys, usage
+from . import __version__, keycheck, passkeys, settings_file, usage
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
-from .config import Profile, Settings
+from .config import ConfigError, Profile, Settings
 from .notify import QueueReporter
 
 log = logging.getLogger(__name__)
@@ -66,9 +67,8 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 
-# The navigation: (page id, address, label). Settings (a later version)
-# goes between Status and Account.
-NAV = (("status", "/", "Status"), ("account", "/account", "Account"))
+# The navigation: (page id, address, label).
+NAV = (("status", "/", "Status"), ("settings", "/settings", "Settings"), ("account", "/account", "Account"))
 
 
 # ---- what the pages show -------------------------------------------------
@@ -199,6 +199,15 @@ class PasskeyIn(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=PASSKEY_NAME_MAX)]
 
 
+SettingName = Annotated[str, Field(max_length=64)]
+SettingValue = Annotated[str, Field(max_length=2 * settings_file.MAX_TEXT_FILE)]
+
+
+class SettingsChange(PasswordConfirm):
+    # A value, or null to remove the stored one (the default; for a secret: none).
+    changes: dict[SettingName, SettingValue | None] = Field(max_length=len(settings_file.FIELDS))
+
+
 # ---- pages ---------------------------------------------------------------
 
 
@@ -235,16 +244,36 @@ def render(page: Page, signed_in: User | None, **values: str) -> str:
 
 LOGIN = Page("login", "Log in · Scanbutler", "login.html")
 STATUS = Page("status", "Status · Scanbutler", "status.html")
+SETTINGS = Page("settings", "Settings · Scanbutler", "settings.html")
 ACCOUNT = Page("account", "Account · Scanbutler", "account.html")
 
 
 class WebUI:
     """The routes of the web interface, added to the server's app by install()."""
 
-    def __init__(self, settings: Settings, accounts: Accounts, status: StatusSource) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        accounts: Accounts,
+        status: StatusSource,
+        stored: settings_file.SettingsFile | None = None,
+        restart: Callable[[], None] | None = None,
+        verify: Callable[[Settings], list[str]] | None = None,
+    ) -> None:
         self.settings = settings
         self.accounts = accounts
         self.status = status
+        # The settings page: what it saves, how the service restarts with it
+        # (None: it takes effect at the next start), and the key check run
+        # before saving (keycheck.verify; None skips it).
+        self.stored = stored or settings_file.SettingsFile(
+            settings.work_dir / settings_file.FILE_NAME, settings_file.container_environ()
+        )
+        self.restart = restart
+        self.verify = verify
+        # Changes with every start: the page reloads once it sees a new one.
+        self.boot = secrets.token_hex(8)
+        self._saving = threading.Lock()
         self.challenges = passkeys.Challenges()
         self.throttle = LoginThrottle()
         # Passkey login options per client address: they need no password.
@@ -364,6 +393,54 @@ class WebUI:
             "usage": usage_summary(),
         }
 
+    def settings_json(self, user: User) -> dict:
+        try:
+            sections = self.stored.view(self.settings)
+        except settings_file.SettingsFileError as exc:
+            raise HTTPException(503, str(exc)) from None
+        return {"boot": self.boot, "restarts": self.restart is not None, "can_edit": user.admin, "sections": sections}
+
+    def save_settings(self, user: User, changes: dict[str, str | None]) -> tuple[list[str], bool]:
+        """Check the changes as the service would start with them, then save.
+
+        Returns the changed names, and whether the service has to restart for
+        them (not for the prompt, which is read for every document).
+
+        Nothing is saved that would stop the container at its next start: a
+        setting it refuses, or a key or model the provider refuses.
+        """
+        with self._saving:
+            try:
+                wanted = self.stored.check(changes)
+                if not wanted:
+                    return [], False
+                restart = any(settings_file.BY_NAME[name].restart for name in wanted)
+                candidate = Settings.from_env(environ=self.stored.environment(wanted))
+            except settings_file.Refused as exc:
+                raise HTTPException(400, str(exc)) from None
+            except settings_file.SettingsFileError as exc:
+                raise HTTPException(503, str(exc)) from None
+            except ConfigError as exc:  # also AmbiguousProvider
+                raise HTTPException(400, f"not saved: {exc}") from None
+            # The key check asks the providers over the network: only when what it looks at changed.
+            providers_changed = keycheck.checked(candidate) != keycheck.checked(self.settings)
+            problems = self.verify(candidate) if self.verify and restart and providers_changed else []
+            if problems:
+                raise HTTPException(400, f"not saved: {'; '.join(problems)}")
+            try:
+                self.stored.save(wanted, self.settings)
+            except OSError as exc:
+                log.error("settings_not_saved", extra={"error": f"{type(exc).__name__}: {exc}"[:200]})
+                raise HTTPException(503, f"not saved: {exc.filename or 'a file'} can't be written ({exc.strerror})") from None
+        names = sorted(wanted)
+        # Names only: the values may be keys.
+        log.info("settings_saved", extra={"user": user.name, "user_id": user.id, "settings": names})
+        return names, restart
+
+    def restart_now(self) -> None:
+        log.info("restarting for new settings")
+        self.restart()
+
     def install(self, app: FastAPI) -> None:
         @app.exception_handler(Busy)
         async def _hashing_busy(_: Request, exc: Busy) -> JSONResponse:
@@ -406,6 +483,10 @@ class WebUI:
         @router.get("/", response_class=HTMLResponse)
         def status_page(request: Request):
             return page_for(request, STATUS)
+
+        @router.get("/settings", response_class=HTMLResponse)
+        def settings_page(request: Request):
+            return page_for(request, SETTINGS)
 
         @router.get("/account", response_class=HTMLResponse)
         def account_page(request: Request):
@@ -481,6 +562,24 @@ class WebUI:
         @router.get("/api/status/details")
         def status_details(user: CurrentUser) -> dict:
             return self.details()
+
+        @router.get("/api/settings")
+        def settings_view(user: CurrentUser) -> dict:
+            return self.settings_json(user)
+
+        @router.put("/api/settings")
+        def save_settings(body: SettingsChange, user: CurrentUser, request: Request, background: BackgroundTasks) -> dict:
+            # The settings decide where documents and keys go: only the admin
+            # changes them, and a stolen session alone can't.
+            if not user.admin:
+                raise HTTPException(403, "only the admin (the first user) changes the settings")
+            self.confirm_password(request, user, body.password)
+            changed, needed = self.save_settings(user, body.changes)
+            restart = needed and self.restart is not None
+            if restart:
+                background.add_task(self.restart_now)  # after the answer has gone out
+            # needs_restart without a restart: the settings take effect at the next start.
+            return {"changed": changed, "restart": restart, "needs_restart": needed}
 
         @router.get("/api/account")
         def account(user: CurrentUser) -> dict:

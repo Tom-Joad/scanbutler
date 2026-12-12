@@ -9,6 +9,7 @@ import sys
 import time
 import urllib.request
 
+from . import settings_file
 from .config import ConfigError, _bool, _int
 
 HEARTBEAT = "/tmp/scanbutler.heartbeat"
@@ -23,6 +24,11 @@ def main() -> int:
     except OSError:
         print("no heartbeat")
         return 1
+    try:
+        # API_ENABLED may come from the settings page.
+        settings_file.apply()
+    except ConfigError:
+        pass  # a broken file: the container's own variables still say whether a server runs
     try:
         server = _bool("API_ENABLED", False) or _bool("WEB_UI_ENABLED", True)
         port = _int("API_PORT", 8080, minimum=1)

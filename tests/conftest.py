@@ -10,6 +10,7 @@ import pikepdf
 import pytest
 from PIL import Image, ImageDraw
 
+from scanbutler import keycheck
 from scanbutler.config import Settings
 
 
@@ -144,7 +145,9 @@ def no_key_check(monkeypatch):
 
     tests/test_keycheck.py tests the check itself against a fake.
     """
-    monkeypatch.setattr("scanbutler.__main__.keycheck", SimpleNamespace(check=lambda settings, clients: True))
+    monkeypatch.setattr(
+        "scanbutler.__main__.keycheck", SimpleNamespace(check=lambda settings, clients: True, clients=keycheck.clients)
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -191,3 +194,11 @@ def counted(tmp_path):
 
     usage.configure(tmp_path / "usage.json")
     return lambda: usage.report()["month"]
+
+
+@pytest.fixture(autouse=True)
+def ocr_runs_allowed():
+    """main(["run"]) refuses new OCR runs as the process ends; in the tests the process goes on."""
+    from scanbutler import pdfops
+
+    pdfops._ending.clear()

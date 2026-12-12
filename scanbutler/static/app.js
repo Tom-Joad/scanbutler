@@ -424,6 +424,352 @@ async function accountPage() {
   });
 }
 
-const pages = { login: loginPage, status: statusPage, account: accountPage };
+// ---- Settings ------------------------------------------------------------
+
+// One card per section; Edit opens its fields, Save shows what changes and
+// asks for the password, then the server checks, saves and restarts.
+// Secrets never come back from the server: it says only whether one is set.
+
+const TRUTHY = ["1", "true", "yes", "on"];
+const RESTART_WAIT_MS = 180000;
+
+function settingsMessage(text, error = false) {
+  say($("#settings-message"), text, error);
+  if (text) $("#settings-message").scrollIntoView({ block: "nearest" });
+}
+
+// What the container set, for a locked field.
+function sourceNote(field) {
+  if (field.locked_by !== field.name) {
+    return `Locked: the container variable ${field.locked_by} would be sent to this address.`;
+  }
+  return `Set by the container variable ${field.name}: ${field.kind === "secret" ? "set" : field.value}`;
+}
+
+const defaultText = (field) => (field.default ? `default (${field.default})` : "not set");
+
+// A square switch with its word beside it.
+function switchElement(text, checked) {
+  const wrap = element("label", "switch");
+  const input = element("input");
+  Object.assign(input, { type: "checkbox", checked });
+  input.setAttribute("role", "switch");
+  const state = element("span", "switch-state", text);
+  wrap.append(input, element("span", "switch-track"), state);
+  return { wrap, input, state };
+}
+
+function switchControl(field, row, id) {
+  const initial = TRUTHY.includes(String(field.value || field.default).toLowerCase());
+  const { wrap, input, state } = switchElement(initial ? "On" : "Off", initial);
+  input.id = id;
+  input.addEventListener("change", () => (state.textContent = input.checked ? "On" : "Off"));
+  row.append(wrap);
+  return {
+    read: () => (input.checked === initial ? undefined : String(input.checked)),
+    describeChange: (value) => `${field.label}: ${value === "true" ? "on" : "off"}`,
+  };
+}
+
+// Write-only: a new value replaces the stored one, Remove deletes it.
+function secretControl(field, row, id) {
+  const status = element("p", "secret-state", field.set ? "Set" : "Not set");
+  const line = element("div", "secret-line");
+  const input = element("input");
+  Object.assign(input, {
+    type: "password",
+    id,
+    autocomplete: "new-password",
+    maxLength: 2000,
+    placeholder: field.set ? "A new one replaces it" : "Enter one to set it",
+  });
+  line.append(input);
+  let removing = false;
+  if (field.set) {
+    const remove = element("button", "ghost", "Remove");
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      removing = !removing;
+      remove.textContent = removing ? "Keep" : "Remove";
+      status.textContent = removing ? "Set · removed when saved" : "Set";
+      input.disabled = removing;
+      if (removing) input.value = "";
+    });
+    line.append(remove);
+  }
+  row.append(status, line);
+  return {
+    read: () => (removing ? null : input.value.trim() || undefined),
+    describeChange: (value) => `${field.label}: ${value === null ? "removed" : field.set ? "replaced" : "set"}`,
+  };
+}
+
+function valueControl(field, row, id) {
+  const initial = field.value;
+  let input;
+  if (field.kind === "choice") {
+    input = element("select");
+    const fallback = element("option", "", field.default ? `Default: ${field.default}` : "Not set");
+    fallback.value = "";
+    input.append(fallback, ...field.choices.map((choice) => Object.assign(element("option", "", choice), { value: choice })));
+  } else if (field.kind === "textfile") {
+    input = element("textarea");
+    input.rows = 14;
+    if (field.default) input.placeholder = field.default;
+  } else {
+    input = element("input");
+    Object.assign(input, { type: "text", spellcheck: false, autocomplete: "off" });
+    if (field.kind === "number") input.inputMode = "decimal";
+    if (field.default) input.placeholder = `Default: ${field.default}`;
+  }
+  input.id = id;
+  input.value = initial;
+  row.append(input);
+  return {
+    read: () => {
+      const value = input.value.trim();
+      if (value === initial.trim()) return undefined;
+      return value === "" ? null : value;
+    },
+    describeChange: (value) => {
+      if (field.kind === "textfile") return `${field.label}: ${value === null ? "back to the built-in one" : "changed"}`;
+      return `${field.label}: ${initial || defaultText(field)} → ${value === null ? defaultText(field) : value}`;
+    },
+  };
+}
+
+// Several of a list: a switch each, stored comma-separated in the list's order.
+function choicesControl(field, row, id) {
+  const stored = field.value || field.default;
+  const initial = stored === field.none ? [] : stored.split(",").filter(Boolean);
+  const group = element("div", "switches");
+  group.id = id;
+  const inputs = field.choices.map((choice) => {
+    const { wrap, input } = switchElement(choice.replace("_", " "), initial.includes(choice));
+    input.value = choice;
+    group.append(wrap);
+    return input;
+  });
+  row.append(group);
+  const shown = (list) => (list.length ? list.join(", ") : "none");
+  return {
+    read: () => {
+      const picked = inputs.filter((input) => input.checked).map((input) => input.value);
+      if (picked.join(",") === initial.join(",")) return undefined;
+      return picked.length ? picked.join(",") : field.none || null;
+    },
+    describeChange: (value) => `${field.label}: ${shown(initial)} → ${shown(value && value !== field.none ? value.split(",") : [])}`,
+  };
+}
+
+const CONTROLS = { bool: switchControl, secret: secretControl, choices: choicesControl };
+
+// One field: `read()` gives the change to send (undefined: none).
+function fieldControl(field) {
+  const row = element("div", "setting");
+  const head = element("div", "setting-head");
+  const id = `field-${field.name}`;
+  const label = element("label", "label", field.label);
+  label.htmlFor = id;
+  head.append(label, element("code", "setting-name", field.file || field.name));
+  row.append(head);
+  if (field.locked_by) {
+    // The container decides: no control, only what it set.
+    row.append(element("p", "locked", sourceNote(field)), element("p", "hint", field.help));
+    return { field, row, read: () => undefined, describeChange: () => "" };
+  }
+  const control = (CONTROLS[field.kind] || valueControl)(field, row, id);
+  row.append(element("p", "hint", field.help));
+  if (field.care) row.append(element("p", "care", field.care));
+  return { field, row, ...control };
+}
+
+function renderSection(section, state) {
+  const card = element("article", "card setting-card");
+  card.id = `section-${section.id}`;
+  const head = element("div", "setting-card-head");
+  const titles = element("div");
+  titles.append(element("h2", "", section.title), element("p", "summary", section.summary));
+  const lockedCount = section.fields.filter((f) => f.locked_by).length;
+  if (lockedCount) titles.append(element("p", "meta", `${lockedCount} set by container variables`));
+  const edit = element("button", "btn btn--outline", "Edit");
+  edit.type = "button";
+  edit.setAttribute("aria-expanded", "false");
+  edit.hidden = !state.can_edit;
+  head.append(titles, edit);
+  card.append(head);
+
+  const form = element("form", "setting-form");
+  form.hidden = true;
+  form.autocomplete = "off";
+  const controls = section.fields.map(fieldControl);
+  form.append(...controls.map((c) => c.row));
+  const message = element("p", "message");
+  message.setAttribute("role", "alert");
+  message.hidden = true;
+
+  // The second step: what will change, the password, Save.
+  const confirm = element("div", "setting-confirm");
+  confirm.hidden = true;
+  const list = element("ul", "changes");
+  const password = element("input");
+  Object.assign(password, { type: "password", autocomplete: "current-password", maxLength: 1024, id: `password-${section.id}` });
+  const passwordField = element("label", "field");
+  passwordField.append(element("span", "label", "Current password"), password);
+  const saveButton = element("button", "btn btn--secondary", "Save and restart");
+  saveButton.type = "submit";
+  const back = element("button", "ghost", "Back");
+  back.type = "button";
+  const confirmButtons = element("div", "setting-actions");
+  confirmButtons.append(saveButton, back);
+  confirm.append(element("p", "label", "Will change"), list, passwordField, confirmButtons);
+
+  const review = element("button", "btn btn--secondary", "Review changes");
+  review.type = "button";
+  const cancel = element("button", "ghost", "Cancel");
+  cancel.type = "button";
+  const actions = element("div", "setting-actions");
+  actions.append(review, cancel);
+  const editable = section.fields.some((f) => !f.locked_by);
+  if (!editable) actions.replaceChildren(cancel);
+  form.append(message, actions, confirm);
+  card.append(form);
+
+  // A save takes the changes of every open card: some only go together
+  // (an address and its key in another section, a second key and the provider choice).
+  const openControls = () => [...state.open.values()].flat();
+  const changes = () => {
+    const found = {};
+    for (const control of openControls()) {
+      const value = control.read();
+      if (value !== undefined) found[control.field.name] = value;
+    }
+    return found;
+  };
+  // While the changes are reviewed, the fields stay as they are.
+  const freeze = (on) => {
+    for (const control of controls) {
+      control.row.classList.toggle("is-frozen", on);
+      control.row.inert = on;
+    }
+  };
+  const close = () => {
+    state.open.delete(section.id);
+    card.replaceWith(renderSection(section, state));
+  };
+  edit.addEventListener("click", () => {
+    if (!form.hidden) return close();
+    state.open.set(section.id, controls);
+    form.hidden = false;
+    edit.textContent = "Close";
+    edit.setAttribute("aria-expanded", "true");
+  });
+  cancel.addEventListener("click", close);
+  review.addEventListener("click", () => {
+    const found = changes();
+    if (!Object.keys(found).length) {
+      say(message, "Nothing changed.", false);
+      return;
+    }
+    say(message, "");
+    list.replaceChildren(
+      ...openControls().filter((c) => c.field.name in found).map((c) => element("li", "", c.describeChange(found[c.field.name]))),
+    );
+    const restarts = state.restarts && openControls().some((c) => c.field.name in found && c.field.restart);
+    saveButton.textContent = restarts ? "Save and restart" : "Save";
+    actions.hidden = true;
+    confirm.hidden = false;
+    freeze(true);
+    password.required = true;
+    password.focus();
+  });
+  back.addEventListener("click", () => {
+    confirm.hidden = true;
+    actions.hidden = false;
+    password.required = false;
+    password.value = "";
+    freeze(false);
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (confirm.hidden) return;
+    say(message, "");
+    saveButton.disabled = true;
+    try {
+      const result = await api("PUT", "/api/settings", { password: password.value, changes: changes() });
+      password.value = "";
+      if (!result.changed.length) {
+        say(message, "Nothing changed.", false);
+        saveButton.disabled = false;
+        return;
+      }
+      if (result.restart) {
+        waitForRestart(state.boot);
+      } else {
+        settingsMessage(result.needs_restart ? "Saved. The new settings take effect when Scanbutler starts next." : "Saved. It applies to the next document.");
+        loadSettings();
+      }
+    } catch (err) {
+      password.value = "";
+      saveButton.disabled = false;
+      say(message, err.message);
+    }
+  });
+  return card;
+}
+
+function renderSettings(state) {
+  state.open = new Map();
+  if (!state.can_edit) settingsMessage("Only the admin, the first user, changes settings.");
+  const nav = $("#settings-nav");
+  nav.replaceChildren(
+    ...state.sections.map((section) => {
+      const link = element("a", "", section.title);
+      link.href = `#section-${section.id}`;
+      return link;
+    }),
+  );
+  $("#settings-cards").replaceChildren(...state.sections.map((section) => renderSection(section, state)));
+}
+
+async function loadSettings() {
+  try {
+    renderSettings(await api("GET", "/api/settings"));
+  } catch (err) {
+    settingsMessage(`The settings could not be loaded: ${err.message}`, true);
+  }
+}
+
+// The old server may still answer for a moment: wait for a new start (another boot id).
+function waitForRestart(oldBoot) {
+  settingsMessage("");
+  $("#restart-notice").hidden = false;
+  $("#settings-cards").querySelectorAll("form").forEach((form) => (form.inert = true));
+  window.scrollTo({ top: 0 });
+  const started = Date.now();
+  const poll = async () => {
+    try {
+      const state = await api("GET", "/api/settings");
+      if (state.boot !== oldBoot) {
+        $("#restart-notice").hidden = true;
+        renderSettings(state);
+        settingsMessage("Saved. Scanbutler restarted with the new settings.");
+        return;
+      }
+    } catch (err) {
+      if (err.message === "not logged in") return; // api() went to the login page
+      // Otherwise not answering while it restarts.
+    }
+    if (Date.now() - started > RESTART_WAIT_MS) {
+      $("#restart-text").textContent =
+        "Scanbutler has not answered for three minutes. The container log says why; reload this page once it runs again.";
+      return;
+    }
+    setTimeout(poll, 2000);
+  };
+  setTimeout(poll, 1500);
+}
+
+const pages = { login: loginPage, status: statusPage, account: accountPage, settings: loadSettings };
 const start = pages[document.body.dataset.page];
 if (start) start();
