@@ -242,6 +242,78 @@ def auto_jobs(memory_bytes: int | None, cpus: int) -> int:
     return max(1, min(cpus, fitting))
 
 
+# What the Paperless inputs can have a model fill in, as PAPERLESS_FILL names them.
+FILL_FIELDS = ("title", "created", "tags", "correspondent", "document_type", "custom_fields")
+# The fields that name Paperless objects, which may be limited to existing ones.
+FILL_OBJECT_FIELDS = ("tags", "correspondent", "document_type")
+FILL_PROMPT_FILE = CONFIG_DIR / "paperless-fill-prompt.txt"
+
+
+def _names(name: str, default: str = "") -> tuple[str, ...]:
+    """A comma-separated list, without blanks and repeats; empty means `default`, `none` nothing."""
+    raw = os.environ.get(name, "").strip() or default
+    if raw.lower() == "none":
+        return ()
+    return tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+
+
+def _choices(name: str, allowed: tuple[str, ...], default: str = "") -> tuple[str, ...]:
+    values = tuple(value.lower() for value in _names(name, default))
+    unknown = [value for value in values if value not in allowed]
+    if unknown:
+        raise ConfigError(f"{name} takes {', '.join(allowed)}; unknown: {', '.join(unknown)}")
+    return values
+
+
+@dataclass(frozen=True)
+class PaperlessFill:
+    """What a model fills in for the documents of both Paperless inputs (fill.py).
+
+    One place for all of it, so a settings file can later replace it as a whole.
+    """
+
+    # Empty: off, and nothing is asked.
+    fields: tuple[str, ...] = ()
+    # Of FILL_OBJECT_FIELDS: names the model may only pick from what exists.
+    existing_only: tuple[str, ...] = ("tags", "document_type")
+    # Paperless custom fields the model fills, by name.
+    custom_fields: tuple[str, ...] = ()
+    prompt_file: Path = FILL_PROMPT_FILE
+    # A Paperless user that may see and change the documents of both inputs;
+    # empty: each input's own token.
+    token: str = field(default="", repr=False)
+    unfilled_tag: str = "scanbutler-unfilled"
+    marker_tag: str = ""
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.fields)
+
+    def restricted(self, kind: str) -> bool:
+        return kind in self.existing_only
+
+    @classmethod
+    def from_env(cls) -> "PaperlessFill":
+        fields = _choices("PAPERLESS_FILL", FILL_FIELDS)
+        custom = _names("PAPERLESS_FILL_CUSTOM_FIELDS")
+        if "custom_fields" in fields and not custom:
+            raise ConfigError("PAPERLESS_FILL lists custom_fields, but PAPERLESS_FILL_CUSTOM_FIELDS names none")
+        if custom and "custom_fields" not in fields:
+            raise ConfigError("PAPERLESS_FILL_CUSTOM_FIELDS is set, but PAPERLESS_FILL doesn't list custom_fields")
+        prompt = os.environ.get("PAPERLESS_FILL_PROMPT_FILE", "").strip()
+        if prompt and fields and not Path(prompt).is_file():
+            raise ConfigError(f"PAPERLESS_FILL_PROMPT_FILE={prompt} doesn't exist; leave it empty for the built-in prompt")
+        return cls(
+            fields=fields,
+            existing_only=_choices("PAPERLESS_FILL_EXISTING_ONLY", FILL_OBJECT_FIELDS, "tags,document_type"),
+            custom_fields=custom,
+            prompt_file=Path(prompt) if prompt else FILL_PROMPT_FILE,
+            token=os.environ.get("PAPERLESS_FILL_TOKEN", "").strip(),
+            unfilled_tag=_str("PAPERLESS_FILL_UNFILLED_TAG", "scanbutler-unfilled"),
+            marker_tag=os.environ.get("PAPERLESS_FILL_MARKER_TAG", "").strip(),
+        )
+
+
 @dataclass(frozen=True)
 class PaperlessTarget:
     """Where a Paperless input uploads to, and as which user."""
@@ -275,6 +347,8 @@ class Profile:
     naming: bool = True
     # The provider whose chat model splits and names (LLM_PROVIDER).
     chat: str = "mistral"
+    # Have the chat model fill in title, tags and more (Paperless inputs, PAPERLESS_FILL).
+    fill: bool = False
 
     @property
     def upload(self) -> bool:
@@ -294,9 +368,9 @@ class Profile:
     def calls(self) -> tuple[tuple[str, str], ...]:
         """(provider, "ocr" or "llm") for each model files of this input call."""
         # Stacks and a naming scanner ask the chat model for names; the
-        # Paperless input only calls one when it fetches its page text.
+        # Paperless input asks it only to fill in fields (PAPERLESS_FILL).
         used = [(self.text_source, "ocr")] if self.text_source in PROVIDERS else []
-        if not self.upload and self.naming:
+        if (not self.upload and self.naming) or self.fill:
             used.append((self.chat, "llm"))
         return tuple(used)
 
@@ -419,6 +493,8 @@ class Settings:
     web_public_url: str = ""
     web_session_days: int = 90
     web_trusted_proxies: str = "*"
+    # What a model fills in for Paperless documents; off unless PAPERLESS_FILL.
+    paperless_fill: PaperlessFill = field(default_factory=PaperlessFill)
     # Things to warn about once logging is set up (loading the settings runs before).
     notes: tuple[str, ...] = field(default=(), repr=False)
 
@@ -496,10 +572,11 @@ class Settings:
             )
             if _bool(f"{name.upper()}_ENABLED", True)
         ]
-        # Only asked for when an input names documents.
+        fill = PaperlessFill.from_env()
+        # Only asked for when an input names documents or fills in Paperless fields.
         llm_provider = (
             provider_setting("LLM_PROVIDER", default_provider, PROVIDERS)
-            if any(naming for *_, naming in enabled) or os.environ.get("LLM_PROVIDER", "").strip()
+            if any(naming for *_, naming in enabled) or fill.enabled or os.environ.get("LLM_PROVIDER", "").strip()
             else default_provider or "claude"
         )
         profiles = [
@@ -545,8 +622,13 @@ class Settings:
                     provider_setting(f"{prefix}_TEXT_SOURCE", "tesseract", TEXT_SOURCES),
                     PaperlessTarget(url, token, tags, f"{prefix}_TOKEN"),
                     chat=llm_provider,
+                    fill=fill.enabled,
                 )
             )
+        if fill.enabled and not any(p.upload for p in profiles):
+            raise ConfigError("PAPERLESS_FILL needs a Paperless input: set PAPERLESS_URL and PAPERLESS_TOKEN")
+        if fill.enabled and fill.token and len({p.paperless.url.rstrip("/") for p in profiles if p.upload}) > 1:
+            raise ConfigError("PAPERLESS_FILL_TOKEN is for one Paperless instance, but PAPERLESS_2_URL points to another")
         share_tags = _bool("PAPERLESS_SHARE_TAGS", False)
         share_correspondents = _bool("PAPERLESS_SHARE_CORRESPONDENTS", False)
         share_document_types = _bool("PAPERLESS_SHARE_DOCUMENT_TYPES", False)
@@ -691,6 +773,7 @@ class Settings:
             web_public_url=_public_url(),
             web_session_days=_int("WEB_SESSION_DAYS", 90, minimum=1, maximum=3650),
             web_trusted_proxies=_str("WEB_TRUSTED_PROXIES", "*"),
+            paperless_fill=fill,
             notes=tuple(notes),
         )
 

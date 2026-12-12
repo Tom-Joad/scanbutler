@@ -1,10 +1,11 @@
-"""Command line entry point: `scanbutler run|process|rebuild|token|user`."""
+"""Command line entry point: `scanbutler run|process|rebuild|fill|token|user`."""
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import getpass
+import json
 import logging
 import os
 import sys
@@ -13,7 +14,7 @@ import threading
 import traceback
 from pathlib import Path, PurePosixPath
 
-from . import __version__, dns, keycheck, languages, logging_setup, pdfops, usage
+from . import __version__, dns, fill, keycheck, languages, logging_setup, pdfops, usage
 from .accounts import AccountError, Accounts, Busy, StoreUnreadable, check_name
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
 from .claude import ClaudeClient
@@ -21,7 +22,7 @@ from .mistral import MistralClient
 from .openai import OpenAIClient
 from .paperless import client_for
 from .pipeline import mark_archived, process_for_paperless, process_stack, rebuild, sha256
-from .provider import Providers
+from .provider import Providers, pick
 from .tokens import TokenError, TokenStore
 from .watcher import run_all
 
@@ -73,7 +74,7 @@ def provider_summary(settings: Settings) -> dict:
     summary: dict = {}
     for profile in settings.profiles:
         entry = {"text": profile.text_source}
-        if not profile.upload and profile.naming:
+        if (not profile.upload and profile.naming) or profile.fill:
             entry["llm"] = profile.chat
         summary[profile.name] = entry
     if settings.api_enabled:
@@ -135,6 +136,42 @@ def _process_one(args: argparse.Namespace, settings: Settings, client: Providers
     else:
         profile.output.mkdir(parents=True, exist_ok=True)
         process_stack(args.pdf, PurePosixPath(args.folder), settings, client, profile)
+
+
+def _fill(args: argparse.Namespace, settings: Settings) -> int:
+    """`scanbutler fill --dry-run ID...`: current and proposed values as JSON lines on stdout.
+
+    Titles and names stay on the terminal; the log gets the counts.
+    """
+    if not settings.paperless_fill.enabled:
+        print("error: PAPERLESS_FILL is empty, so there is nothing to fill", file=sys.stderr)
+        return 2
+    try:
+        profile = settings.profile(args.profile)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    paperless = client_for(profile.paperless)
+    clients = _clients(settings)
+    try:
+        filler = fill.Filler(settings, profile, paperless)
+        results = []
+        for result in fill.dry_run(filler, args.ids, pick(clients, profile.chat)):
+            print(json.dumps(result, ensure_ascii=False), flush=True)
+            results.append(result)
+    finally:
+        clients.close()
+        paperless.close()
+    log.info(
+        "fill dry run done",
+        extra={
+            "documents": len(results),
+            "proposed": sum(r.get("proposed") is not None for r in results),
+            "unfilled": sum("unfilled" in r for r in results),
+            "errors": sum("error" in r for r in results),
+        },
+    )
+    return 0
 
 
 def _work_dir() -> Path:
@@ -254,6 +291,10 @@ def _main(argv: list[str] | None) -> int:
     again = sub.add_parser("rebuild", help="re-cut a stack from its edited plan.json")
     again.add_argument("work_dir", help="the stack's work directory, absolute or relative to WORK_DIR")
     sub.add_parser("check-config", help="check the settings and exit; used by the container's init step")
+    filling = sub.add_parser("fill", help="show what PAPERLESS_FILL would set for existing Paperless documents")
+    filling.add_argument("--dry-run", action="store_true", required=True, help="write nothing to Paperless (the only mode)")
+    filling.add_argument("--profile", default="paperless", choices=["paperless", "paperless-2"], help="the input whose Paperless and token to use")
+    filling.add_argument("ids", nargs="+", type=int, metavar="ID", help="Paperless document ids")
     token = sub.add_parser("token", help="manage API tokens")
     token_sub = token.add_subparsers(dest="action", required=True)
     token_sub.add_parser("add", help="create a token for a program; it is shown once").add_argument("name")
@@ -314,6 +355,7 @@ def _main(argv: list[str] | None) -> int:
             "ocr_priority": [p.name for p in settings.profiles if p.priority],
             "work_retention_days": settings.work_retention_days,
             "paperless_share": list(settings.paperless_share_kinds),
+            "paperless_fill": list(settings.paperless_fill.fields),
             "api": settings.api_port if settings.api_enabled else False,
             "web": settings.api_port if settings.web_ui_enabled else False,
             "providers": provider_summary(settings),
@@ -331,6 +373,8 @@ def _main(argv: list[str] | None) -> int:
         if not ok:
             return 2
     prepare_tmpdir(settings.work_dir)
+    if command == "fill":
+        return _fill(args, settings)
     if settings.ocrmypdf_enabled and command != "rebuild":
         settings = prepare_languages(settings)
 

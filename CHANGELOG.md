@@ -48,6 +48,23 @@ layout, a changed webhook payload) only comes with a new major version.
   the pause on a spent quota and the usage counts cover it too. With more
   than one provider set up, the settings that pick one have to be set, as
   before with two keys.
+- The Paperless inputs can have the chat model fill in title, date, tags,
+  correspondent, document type and custom fields of each document, with your
+  own instructions from `/config/paperless-fill-prompt.txt` or built-in
+  ones: one request per document before the upload, written right after
+  Paperless has created the document. Proposed names are matched with the
+  existing ones by rules (umlauts, legal forms, plurals, word order); kinds
+  limited to existing names drop the rest, the others are created. Tags are
+  added to the ones the document has. A paused or unreachable provider keeps
+  the file in the inbox; a document the model can't fill is uploaded with a
+  `scanbutler-unfilled` tag. A separate Paperless user can read the lists
+  and set the fields for both inputs, and a marker tag keeps an AI tagger
+  running alongside away from these documents. `scanbutler fill --dry-run
+  ID...` shows current and proposed values of existing documents without
+  writing anything. Off by default. New settings: `PAPERLESS_FILL`,
+  `PAPERLESS_FILL_EXISTING_ONLY`, `PAPERLESS_FILL_CUSTOM_FIELDS`,
+  `PAPERLESS_FILL_PROMPT_FILE`, `PAPERLESS_FILL_TOKEN`,
+  `PAPERLESS_FILL_MARKER_TAG`, `PAPERLESS_FILL_UNFILLED_TAG`.
 
 ## [2.2.1] - 2026-12-10
 
