@@ -1,9 +1,10 @@
-"""Command line entry point: `scanbutler run|process|rebuild`."""
+"""Command line entry point: `scanbutler run|process|rebuild|token|user`."""
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import getpass
 import logging
 import os
 import sys
@@ -13,6 +14,7 @@ import traceback
 from pathlib import Path, PurePosixPath
 
 from . import __version__, dns, keycheck, languages, logging_setup, pdfops, usage
+from .accounts import AccountError, Accounts, Busy, StoreUnreadable, check_name
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, default_work_dir, memory_limit_bytes
 from .claude import ClaudeClient
 from .mistral import MistralClient
@@ -123,12 +125,16 @@ def _process_one(args: argparse.Namespace, settings: Settings, client: Providers
         process_stack(args.pdf, PurePosixPath(args.folder), settings, client, profile)
 
 
+def _work_dir() -> Path:
+    # Only WORK_DIR matters to the token and user commands; the other
+    # settings may be incomplete.
+    if os.environ.get("WORK_DIR", "").strip():
+        return Path(os.environ["WORK_DIR"])
+    return default_work_dir(Path(os.environ.get("DATA_DIR", "/data").strip() or "/data"))
+
+
 def _token(args: argparse.Namespace) -> int:
-    # Only WORK_DIR matters here; the other settings may be incomplete.
-    work = Path(os.environ["WORK_DIR"]) if os.environ.get("WORK_DIR", "").strip() else default_work_dir(
-        Path(os.environ.get("DATA_DIR", "/data").strip() or "/data")
-    )
-    store = TokenStore(work / "api" / "tokens.json")
+    store = TokenStore(_work_dir() / "api" / "tokens.json")
     try:
         if args.action == "add":
             print(store.add(args.name))
@@ -141,6 +147,58 @@ def _token(args: argparse.Namespace) -> int:
                 print(f"{known.name}\t{known.created_at}")
     except TokenError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _new_password(args: argparse.Namespace) -> str:
+    """The password from stdin (--password-stdin) or asked twice on the terminal."""
+    if args.password_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    first = getpass.getpass("Password: ")
+    if getpass.getpass("Password again: ") != first:
+        raise AccountError("the two passwords differ")
+    return first
+
+
+def _user(args: argparse.Namespace) -> int:
+    """`scanbutler user add|list|remove|reset`: the users of the web interface."""
+    # A JSON line on stderr for the changes, like every other log line.
+    logging_setup.configure("INFO", sys.stderr)
+    accounts = Accounts(_work_dir() / "web")
+    try:
+        if args.action == "list":
+            for user in accounts.users():
+                flags = ["admin"] if user.admin else []
+                if not user.password_login:
+                    flags.append("password login off")
+                flags.append(f"{user.passkeys} passkey" + ("" if user.passkeys == 1 else "s"))
+                print(f"{user.name}\t{user.created_at}\t{', '.join(flags)}")
+        elif args.action == "remove":
+            user = accounts.remove_user(args.name)
+            log.info("user_removed", extra={"user_id": user.id})
+            print(f"User {args.name!r} removed; their sessions ended.", file=sys.stderr)
+        elif args.action == "add":
+            # Before the password is asked for, not after.
+            if any(u.name == check_name(args.name) for u in accounts.users()):
+                raise AccountError(f"a user named {args.name!r} exists already")
+            user = accounts.add_user(args.name, _new_password(args))
+            log.info("user_added", extra={"user_id": user.id, "admin": user.admin})
+            print(f"User {args.name!r} added.", file=sys.stderr)
+        else:
+            if not any(u.name == args.name for u in accounts.users()):
+                raise AccountError(f"no user named {args.name!r}")
+            user = accounts.reset_user(args.name, _new_password(args))
+            log.warning("user_reset", extra={"user_id": user.id, "password_login": True})
+            print(f"New password for {args.name!r}; password login is on, every session ended.", file=sys.stderr)
+    except (AccountError, StoreUnreadable) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except Busy:
+        print("error: not enough memory to hash the password; try again", file=sys.stderr)
+        return 2
+    except (EOFError, KeyboardInterrupt):
+        print("error: no password given", file=sys.stderr)
         return 2
     return 0
 
@@ -189,11 +247,21 @@ def _main(argv: list[str] | None) -> int:
     token_sub.add_parser("add", help="create a token for a program; it is shown once").add_argument("name")
     token_sub.add_parser("list", help="list the tokens' names")
     token_sub.add_parser("remove", help="revoke a token").add_argument("name")
+    user = sub.add_parser("user", help="manage the users of the web interface")
+    user_sub = user.add_subparsers(dest="action", required=True)
+    for action, text in (("add", "add a user; the first one is the admin"), ("reset", "set a new password and switch password login on")):
+        command_parser = user_sub.add_parser(action, help=text)
+        command_parser.add_argument("name")
+        command_parser.add_argument("--password-stdin", action="store_true", help="read the password from the first line of stdin")
+    user_sub.add_parser("list", help="list the users")
+    user_sub.add_parser("remove", help="remove a user and end their sessions").add_argument("name")
     args = parser.parse_args(argv)
     command = args.command or "run"
 
     if command == "token":
         return _token(args)
+    if command == "user":
+        return _user(args)
     # The interactive commands print their result on stdout; the log goes
     # to stderr there. `run` logs to stdout, where the container log reads it.
     stream = None if command == "run" else sys.stderr
@@ -235,6 +303,7 @@ def _main(argv: list[str] | None) -> int:
             "work_retention_days": settings.work_retention_days,
             "paperless_share": list(settings.paperless_share_kinds),
             "api": settings.api_port if settings.api_enabled else False,
+            "web": settings.api_port if settings.web_ui_enabled else False,
             "providers": provider_summary(settings),
         },
     )

@@ -377,16 +377,16 @@ def run_all(settings: Settings, backend) -> None:
     signal.signal(signal.SIGINT, request_stop)
 
     gate = PauseGates.per_provider(settings.pause_retry_minutes * 60)
-    reporter = None
+    # Counts the files being worked on, for the webhook and the web interface.
+    reporter = QueueReporter(
+        settings.queue_webhook_url,
+        settings.profiles,
+        settings.queue_webhook_check_seconds,
+        settings.queue_webhook_heartbeat_seconds,
+        gate=gate,
+    )
     helpers: list[threading.Thread] = []  # side threads the loop below watches too
     if settings.queue_webhook_url:
-        reporter = QueueReporter(
-            settings.queue_webhook_url,
-            settings.profiles,
-            settings.queue_webhook_check_seconds,
-            settings.queue_webhook_heartbeat_seconds,
-            gate=gate,
-        )
         helper = threading.Thread(target=reporter.run, args=(stop,), name="queue-webhook", daemon=True)
         helper.start()
         helpers.append(helper)
@@ -416,10 +416,10 @@ def run_all(settings: Settings, backend) -> None:
     for worker in workers:
         worker.start()
     services: list[threading.Thread] = []
-    if settings.api_enabled:
+    if settings.http_enabled:
         from .api import serve
 
-        services = serve(settings, stop)
+        services = serve(settings, stop, reporter)
 
     # The main thread keeps the healthcheck heartbeat going; a single stack
     # can take an hour, which must not count as hung. It also clears out old

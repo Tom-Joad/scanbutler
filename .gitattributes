@@ -1,3 +1,5 @@
 # Keep LF everywhere: the Dockerfile and shell snippets break with CRLF.
 * text=auto eol=lf
 *.pdf binary
+*.png binary
+*.woff2 binary

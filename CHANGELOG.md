@@ -15,6 +15,26 @@ layout, a changed webhook payload) only comes with a new major version.
   apply your own prices (example in the README). They are kept in
   `/config/usage.json` and survive a restart; the HTTP API's requests are
   counted too. Every earlier field of the payload stays as it was.
+- A web interface on the HTTP server's port (8080 in the container, 8484 in
+  the Unraid template): the queue of every input, whether processing is
+  paused and why, and the latest failed files with the start of their error
+  note, updated every 10 seconds. Every page needs a login. Users are made
+  in the container with `scanbutler user add NAME`; `user list`,
+  `user remove` and `user reset` (a new password, password login on again)
+  go with it. The password login works over plain http too; the README
+  says when that is unsafe. With `WEB_PUBLIC_URL` set to an `https://`
+  address, users can add passkeys and then switch their password login off.
+  New settings: `WEB_UI_ENABLED` (on by default), `WEB_PUBLIC_URL`,
+  `WEB_SESSION_DAYS`, `WEB_TRUSTED_PROXIES`. The server now runs whenever
+  the web interface or the API is on; the API's routes still need
+  `API_ENABLED=true` and their tokens. After the update the container
+  listens on `API_PORT` (8080) also without `API_ENABLED`: with host
+  networking, where another service may hold that port, set
+  `WEB_UI_ENABLED=false` or another `API_PORT`, or the service stops.
+- `GET /api/status` answers without a login with the queue counts, like the
+  queue webhook: no file names, settings or error texts.
+- The health check asks the server's new `/health` while the web interface
+  or the API is on.
 
 ## [2.2.1] - 2026-12-10
 

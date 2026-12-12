@@ -130,6 +130,8 @@ def settings(tmp_path, monkeypatch) -> Settings:
         "STABLE_SECONDS": "0",
         # Test PDFs are truly blank pages; blankness comes from FakeBackend text.
         "BLANK_MAX_INK_PERCENT": "0",
+        # run_all() would start the HTTP server; tests/test_web.py tests it.
+        "WEB_UI_ENABLED": "false",
     }
     for key, value in env.items():
         monkeypatch.setenv(key, value)

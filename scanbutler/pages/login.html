@@ -1,0 +1,25 @@
+<section class="narrow">
+  <p class="eyebrow">Scanbutler · Web interface</p>
+  <h1>Log in</h1>
+  <div class="notice" id="no-user" hidden>
+    <p>No user exists yet. Create the first one on the server, then log in here:</p>
+    <pre><code>docker exec -it scanbutler scanbutler user add NAME</code></pre>
+    <p class="hint">Use the container's name instead of <code>scanbutler</code> if it differs.</p>
+  </div>
+  <form id="login-form" class="stack" autocomplete="on">
+    <label class="field">
+      <span class="label">User name</span>
+      <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required maxlength="64">
+    </label>
+    <label class="field">
+      <span class="label">Password</span>
+      <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
+    </label>
+    <button class="btn btn--primary" type="submit">Log in</button>
+    <p class="message" id="login-message" role="alert" hidden></p>
+  </form>
+  <div class="passkey-login">
+    <button class="btn btn--outline" type="button" id="passkey-login" hidden>Log in with a passkey</button>
+    <p class="hint" id="passkey-note" hidden></p>
+  </div>
+</section>

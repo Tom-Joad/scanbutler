@@ -50,6 +50,9 @@ paperless/inbox/scan.pdf  →  text layer  →  Paperless-ngx document #1234
 Titles are written in the language of each document unless you set
 `TITLE_LANGUAGE`.
 
+A small [web interface](#web-interface) with a login shows the queue, a
+pause and the latest failed files.
+
 Under the hood:
 
 - [ocrmypdf](https://ocrmypdf.readthedocs.io/) with Tesseract adds a fresh,
@@ -81,6 +84,7 @@ Under the hood:
 - [Choosing the text source](#choosing-the-text-source)
 - [OCR only, without an API key](#ocr-only-without-an-api-key)
 - [Paperless-ngx input](#paperless-ngx-input)
+- [Web interface](#web-interface)
 - [HTTP API](#http-api)
 - [Rate limits and cost](#rate-limits-and-cost)
 - [Privacy](#privacy)
@@ -381,7 +385,7 @@ Alpine base and behaves like their containers: it starts as root, gives the
 
 | Parameter | Default | Purpose |
 |---|---|---|
-| `-p 8080` | | The HTTP API, only with `API_ENABLED=true` (see [HTTP API](#http-api)) |
+| `-p 8080` | | The [web interface](#web-interface) and, with `API_ENABLED=true`, the [HTTP API](#http-api) |
 | `-e PUID` | `911` | User ID that owns new files; use the owner of your data folder (Unraid: `99`) |
 | `-e PGID` | `911` | Group ID for new files (Unraid: `100`) |
 | `-e UMASK` | `022` | Permission mask for new files; `002` makes them writable for the group |
@@ -498,13 +502,22 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `OCRMYPDF_FILE_TIMEOUT_MINUTES` | `120` | An ocrmypdf run taking longer is stopped, and the next mode is tried |
 | `OCRMYPDF_SKIP_BIG_MPIXELS` | `200` | Last-resort mode only: pages above this are kept without new OCR |
 
+**Web interface** (see [Web interface](#web-interface))
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WEB_UI_ENABLED` | `true` | `false` turns the web interface off; the HTTP server then runs only for the API |
+| `WEB_PUBLIC_URL` | — | The address you open the web interface at, such as `https://scanbutler.example.com`: an `https://` host name (only `http://localhost` may use http), no IP address, no path. Passkeys need it |
+| `WEB_SESSION_DAYS` | `90` | Days a login lasts without being used (1-3650); every visit extends it |
+| `WEB_TRUSTED_PROXIES` | `*` | Addresses whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are believed. Set it to your reverse proxy's address if the port is reachable by others |
+
 **HTTP API** (see [HTTP API](#http-api))
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `API_ENABLED` | `false` | `true` starts the API on port 8080 in the container |
+| `API_ENABLED` | `false` | `true` adds the API to the HTTP server (port 8080 in the container) |
 | `API_TEXT_SOURCE` | the provider whose key is set | `mistral` or `claude`: who reads the pages next to Tesseract. Required when both keys are set |
-| `API_PORT` | `8080` | Port the API listens on inside the container (1-65535); change it only together with the published port |
+| `API_PORT` | `8080` | Port of the HTTP server (web interface and API) inside the container (1-65535); change it only together with the published port |
 | `API_MAX_UPLOAD_MB` | `100` | Largest file the API accepts |
 | `API_RESULT_HOURS` | `24` | Hours a finished job and its results are kept (at least 1) |
 
@@ -517,7 +530,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `QUEUE_WEBHOOK_URL` | — | Report queue counts here, see [below](#queue-webhook-home-assistant) |
 | `QUEUE_WEBHOOK_CHECK_SECONDS` | `10` | How often the queue is counted |
 | `QUEUE_WEBHOOK_HEARTBEAT_SECONDS` | `300` | Resend interval without changes |
-| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Logs are JSON lines on stdout (on stderr for `process`, `rebuild` and `token`, so their result on stdout stays clean). Every line logged while a file is being worked on names it in `source` (folder and name below the inbox) |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Logs are JSON lines on stdout (on stderr for `process`, `rebuild`, `token` and `user`, so their result on stdout stays clean). Every line logged while a file is being worked on names it in `source` (folder and name below the inbox) |
 
 ## Languages
 
@@ -1049,6 +1062,95 @@ kind may then see and change it.
   their names.
 - Storage paths and custom fields keep their owners.
 
+## Web interface
+
+The container serves a web interface on the same port as the HTTP API
+(8080 in the container; the Unraid template maps it to 8484). It shows the
+queue of every input, whether processing is paused and why, and the latest
+failed files with the start of their error note. The page updates itself
+every 10 seconds. Every page needs a login. `WEB_UI_ENABLED=false` turns it
+off.
+
+**Users.** There is no sign-up page. Create the first user (and any other)
+in the container; the password is asked twice and needs at least 10
+characters:
+
+```bash
+docker exec -it scanbutler scanbutler user add anna
+docker exec scanbutler scanbutler user list
+docker exec scanbutler scanbutler user remove anna
+```
+
+`--password-stdin` reads the password from the first line of stdin instead,
+for scripts: `echo "$PASSWORD" | docker exec -i scanbutler scanbutler user add anna --password-stdin`.
+Until the first user exists, the log warns `no_user_yet` at every start and
+the login page shows the command.
+
+**Passwords over plain http.** The password login works without a reverse
+proxy, at `http://<server>:8484`. Over plain http the password and the
+login cookie cross the network unencrypted: anyone who can read the traffic
+on the way can log in as you. Use it like that only on a network you trust,
+and put an HTTPS reverse proxy in front of Scanbutler for anything else. The
+login cookie is marked `Secure` whenever the request came over HTTPS.
+
+**Passkeys.** A passkey logs in with the fingerprint, face or PIN of a phone
+or computer instead of the password. Browsers allow passkeys only on a
+secure address with a host name, so they need an HTTPS reverse proxy and
+`WEB_PUBLIC_URL` set to its address (for example
+`https://scanbutler.example.com`). Open the interface at exactly that
+address, then add a passkey under **Account**. Without `WEB_PUBLIC_URL`, or
+at another address, the account page says why passkeys aren't available.
+Adding a passkey logs out every other browser of that user.
+
+**Password login off.** A user with at least one passkey may switch the
+password login off under **Account**: then only that user's passkeys log in.
+The password stays and still confirms changes on the account page (adding
+or removing a passkey, the switch itself, a new password). The last passkey
+can't be removed while the password login is off.
+
+**Forgotten password or lost passkey.** Set a new password in the
+container. This also switches the password login on again and ends every
+session of the user:
+
+```bash
+docker exec -it scanbutler scanbutler user reset anna
+```
+
+**Lockout.** After 5 wrong passwords for one user within 15 minutes, that
+user can't log in with a password for up to 15 minutes; after 20
+from one address, that address can't. Someone who knows a user name can
+lock that user out on purpose this way; a passkey still works. The counts
+are kept in memory, so a restart clears them. A changed password logs out
+every other browser.
+
+**Behind a reverse proxy.** Pass the original scheme and client address
+(`X-Forwarded-Proto`, `X-Forwarded-For`), as most proxies do by default.
+Scanbutler believes these headers from every address unless
+`WEB_TRUSTED_PROXIES` names the proxy; set it when the port is also
+reachable directly, or a client could pretend to come from another address
+and dodge the lockout per address.
+
+**Status for other programs.** `GET /api/status` answers without a login,
+with counts only, like the [queue webhook](#queue-webhook-home-assistant):
+no file names, no settings, no error texts.
+
+```json
+{
+  "version": "2.3.0", "queued": 3, "waiting": 2, "processing": 1, "failed": 0, "duplicates": 0,
+  "paused": false, "paused_since": null,
+  "profiles": {
+    "stacks":  {"waiting": 1, "processing": 1, "failed": 0, "duplicates": 0},
+    "scanner": {"waiting": 1, "processing": 0, "failed": 0, "duplicates": 0}
+  }
+}
+```
+
+The fields mean the same as in the webhook; `pause_reason` is left out,
+because the provider's error text can say more than a count.
+
+The user files live in `/config/web/` (`users.json`, `sessions.json`, mode
+600). Only hashes of passwords and session tokens are stored there.
+
 ## HTTP API
 
 Other programs can hand Scanbutler a file and get back a searchable PDF: a
@@ -1114,8 +1216,8 @@ finished; the program then fetches the results with its token. If the
 provider can't read a page (an outage, the spending limit), the job fails
 with the provider's error; a page is never sent twice. Jobs run one after
 the other, ahead of stacks waiting for OCR, keep to the provider's
-`*_MAX_RPS` together with the folder inputs, and survive a restart. With the API on, the container's
-health check also asks `/api/v1/health`.
+`*_MAX_RPS` together with the folder inputs, and survive a restart. While the web interface or the API is on, the
+container's health check also asks the server's `/health`.
 Finished jobs are removed after `API_RESULT_HOURS`.
 
 ```bash
@@ -1216,7 +1318,12 @@ and [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-d
 - API jobs keep the uploaded file, the provider's reading and the results in
   `/config/api/jobs/` until `API_RESULT_HOURS` (24) after they finished, or
   until the program deletes the job.
-- The queue webhook sends counts only: files, and the tokens and pages used per model.
+- The queue webhook and `GET /api/status` of the web interface send counts
+  only: files, and in the webhook also the tokens and pages used per model.
+  The status page shows file names and error texts, behind the login.
+- The web interface keeps its users (password hashes, passkeys) and the
+  hashes of the login sessions in `/config/web/`, readable by the container's
+  user only.
 - Languages beyond the built-in ones are downloaded from GitHub (or
   `TESSDATA_URL`) at startup. The request names only the language file.
 

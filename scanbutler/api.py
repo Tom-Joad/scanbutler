@@ -1,4 +1,5 @@
-"""HTTP API: other programs hand in a file and fetch a searchable PDF.
+"""HTTP server: the API, where other programs hand in a file and fetch a
+searchable PDF, and the web interface (web.py) on the same port.
 
 POST /api/v1/jobs takes a PDF or an image as the request body and answers at once with a job id;
 the caller asks for the status, or names a `callback_url` that is told when
@@ -31,6 +32,8 @@ from .fileio import write_json
 from .provider import NAMES
 from .ocr_plugin import HYBRID_DIR, HYBRID_PROVIDER, HYBRID_RATE, USAGE_FILE
 from .tokens import TokensUnreadable, TokenStore
+from .accounts import Accounts
+from .web import SECURITY_HEADERS, StatusSource, WebUI
 
 log = logging.getLogger(__name__)
 
@@ -389,16 +392,39 @@ class Worker:
             self.jobs.wake.clear()
 
 
-def create_app(settings: Settings, jobs: Jobs, tokens: TokenStore) -> FastAPI:
+def create_app(
+    settings: Settings, jobs: Jobs | None = None, tokens: TokenStore | None = None, web: WebUI | None = None
+) -> FastAPI:
+    """The server's app: the API with `jobs` and `tokens`, the web interface with `web`."""
     app = FastAPI(title="Scanbutler", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
-    limit = settings.api_max_upload_mb * 2**20
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
         response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Cache-Control"] = "no-store"
+        for key, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(key, value)
+        # The style sheets, fonts and script may be kept a while; their
+        # addresses carry the version.
+        response.headers.setdefault("Cache-Control", "max-age=86400" if request.url.path.startswith("/static/") else "no-store")
         return response
+
+    @app.get("/health")
+    def health():
+        # No token, no login: Docker's health check calls it. With the web
+        # interface it reads the user file, so a broken one shows (503).
+        if web is not None:
+            web.accounts.users()
+        return {"status": "ok"}
+
+    if jobs is not None and tokens is not None:
+        _api_routes(app, settings, jobs, tokens)
+    if web is not None:
+        web.install(app)
+    return app
+
+
+def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore) -> None:
+    limit = settings.api_max_upload_mb * 2**20
 
     def caller(request: Request) -> str:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
@@ -510,44 +536,59 @@ def create_app(settings: Settings, jobs: Jobs, tokens: TokenStore) -> FastAPI:
         log.info("api job removed", extra={"job": job_id, "reason": "deleted"})
         return Response(status_code=204)
 
-    return app
 
-
-def serve(settings: Settings, stop: threading.Event) -> list[threading.Thread]:
-    """Start the API server and the job worker; returns their threads.
+def serve(settings: Settings, stop: threading.Event, reporter=None) -> list[threading.Thread]:
+    """Start the HTTP server (API, web interface or both) and the API's job worker; returns their threads.
 
     The caller watches them: uvicorn ends its thread when it can't start
     (the port is taken), and the container must not look healthy then.
+    `reporter` (the watcher's QueueReporter) gives the web interface its counts.
     """
     import uvicorn
 
-    root = settings.work_dir / "api"
-    jobs = Jobs(root / "jobs")
-    tokens = TokenStore(root / "tokens.json")
-    try:
-        if not tokens.tokens():
-            log.warning("api has no token yet; create one with: scanbutler token add NAME")
-    except TokensUnreadable:
-        pass  # logged by the store; every request answers 503 until the file is fixed
-    worker = threading.Thread(target=Worker(jobs, settings, stop).run, name="api-jobs", daemon=True)
-    worker.start()
+    threads = []
+    jobs = tokens = web = None
+    if settings.api_enabled:
+        root = settings.work_dir / "api"
+        jobs = Jobs(root / "jobs")
+        tokens = TokenStore(root / "tokens.json")
+        try:
+            if not tokens.tokens():
+                log.warning("api has no token yet; create one with: scanbutler token add NAME")
+        except TokensUnreadable:
+            pass  # logged by the store; every request answers 503 until the file is fixed
+        worker = threading.Thread(target=Worker(jobs, settings, stop).run, name="api-jobs", daemon=True)
+        worker.start()
+        threads.append(worker)
+    if settings.web_ui_enabled:
+        web = WebUI(settings, Accounts(settings.work_dir / "web"), StatusSource(reporter))
+        web.warn_if_no_user()
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(settings, jobs, tokens),
+            create_app(settings, jobs, tokens, web),
             host="0.0.0.0",
             port=settings.api_port,
             log_config=None,
             access_log=False,
-            proxy_headers=False,
+            # Behind a reverse proxy: the client's address and scheme from its
+            # X-Forwarded-* headers (the session cookie's Secure flag, the
+            # login lockout per address).
+            proxy_headers=True,
+            forwarded_allow_ips=settings.web_trusted_proxies,
+            server_header=False,
         )
     )
     http = threading.Thread(target=server.run, name="api", daemon=True)
     http.start()
+    threads.insert(0, http)
 
     def shutdown() -> None:
         stop.wait()
         server.should_exit = True
 
     threading.Thread(target=shutdown, name="api-stop", daemon=True).start()
-    log.info("api listening", extra={"port": settings.api_port})
-    return [http, worker]
+    if settings.api_enabled:
+        log.info("api listening", extra={"port": settings.api_port})
+    if web is not None:
+        log.info("web interface listening", extra={"port": settings.api_port, "passkeys": web.passkeys_on})
+    return threads

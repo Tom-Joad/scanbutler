@@ -2,8 +2,9 @@
 
 The container runs permanently and watches the stacks and scanner inboxes,
 plus a Paperless inbox when `PAPERLESS_URL` and the token are set, and a second
-Paperless user's inbox with `PAPERLESS_2_TOKEN`. It has no web interface;
-everything it does shows up in the container log.
+Paperless user's inbox with `PAPERLESS_2_TOKEN`. A web interface on the
+*API port* (8484) shows the queue, pauses and failed files; the container
+log has the details.
 
 ## Install
 
@@ -110,6 +111,18 @@ token that has the `read:packages` scope.
   document type ownerless, so that all Paperless users see the same ones.
   They need a superuser token. See *Shared tags, correspondents and
   document types* in the project README.
+
+### Web interface
+
+- Create the first user: open the container's console (or the Unraid
+  terminal) and run `docker exec -it scanbutler scanbutler user add <name>`.
+  The password is asked twice.
+- Click the container's icon and choose **WebUI**, or open
+  `http://<server-ip>:8484`, and log in.
+- Over plain http the password crosses your network unencrypted. Behind an
+  HTTPS reverse proxy, set `WEB_PUBLIC_URL` to its address to use passkeys.
+  See *Web interface* in the project README, also for a forgotten password
+  (`scanbutler user reset <name>`).
 
 ### HTTP API
 

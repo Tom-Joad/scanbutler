@@ -5,7 +5,8 @@
 # keeps the health check's heartbeat going,
 # the OCR tools and language models are installed, and a language beyond
 # the built-in ones is downloaded (or left out when it can't be), and a scan
-# with fax images pikepdf can't decode still gets its text layer. The API
+# with fax images pikepdf can't decode still gets its text layer. The web
+# interface answers, a user made with docker exec logs in. The API
 # takes an image and returns a searchable PDF, against a fake Mistral in the
 # container (tests/fake_mistral.py) and a fake Claude (tests/fake_claude.py);
 # the real services are never called. Both keys without a chosen provider
@@ -185,8 +186,34 @@ for lang in deu eng fra osd; do
     grep -qx "$lang" <<<"$langs" || fail "tesseract doesn't see $lang in the work folder"
 done
 
-# The health check's own command.
+# The health check's own command (heartbeat and the web interface's /health).
 docker exec "$NAME" python3 -m scanbutler.health || fail "no fresh heartbeat"
+
+echo "== the web interface: login page, public counts, a user made with docker exec logs in"
+in_log '"event":"no_user_yet"' || fail "no warning about the missing user"
+in_log '"event":"web interface listening"' || fail "the web interface did not start"
+WEB_PASSWORD=smoke-test-web-password-$$
+printf '%s\n' "$WEB_PASSWORD" | docker exec -i "$NAME" scanbutler user add smoke --password-stdin 2>/dev/null \
+    || fail "user add failed"
+docker exec "$NAME" scanbutler user list | grep -q '^smoke' || fail "user list misses the user"
+web=$(docker exec "$NAME" python3 -c "
+import sys, httpx
+base = 'http://127.0.0.1:8080'
+login = httpx.get(base + '/login')
+assert login.status_code == 200 and 'Log in' in login.text, login.status_code
+status = httpx.get(base + '/api/status').json()
+assert set(status['profiles']) >= {'stacks', 'scanner'} and 'pause_reason' not in status, status
+assert httpx.get(base + '/', follow_redirects=False).status_code == 303
+with httpx.Client(base_url=base, headers={'X-Scanbutler': '1'}) as client:
+    answer = client.post('/api/session', json={'username': 'smoke', 'password': sys.argv[1]})
+    assert answer.status_code == 200, answer.text
+    assert client.get('/api/status/details').status_code == 200
+print('web ok')
+" "$WEB_PASSWORD" 2>&1) || fail "web interface: $web"
+[[ $(stat -c %u "$WORK/config/web/users.json") == "$PUID" ]] || fail "users.json not owned by PUID"
+[[ $(docker exec "$NAME" stat -c %a /config/web/users.json) == 600 ]] || fail "users.json readable by others"
+if docker exec "$NAME" grep -rqs "$WEB_PASSWORD" /config /tmp /app; then fail "the web password was written to a file"; fi
+if in_log "$WEB_PASSWORD"; then fail "the web password is in the log"; fi
 
 USERS=$(docker exec "$NAME" ps -eo user,args | awk '/python3 -m scanbutler run/ && !/awk/ {print $1}')
 [[ -n $USERS ]] || fail "watcher not running"
