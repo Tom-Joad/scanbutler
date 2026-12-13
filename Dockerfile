@@ -23,7 +23,7 @@ ENV PYTHONUNBUFFERED=1 \
 # service is dropped.
 RUN apk upgrade --no-cache \
  && apk add --no-cache python3 tesseract-ocr ghostscript unpaper \
- && rm -f /etc/s6-overlay/s6-rc.d/user/contents.d/svc-cron
+ && rm -f /etc/s6-overlay/user-bundles.d/user/contents.d/svc-cron
 
 # Tesseract's models come from tessdata_best: noticeably better on poor
 # scans, at the cost of speed. Checksums pin the exact files.
