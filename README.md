@@ -733,7 +733,7 @@ tokens, and per 1,000 pages for Mistral OCR.
         state: >
           {# YOUR prices, per million tokens; batch is taken as half price. #}
           {% set prices = {
-               "claude-haiku-5-5": {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25},
+               "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125},
                "mistral-large-4-0": {"input": 0.5, "output": 1.5, "cache_read": 0.05, "cache_write": 0} } %}
           {% set price_per_1000_pages = 2.0 %}
           {% set ns = namespace(total=0) %}

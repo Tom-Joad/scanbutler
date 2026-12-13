@@ -129,7 +129,7 @@ def _fill(args: argparse.Namespace, settings: Settings) -> int:
         if not isinstance(chat, ClaudeClient):
             print("error: --apply sends the documents to Claude as batches; this input's chat provider is not Claude", file=sys.stderr)
             return 2
-        run = backfill.Run(filler, chat, choice, settings.work_dir / backfill.STATE)
+        run = backfill.Run(filler, chat, choice, backfill.state_path(settings.work_dir, profile.name))
         if args.abandon:
             print(json.dumps({"abandoned": run.abandon()}), flush=True)
             return 0
@@ -140,11 +140,11 @@ def _fill(args: argparse.Namespace, settings: Settings) -> int:
         if not args.yes:
             print("nothing written; add --yes to start", file=sys.stderr)
             return 0
-        counts = run.run(selection, settings.batch_poll_seconds, settings.batch_max_wait_hours * 3600)
+        counts = run.run(documents, settings.batch_poll_seconds, settings.batch_max_wait_hours * 3600)
         print(json.dumps(dict(counts)), flush=True)
         return 0
-    except ValueError as exc:
-        # Such as a tag named in --tag or --retag that doesn't exist.
+    except (ValueError, RuntimeError) as exc:
+        # Such as a tag named in --tag or --retag that doesn't exist, or no key for the chat provider.
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except (PaperlessUnavailable, ApiError) as exc:
@@ -160,17 +160,15 @@ def _fill(args: argparse.Namespace, settings: Settings) -> int:
 
 def _fill_choices(args: argparse.Namespace, settings: Settings) -> tuple[backfill.Selection, fill.RunChoice]:
     """The documents and the changes `fill` was asked for; ValueError for a contradiction."""
-    for name in ("created_from", "created_to", "added_from", "added_to"):
-        if getattr(args, name):
-            date.fromisoformat(getattr(args, name))  # ValueError names the bad date
+    # As YYYY-MM-DD, the form they are compared in; ValueError names a bad date.
+    days = {name: date.fromisoformat(value).isoformat() if (value := getattr(args, name)) else "" for name in ("created_from", "created_to", "added_from", "added_to")}
+    if args.limit is not None and args.limit < 1:
+        raise ValueError("--limit takes a number from 1")
     selection = backfill.Selection(
         ids=backfill.parse_ids(args.id_ranges) if args.id_ranges else (),
         tag=args.tag or "",
-        created_from=args.created_from or "",
-        created_to=args.created_to or "",
-        added_from=args.added_from or "",
-        added_to=args.added_to or "",
         limit=args.limit or 0,
+        **days,
     )
     fields = None
     if args.fields:

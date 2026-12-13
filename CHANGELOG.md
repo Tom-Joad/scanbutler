@@ -25,6 +25,10 @@ layout, a changed webhook payload) only comes with a new major version.
 - `scanbutler fill --dry-run` takes the same options and shows a sample of
   the selection.
 
+### Fixed
+- The README's example prices for the Home Assistant cost sensor had Claude
+  Haiku 5.5 at ten times its price.
+
 ## [2.3.0] - 2026-12-12
 
 ### Added

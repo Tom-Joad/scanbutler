@@ -21,14 +21,14 @@ from pathlib import Path
 from typing import Any
 
 from .claude import ClaudeClient, Unusable, message_json
-from .fill import Catalog, Filler, RunChoice, build_request
+from .fill import KINDS, Catalog, Filler, RunChoice, build_request
 from .metadata import document_text
 from .ocr import Page
+from .paperless import PaperlessError, PaperlessUnavailable
 
 log = logging.getLogger(__name__)
 
 CHUNK = 500
-STATE = "fill-apply.json"
 # A German or English text has roughly this many characters per token.
 CHARS_PER_TOKEN = 3.5
 OUTPUT_TOKENS = 150
@@ -111,6 +111,9 @@ def select(filler: Filler, catalog: Catalog, selection: Selection, choice: RunCh
         for name in (choice.progress_tag, filler.fill.unfilled_tag)
         if name and name.casefold() != selection.tag.strip().casefold() and (tid := tag_id(catalog, name)) is not None
     }
+    if skip:
+        # Paperless leaves them out already; checked here as well.
+        params["tags__id__none"] = ",".join(str(t) for t in sorted(skip))
     documents = [
         doc
         for doc in filler.client.documents(params)
@@ -151,6 +154,11 @@ def estimate(filler: Filler, catalog: Catalog, documents: list[dict], model: str
     return out
 
 
+def state_path(work_dir: Path, profile: str) -> Path:
+    """Where a stopped run of this input keeps its batch."""
+    return work_dir / f"fill-apply-{profile}.json"
+
+
 class Run:
     """One `fill --apply`: chunks of documents as Claude batches, resumable."""
 
@@ -185,29 +193,25 @@ class Run:
             self.claude.cancel_batch(state["batch"])
         except Exception as exc:  # noqa: BLE001 - it may have ended already; forget it either way
             log.warning("fill batch not cancelled", extra={"job": state["batch"], "error": str(exc)[:200]})
+        # Its requests hold the documents' text; deleting fails while it is still cancelling.
+        self.claude.delete_files([state["batch"]])
         self.state_path.unlink(missing_ok=True)
         log.info("fill batch abandoned", extra={"job": state["batch"], "documents": len(state["documents"])})
         return True
 
     # --- Running ---------------------------------------------------------------
 
-    def run(self, selection: Selection, poll_seconds: float, max_wait_seconds: float) -> Counter[str]:
-        """Finish a stopped run's batch, then fill the selection chunk by chunk."""
+    def run(self, documents: list[dict], poll_seconds: float, max_wait_seconds: float) -> Counter[str]:
+        """Finish a stopped run's batch, then fill `documents` (from `select`) chunk by chunk."""
+        done: set[int] = set()
         state = self.pending()
         if state is not None:
             log.info("fill batch resumed", extra={"job": state["batch"], "documents": len(state["documents"])})
             self._finish(state, poll_seconds, max_wait_seconds)
-        tried: set[int] = set()
-        while True:
-            left = selection.limit - len(tried) if selection.limit else CHUNK
-            if left <= 0:
-                break
-            catalog = self.filler.catalog()
-            documents = select(self.filler, catalog, selection, self.choice, tried)[: min(CHUNK, left)]
-            if not documents:
-                break
-            tried.update(doc["id"] for doc in documents)
-            state = self._submit(documents, catalog)
+            done.update(state["documents"])
+        documents = [doc for doc in documents if doc["id"] not in done]
+        for start in range(0, len(documents), CHUNK):
+            state = self._submit(documents[start : start + CHUNK], self.filler.catalog())
             if state is not None:
                 self._finish(state, poll_seconds, max_wait_seconds)
         return self.counts
@@ -217,7 +221,7 @@ class Run:
         for document in documents:
             request, reason = self.filler.prepare([_page(document)], catalog)
             if request is None:
-                self._write(document["id"], None, reason)
+                self._write(document["id"], None, reason, self.choice)
                 continue
             system, text, schema = request
             lines.append((f"doc-{document['id']}", self.claude.chat_params(system, text, schema)))
@@ -235,9 +239,9 @@ class Run:
         return state
 
     def _finish(self, state: dict, poll_seconds: float, max_wait_seconds: float) -> None:
-        # The choice the batch was sent with, whatever this run was started with.
+        # Written with the choice the batch was sent with, whatever this run was started with.
         fields = state.get("fields")
-        self.choice = RunChoice(
+        choice = RunChoice(
             fields=frozenset(fields) if fields is not None else None,
             only_empty=bool(state.get("only_empty")),
             progress_tag=state["progress_tag"],
@@ -254,34 +258,35 @@ class Run:
                 proposal, reason = self.filler.interpret(message_json(message, "chat (paperless_fill)"))
             except Unusable as exc:
                 proposal, reason = None, str(exc)[:200]
-            self._write(document_id, proposal, reason)
+            self._write(document_id, proposal, reason, choice)
         self.claude.delete_files([state["batch"]])
         self.state_path.unlink(missing_ok=True)
         log.info("fill batch done", extra={"job": state["batch"], **self.counts})
 
-    def _write(self, document_id: int, proposal, reason: str) -> None:
+    def _write(self, document_id: int, proposal, reason: str, choice: RunChoice) -> None:
         if proposal is None:
             log.info("paperless fields left unfilled", extra={"document": document_id, "reason": reason})
-        else:
-            try:
-                current = self.filler.client.document(document_id)
-            except Exception as exc:  # noqa: BLE001 - untouched: a later run tries it again
-                log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:200]})
-                self.counts["not written"] += 1
-                return
-            proposal = self.choice.restrict(proposal, current, self.filler.catalog())
-        self.filler.apply(document_id, proposal, own_names=self.choice.own_names(self.filler.fill, proposal is not None))
+        try:
+            self.filler.write(document_id, proposal, choice.own_names(self.filler.fill, proposal is not None), choice=choice)
+        except (PaperlessError, PaperlessUnavailable) as exc:
+            # Untouched and without a tag: a later run tries it again.
+            log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:300]})
+            self.counts["not written"] += 1
+            return
         self.counts["filled" if proposal is not None else "unfilled"] += 1
 
 
 def retag(filler: Filler, catalog: Catalog, old: str, new: str) -> int:
     """Replace the tag `old` with `new` on every document that has it; the number of documents."""
+    if old.strip().casefold() == new.strip().casefold():
+        raise ValueError("the two tags are the same")
     old_id = tag_id(catalog, old)
     if old_id is None:
         raise ValueError(f"there is no tag named {old!r}")
     new_id = tag_id(catalog, new)
     if new_id is None:
-        new_id = filler._object(catalog, "tags", new, ())["id"]
+        # Created as named: a tag of a similar name is not the one asked for.
+        new_id = filler.client.create(KINDS["tags"], new.strip())["id"]
     ids = [doc["id"] for doc in filler.client.documents({"tags__id__all": old_id, "truncate_content": "true"})]
     for start in range(0, len(ids), CHUNK):
         filler.client.modify_tags(ids[start : start + CHUNK], add=[new_id], remove=[old_id])

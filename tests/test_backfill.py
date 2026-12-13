@@ -10,6 +10,7 @@ from scanbutler import backfill, fill
 from scanbutler.backfill import Run, Selection, parse_ids
 from scanbutler.config import Settings
 from scanbutler.fill import Filler, RunChoice
+from scanbutler.paperless import PaperlessUnavailable
 
 from .fake_claude import FakeClaude, client
 from .test_fill import ANSWER, TEXT, FillPaperless, _Closing, objects
@@ -96,16 +97,19 @@ def stock():
 
 def make_run(settings, paperless, fake, choice):
     filler = Filler(settings, settings.profile("paperless"), paperless)
-    return Run(filler, client(fake), choice, settings.work_dir / backfill.STATE)
+    return Run(filler, client(fake), choice, backfill.state_path(settings.work_dir, "paperless"))
+
+
+def fill_in(settings, paperless, fake, choice, selection):
+    run = make_run(settings, paperless, fake, choice)
+    return run.run(backfill.select(run.filler, run.filler.catalog(), selection, choice), 0, 60)
 
 
 def test_only_empty_fills_what_is_missing_and_marks_progress(env):
     settings = env()
     paperless, fake = stock(), FakeClaude()
     fake.chat_answer = ANSWER
-    run = make_run(settings, paperless, fake, RunChoice(only_empty=True, progress_tag=PROGRESS))
-
-    counts = run.run(Selection(ids=((1, 10),)), 0, 60)
+    counts = fill_in(settings, paperless, fake, RunChoice(only_empty=True, progress_tag=PROGRESS), Selection(ids=((1, 10),)))
 
     assert counts == {"filled": 2, "unfilled": 1}
     [batch] = fake.batches.values()
@@ -123,10 +127,11 @@ def test_only_empty_fills_what_is_missing_and_marks_progress(env):
     assert patches[2]["document_type"] == 30
     assert patches[3] == {"tags": [unfilled]}
     assert fake.deleted == ["msgbatch_0"]
-    assert not (settings.work_dir / backfill.STATE).exists()
+    assert not backfill.state_path(settings.work_dir, "paperless").exists()
 
     # Another run: done and unfilled documents are left out, nothing is paid for.
-    assert make_run(settings, paperless, fake, RunChoice(only_empty=True, progress_tag=PROGRESS)).run(Selection(ids=((1, 10),)), 0, 60) == {}
+    assert fill_in(settings, paperless, fake, RunChoice(only_empty=True, progress_tag=PROGRESS), Selection(ids=((1, 10),))) == {}
+    assert paperless.listed[-1]["tags__id__none"]
     assert len(fake.batches) == 1
 
 
@@ -135,7 +140,7 @@ def test_overwrite_with_a_field_choice_replaces_only_that_field(env):
     paperless, fake = stock(), FakeClaude()
     fake.chat_answer = ANSWER
 
-    make_run(settings, paperless, fake, RunChoice(fields=frozenset({"title"}), progress_tag=PROGRESS)).run(Selection(ids=((2, 2),)), 0, 60)
+    fill_in(settings, paperless, fake, RunChoice(fields=frozenset({"title"}), progress_tag=PROGRESS), Selection(ids=((2, 2),)))
 
     [(document, fields)] = paperless.patches
     assert document == 2 and fields["title"] == "Stromrechnung März"
@@ -148,12 +153,24 @@ def test_an_unanswered_document_is_left_for_the_next_run(env):
     fake.chat_answer = ANSWER
     fake.errored = {"doc-1"}
 
-    counts = make_run(settings, paperless, fake, RunChoice(progress_tag=PROGRESS)).run(Selection(ids=((1, 2),)), 0, 60)
+    counts = fill_in(settings, paperless, fake, RunChoice(progress_tag=PROGRESS), Selection(ids=((1, 2),)))
 
     assert counts == {"filled": 1, "not answered": 1}
     assert [d for d, _ in paperless.patches] == [2]
     fake.errored = set()
-    assert make_run(settings, paperless, fake, RunChoice(progress_tag=PROGRESS)).run(Selection(ids=((1, 2),)), 0, 60) == {"filled": 1}
+    assert fill_in(settings, paperless, fake, RunChoice(progress_tag=PROGRESS), Selection(ids=((1, 2),))) == {"filled": 1}
+
+
+def test_a_failed_write_is_counted_and_left_untagged(env):
+    settings = env()
+    paperless, fake = stock(), FakeClaude()
+    fake.chat_answer = ANSWER
+    paperless.patch_error = PaperlessUnavailable("HTTP 503")
+
+    counts = fill_in(settings, paperless, fake, RunChoice(progress_tag=PROGRESS), Selection(ids=((1, 2),)))
+
+    assert counts == {"not written": 2}
+    assert paperless.docs[1]["tags"] == [12] and paperless.docs[2]["tags"] == []
 
 
 def test_a_stopped_run_picks_up_its_batch_with_its_own_choice(env):
@@ -162,15 +179,20 @@ def test_a_stopped_run_picks_up_its_batch_with_its_own_choice(env):
     fake.chat_answer = ANSWER
     first = make_run(settings, paperless, fake, RunChoice(fields=frozenset({"title"}), progress_tag=PROGRESS))
     state = first._submit([paperless.document(2)], first.filler.catalog())  # stopped before the results
-    assert json.loads((settings.work_dir / backfill.STATE).read_text())["batch"] == state["batch"]
+    assert json.loads(backfill.state_path(settings.work_dir, "paperless").read_text())["batch"] == state["batch"]
 
-    # Started again with other choices: the batch is finished as it was sent.
-    counts = make_run(settings, paperless, fake, RunChoice(progress_tag="other")).run(Selection(ids=((2, 2),)), 0, 60)
+    # Started again with other choices: the stopped batch is finished as it
+    # was sent, the rest with the new choice.
+    counts = fill_in(settings, paperless, fake, RunChoice(only_empty=True, progress_tag="other"), Selection(ids=((1, 2),)))
 
-    assert counts == {"filled": 1}
-    assert len(fake.batches) == 1
-    assert set(paperless.patches[0][1]) == {"title", "tags"}
-    assert not (settings.work_dir / backfill.STATE).exists()
+    assert counts == {"filled": 2}
+    assert len(fake.batches) == 2
+    patches = dict(paperless.patches)
+    assert set(patches[2]) == {"title", "tags"}
+    assert {"title", "correspondent", "document_type", "tags"} <= set(patches[1]) and "created" not in patches[1]
+    other = next(o["id"] for o in paperless.lists["tags"] if o["name"] == "other")
+    assert other in patches[1]["tags"] and other not in patches[2]["tags"]
+    assert not backfill.state_path(settings.work_dir, "paperless").exists()
 
 
 def test_abandon_cancels_the_batch_and_forgets_it(env):
@@ -181,6 +203,7 @@ def test_abandon_cancels_the_batch_and_forgets_it(env):
 
     assert run.abandon() is True
     assert "POST /messages/batches/msgbatch_0/cancel" in fake.calls
+    assert fake.deleted == ["msgbatch_0"]
     assert run.pending() is None and run.abandon() is False
 
 
@@ -234,6 +257,20 @@ def test_retag_swaps_the_progress_tag(env):
     assert paperless.docs[1]["tags"] == [12, 13] and paperless.docs[2]["tags"] == [13]
     with pytest.raises(ValueError):
         backfill.retag(filler, filler.catalog(), "nichtda", "x")
+    with pytest.raises(ValueError, match="same"):
+        backfill.retag(filler, filler.catalog(), "Strom", "strom")
+
+
+def test_retag_creates_the_new_tag_as_named(env):
+    settings = env()
+    paperless = stock()
+    paperless.lists["tags"] += [{"id": 40, "name": PROGRESS}, {"id": 41, "name": "AI processed"}]
+    paperless.docs[1]["tags"] = [40]
+    filler = Filler(settings, settings.profile("paperless"), paperless)
+
+    backfill.retag(filler, filler.catalog(), PROGRESS, "ai-verarbeitet")
+
+    assert paperless.created == [("tags", "ai-verarbeitet")]
 
 
 # --- the command ------------------------------------------------------------------
@@ -258,6 +295,7 @@ def cli(env, monkeypatch, paperless, fake, *args, **more):
         (["--apply", "--overwrite", "--all", "--fields", "language"], "--fields"),
         (["--apply", "--overwrite", "--created-from", "13.12.2026"], "13.12.2026"),
         (["--dry-run"], "needs documents"),
+        (["--apply", "--overwrite", "--all", "--limit", "0"], "--limit"),
     ],
 )
 def test_the_command_refuses_unclear_runs(env, monkeypatch, capsys, args, message):

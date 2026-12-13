@@ -621,43 +621,55 @@ class Filler:
         """Ids of the tags Scanbutler sets itself (marker, unfilled), created if missing."""
         return [self._object(catalog, "tags", name, share_with)["id"] for name in names if name]
 
-    def apply(
-        self, document_id: int, proposal: Proposal | None, content: str | None = None, own_names: list[str] | None = None
-    ) -> bool:
+    def apply(self, document_id: int, proposal: Proposal | None, content: str | None = None) -> bool:
         """Write the proposal (None: only the unfilled tag) in one PATCH; True if `content` went with it.
 
-        `own_names`: the tags to add instead of the marker (and the unfilled tag).
         Nothing here fails the file: the document exists in Paperless either way.
         """
         try:
-            current = self.client.document(document_id)
-            catalog = self.catalog()
-            share = self._share_with(current)
-            resolved = self.resolve(proposal, catalog, create=True, share_with=share) if proposal else Resolved()
-            if own_names is None:
-                own_names = own_tag_names(self.fill, proposal is not None)
-            own = self._own_tags(catalog, own_names, share)
-            fields = dict(resolved.fields, tags=_union(current.get("tags"), resolved.tag_ids, own))
-            if resolved.custom:
-                values = {item["field"]: item.get("value") for item in current.get("custom_fields") or [] if "field" in item}
-                values.update(resolved.custom)
-                fields["custom_fields"] = [{"field": key, "value": value} for key, value in values.items()]
-            if content is not None:
-                fields["content"] = content
-            try:
-                self.client.update_document(document_id, fields)
-            except PaperlessError as exc:
-                if "custom_fields" not in fields:
-                    raise
-                # One value Paperless won't take must not cost the title and the rest.
-                log.warning("paperless custom fields not accepted", extra={"document": document_id, "error": str(exc)[:300]})
-                del fields["custom_fields"]
-                resolved.custom.clear()
-                self.client.update_document(document_id, fields)
+            self.write(document_id, proposal, own_tag_names(self.fill, proposal is not None), content)
         except (PaperlessError, PaperlessUnavailable) as exc:
             # A 403: the fill user may not change this document (yet).
             log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:300]})
             return self._mark_unfilled(document_id, content)
+        return content is not None
+
+    def write(
+        self,
+        document_id: int,
+        proposal: Proposal | None,
+        own_names: list[str],
+        content: str | None = None,
+        choice: RunChoice | None = None,
+    ) -> None:
+        """One PATCH: the proposal (cut to `choice` for the document as it is now) and the tags `own_names`.
+
+        PaperlessError and PaperlessUnavailable go to the caller.
+        """
+        current = self.client.document(document_id)
+        catalog = self.catalog()
+        if proposal is not None and choice is not None:
+            proposal = choice.restrict(proposal, current, catalog)
+        share = self._share_with(current)
+        resolved = self.resolve(proposal, catalog, create=True, share_with=share) if proposal else Resolved()
+        own = self._own_tags(catalog, own_names, share)
+        fields = dict(resolved.fields, tags=_union(current.get("tags"), resolved.tag_ids, own))
+        if resolved.custom:
+            values = {item["field"]: item.get("value") for item in current.get("custom_fields") or [] if "field" in item}
+            values.update(resolved.custom)
+            fields["custom_fields"] = [{"field": key, "value": value} for key, value in values.items()]
+        if content is not None:
+            fields["content"] = content
+        try:
+            self.client.update_document(document_id, fields)
+        except PaperlessError as exc:
+            if "custom_fields" not in fields:
+                raise
+            # One value Paperless won't take must not cost the title and the rest.
+            log.warning("paperless custom fields not accepted", extra={"document": document_id, "error": str(exc)[:300]})
+            del fields["custom_fields"]
+            resolved.custom.clear()
+            self.client.update_document(document_id, fields)
         log.info(
             "paperless fields filled" if proposal else "paperless document marked unfilled",
             extra={
@@ -669,7 +681,6 @@ class Filler:
                 "new_objects": resolved.created,
             },
         )
-        return content is not None
 
     def _mark_unfilled(self, document_id: int, content: str | None) -> bool:
         """After a failed PATCH: the unfilled tag (and the content) as the input's own user."""
