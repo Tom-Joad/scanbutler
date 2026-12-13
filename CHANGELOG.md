@@ -5,6 +5,14 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Changed
+- The services are defined in `/etc/s6-overlay/user-bundles.d`, where the
+  linuxserver.io base image on Alpine 3.25 reads them. In the old place
+  (`s6-rc.d/user`) the base image skipped its own list of start-up steps
+  and no longer logged `[ls.io-init] done.`
+
 ## [2.4.0] - 2026-12-13
 
 ### Added
@@ -1082,6 +1090,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/scanbutler/compare/v2.4.0...HEAD
 [2.4.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.0...v2.2.1
