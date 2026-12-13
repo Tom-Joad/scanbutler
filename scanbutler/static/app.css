@@ -99,7 +99,8 @@ h2 {
 }
 
 code,
-pre {
+pre,
+.log {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 15px;
 }
@@ -736,4 +737,79 @@ table.usage td:first-child {
   .setting-card-head {
     flex-direction: column;
   }
+}
+
+/* Log page: controls in a row, one line per entry. */
+
+.log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-14) var(--space-22);
+  align-items: flex-end;
+  margin: var(--space-22) 0 0;
+}
+
+.log-controls .field {
+  margin: 0;
+}
+
+.log-search {
+  flex: 1 1 220px;
+}
+
+.log-search input {
+  width: 100%;
+}
+
+.log-buttons {
+  display: flex;
+  gap: var(--space-14);
+}
+
+.log {
+  list-style: none;
+  margin: var(--space-14) 0 0;
+  padding: 0;
+  border-top: var(--stroke-structural) solid var(--border-structural);
+  font-size: 14px;
+}
+
+.log li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-12);
+  padding: var(--space-4) 0;
+  border-bottom: var(--stroke-hairline) solid var(--border-hairline);
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
+.log .log-time,
+.log .log-fields {
+  color: var(--text-muted);
+}
+
+.log .log-level {
+  min-width: 7ch;
+  padding: 0 4px;
+  font-weight: 700;
+}
+
+.log .log-event {
+  color: var(--text-strong);
+}
+
+.log li.is-warning .log-level {
+  color: var(--umber);
+  background: var(--sand);
+}
+
+.log li.is-error .log-level {
+  color: var(--paper-bright);
+  background: var(--ink);
+}
+
+.log li.log-gap {
+  color: var(--text-muted);
+  font-style: italic;
 }

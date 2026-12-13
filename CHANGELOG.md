@@ -24,6 +24,9 @@ layout, a changed webhook payload) only comes with a new major version.
   swaps that tag for another one afterwards.
 - `scanbutler fill --dry-run` takes the same options and shows a sample of
   the selection.
+- The web interface has a log page for the admin: the latest lines since
+  the start, updated every 2 seconds, with a level filter, search, pause and
+  download.
 
 ### Fixed
 - The README's example prices for the Home Assistant cost sensor had Claude

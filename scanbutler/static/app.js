@@ -1,6 +1,6 @@
 "use strict";
 
-// Scanbutler's web interface: the login, status and account pages. Text from
+// Scanbutler's web interface: the login, status, log, settings and account pages. Text from
 // the server goes in with textContent only, never as HTML.
 
 const $ = (selector) => document.querySelector(selector);
@@ -52,13 +52,14 @@ function element(tag, className, text) {
   return node;
 }
 
-// Times as bare local dates and times: 2026-12-12 14:05.
-function when(iso) {
+// Times as bare local dates and times: 2026-12-12 14:05 (with seconds: 14:05:09).
+function when(iso, seconds = false) {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}${seconds ? `:${pad(d.getSeconds())}` : ""}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
 }
 
 // ---- Passkeys ------------------------------------------------------------
@@ -770,6 +771,147 @@ function waitForRestart(oldBoot) {
   setTimeout(poll, 1500);
 }
 
-const pages = { login: loginPage, status: statusPage, account: accountPage, settings: loadSettings };
+// ---- Log -----------------------------------------------------------------
+
+const LEVELS = { DEBUG: 10, INFO: 20, WARNING: 30, ERROR: 40, CRITICAL: 50 };
+const LOG_KEPT = 2000;
+
+function logEntry(seq, text) {
+  let line;
+  try {
+    line = JSON.parse(text);
+  } catch {
+    line = null;
+  }
+  if (line === null || typeof line !== "object" || Array.isArray(line)) line = { event: text };
+  const { ts, level, event, ...fields } = line;
+  const rest = Object.entries(fields)
+    .map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
+    .join(" ");
+  const time = when(ts, true);
+  const shown = { seq, time, level: String(level ?? ""), rank: LEVELS[level] || 0, event: String(event ?? ""), rest };
+  // Searched as the page shows it.
+  shown.text = `${time} ${shown.level} ${shown.event} ${rest}`.toLowerCase();
+  return shown;
+}
+
+// Where lines were dropped between two loads; shown whatever the filter.
+const LOG_GAP = { gap: true, text: "" };
+
+function renderLogEntry(entry) {
+  if (entry.gap) return element("li", "log-gap", "Lines are missing here: the page keeps the last 2,000.");
+  const item = element("li", entry.rank >= 40 ? "is-error" : entry.rank >= 30 ? "is-warning" : "");
+  item.dataset.seq = entry.seq;
+  item.append(element("span", "log-time", entry.time), element("span", "log-level", entry.level));
+  item.append(element("span", "log-event", entry.event));
+  if (entry.rest) item.append(element("span", "log-fields", entry.rest));
+  return item;
+}
+
+async function downloadLog() {
+  try {
+    const response = await fetch("/api/log/download", { credentials: "same-origin" });
+    if (response.status === 401) {
+      location.assign("/login");
+      return;
+    }
+    if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+    const name = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "");
+    const link = element("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = name ? name[1] : "scanbutler.log";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (err) {
+    say($("#log-message"), `The log could not be downloaded: ${err.message}`);
+  }
+}
+
+function logPage() {
+  const list = $("#log-lines");
+  const level = $("#log-level");
+  const search = $("#log-search");
+  const pause = $("#log-pause");
+  let entries = [];
+  let boot = null;
+  let last = 0;
+  let paused = false;
+  let loading = false;
+
+  const matches = (entry) => {
+    const words = search.value.trim().toLowerCase();
+    return entry.gap || (entry.rank >= Number(level.value) && (!words || entry.text.includes(words)));
+  };
+  const count = () => {
+    const shown = entries.filter((e) => !e.gap && matches(e)).length;
+    const total = entries.filter((e) => !e.gap).length;
+    $("#log-empty").hidden = shown > 0;
+    $("#log-count").textContent = `${shown} of ${total} lines${paused ? " · paused" : " · every 2 seconds"}`;
+  };
+  const atBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+  // The whole list, after a filter change or a restart.
+  const draw = () => {
+    list.replaceChildren(...entries.filter(matches).map(renderLogEntry));
+    count();
+  };
+  // New lines only, so a selection in the older ones stays.
+  const add = (fresh) => {
+    const follow = atBottom();
+    list.append(...fresh.filter(matches).map(renderLogEntry));
+    while (list.children.length > LOG_KEPT + 1) list.firstElementChild.remove();
+    count();
+    if (follow && !paused) window.scrollTo(0, document.body.scrollHeight);
+  };
+
+  const load = async () => {
+    if (paused || document.hidden || loading) return;
+    loading = true;
+    try {
+      const data = await api("GET", `/api/log?since=${boot === null ? 0 : last}`);
+      say($("#log-message"), "");
+      if (boot !== null && data.boot !== boot) {
+        // Scanbutler started again, and its numbering with it: the next load starts over.
+        boot = null;
+        entries = [];
+        draw();
+        return;
+      }
+      boot = data.boot;
+      const fresh = data.lines.map((l) => logEntry(l.seq, l.line));
+      if (data.gap) fresh.unshift(LOG_GAP);
+      if (fresh.length) {
+        entries = entries.concat(fresh).slice(-LOG_KEPT);
+        last = data.last;
+        add(fresh);
+      } else {
+        count();
+      }
+    } catch (err) {
+      say($("#log-message"), `The log could not be loaded: ${err.message}`);
+    } finally {
+      loading = false;
+    }
+  };
+
+  let typing;
+  level.addEventListener("change", draw);
+  search.addEventListener("input", () => {
+    clearTimeout(typing);
+    typing = setTimeout(draw, 150);
+  });
+  pause.addEventListener("click", () => {
+    paused = !paused;
+    pause.textContent = paused ? "Resume" : "Pause";
+    pause.setAttribute("aria-pressed", String(paused));
+    count();
+    if (!paused) load();
+  });
+  $("#log-download").addEventListener("click", downloadLog);
+  load();
+  setInterval(load, 2000);
+  document.addEventListener("visibilitychange", load);
+}
+
+const pages = { login: loginPage, status: statusPage, account: accountPage, settings: loadSettings, log: logPage };
 const start = pages[document.body.dataset.page];
 if (start) start();

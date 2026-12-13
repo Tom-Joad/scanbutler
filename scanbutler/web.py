@@ -1,4 +1,4 @@
-"""The web interface: login (password and passkeys), status page, account.
+"""The web interface: login (password and passkeys), status, log, settings, account.
 
 It runs on the HTTP API's server and port (api.py). Every page and every
 JSON route needs a login, except the login page itself, /health and
@@ -27,12 +27,12 @@ from pathlib import Path
 from string import Template
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import __version__, keycheck, passkeys, settings_file
+from . import __version__, keycheck, logging_setup, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
 from .config import ConfigError, Profile, Settings
 from .notify import COUNTS, QueueReporter
@@ -66,8 +66,13 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 
-# The navigation: (page id, address, label).
-NAV = (("status", "/", "Status"), ("settings", "/settings", "Settings"), ("account", "/account", "Account"))
+# The navigation: (page id, address, label, admin only).
+NAV = (
+    ("status", "/", "Status", False),
+    ("log", "/log", "Log", True),
+    ("settings", "/settings", "Settings", False),
+    ("account", "/account", "Account", False),
+)
 
 
 # ---- what the pages show -------------------------------------------------
@@ -208,6 +213,7 @@ class Page:
     id: str
     title: str
     template: str
+    admin_only: bool = False
 
 
 @functools.cache
@@ -220,7 +226,11 @@ def render(page: Page, signed_in: User | None, **values: str) -> str:
     nav = ""
     if signed_in is not None:
         current = ' aria-current="page"'
-        links = "".join(f'<a href="{href}"{current if pid == page.id else ""}>{label}</a>' for pid, href, label in NAV)
+        links = "".join(
+            f'<a href="{href}"{current if pid == page.id else ""}>{label}</a>'
+            for pid, href, label, admin_only in NAV
+            if signed_in.admin or not admin_only
+        )
         nav = f'<nav aria-label="Main">{links}</nav>'
     body = _template(page.template).substitute(
         {key: html.escape(value) for key, value in {"version": __version__, **values}.items()}
@@ -238,6 +248,7 @@ LOGIN = Page("login", "Log in · Scanbutler", "login.html")
 STATUS = Page("status", "Status · Scanbutler", "status.html")
 SETTINGS = Page("settings", "Settings · Scanbutler", "settings.html")
 ACCOUNT = Page("account", "Account · Scanbutler", "account.html")
+LOG = Page("log", "Log · Scanbutler", "log.html", admin_only=True)
 
 
 class WebUI:
@@ -468,6 +479,8 @@ class WebUI:
             user = self.session(request, probe)
             if user is None:
                 return RedirectResponse("/login", status_code=303)
+            if page.admin_only and not user.admin:
+                return RedirectResponse("/", status_code=303)
             response = HTMLResponse(render(page, user, user=user.name, **values))
             for cookie in probe.headers.getlist("set-cookie"):  # an extended session
                 response.headers.append("set-cookie", cookie)
@@ -484,6 +497,10 @@ class WebUI:
         @router.get("/account", response_class=HTMLResponse)
         def account_page(request: Request):
             return page_for(request, ACCOUNT)
+
+        @router.get("/log", response_class=HTMLResponse)
+        def log_page(request: Request):
+            return page_for(request, LOG)
 
         @router.get("/login", response_class=HTMLResponse)
         def login_page(request: Request):
@@ -555,6 +572,28 @@ class WebUI:
         @router.get("/api/status/details")
         def status_details(user: CurrentUser) -> dict:
             return self.details()
+
+        def admin(user: CurrentUser) -> User:
+            # The log names files and documents: only the admin reads it.
+            if not user.admin:
+                raise HTTPException(403, "only the admin (the first user) reads the log")
+            return user
+
+        Admin = Annotated[User, Depends(admin)]
+
+        @router.get("/api/log")
+        def log_lines(_: Admin, since: Annotated[int, Query(ge=0)] = 0) -> dict:
+            lines, last, gap = logging_setup.BUFFER.since(since)
+            return {"boot": logging_setup.BUFFER.boot, "lines": [{"seq": seq, "line": line} for seq, line in lines], "last": last, "gap": gap}
+
+        @router.get("/api/log/download")
+        def log_download(_: Admin) -> Response:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            return Response(
+                logging_setup.BUFFER.text(),
+                media_type="application/x-ndjson",
+                headers={"Content-Disposition": f'attachment; filename="scanbutler-{stamp}.log"'},
+            )
 
         @router.get("/api/settings")
         def settings_view(user: CurrentUser) -> dict:

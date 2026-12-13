@@ -1423,6 +1423,13 @@ failed files with the start of their error note. The page updates itself
 every 10 seconds. A [settings page](#settings-page) changes most settings.
 Every page needs a login. `WEB_UI_ENABLED=false` turns it off.
 
+**Log.** The admin (the first user) also gets a log page: the last 2,000
+lines since the container started, newest at the bottom, every 2 seconds.
+Filter by level, search, pause, or download the lines as a file. The
+container log keeps everything; the page shows nothing from before a
+restart, and nothing from commands run with `docker exec`. Other users
+don't see it: the log names files and documents.
+
 **Updating from 2.2.** The HTTP server now runs while the web interface is
 on, so the container listens on `API_PORT` (8080) also without
 `API_ENABLED`; the API's routes still need `API_ENABLED=true`. A container

@@ -1,0 +1,28 @@
+<section>
+  <p class="eyebrow">Scanbutler · $version</p>
+  <h1>Log</h1>
+  <p class="hint">The last 2,000 lines since the container started, newest at the bottom. The container log keeps everything. Only the admin sees this page: the log names files and documents.</p>
+  <div class="log-controls">
+    <label class="field">
+      <span class="label">Level</span>
+      <select id="log-level">
+        <option value="0">All</option>
+        <option value="20" selected>Info and above</option>
+        <option value="30">Warnings and errors</option>
+        <option value="40">Errors</option>
+      </select>
+    </label>
+    <label class="field log-search">
+      <span class="label">Search</span>
+      <input id="log-search" type="search" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="log-buttons">
+      <button class="btn btn--outline" id="log-pause" type="button" aria-pressed="false">Pause</button>
+      <button class="btn btn--outline" id="log-download" type="button">Download</button>
+    </div>
+  </div>
+  <p class="message" id="log-message" role="alert" hidden></p>
+  <p class="meta" id="log-count"></p>
+  <ol class="log" id="log-lines" aria-live="off"></ol>
+  <p class="hint" id="log-empty" hidden>No lines match.</p>
+</section>
