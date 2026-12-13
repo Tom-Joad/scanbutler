@@ -128,12 +128,13 @@ def _message_text(message: dict[str, Any]) -> str:
 
 
 def _hour_cache(params: dict[str, Any]) -> dict[str, Any]:
-    """The request with its cached blocks kept for an hour instead of five minutes."""
-    system = [
-        dict(block, cache_control=dict(block["cache_control"], ttl="1h")) if "cache_control" in block else block
-        for block in params.get("system") or []
-    ]
-    return dict(params, system=system) if system else params
+    """The request with its instructions cached for an hour instead of five minutes.
+
+    Rewritten here because the same params serve direct calls; `system` is the
+    list of blocks `ClaudeClient._params` builds.
+    """
+    hour = {"type": "ephemeral", "ttl": "1h"}
+    return dict(params, system=[dict(block, cache_control=hour) for block in params["system"]])
 
 
 def message_json(message: dict[str, Any], what: str) -> dict[str, Any]:
