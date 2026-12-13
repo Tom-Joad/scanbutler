@@ -175,7 +175,6 @@ def _fill_choices(args: argparse.Namespace, settings: Settings) -> tuple[backfil
         fields = frozenset(name.strip() for name in args.fields.split(",") if name.strip())
         if not fields or not fields <= set(settings.paperless_fill.fields):
             raise ValueError(f"--fields takes fields of PAPERLESS_FILL: {', '.join(settings.paperless_fill.fields)}")
-    writes = args.apply or args.abandon
     if args.ids and not args.dry_run:
         raise ValueError("plain ids are for --dry-run; --apply takes --ids")
     if args.apply:
@@ -189,8 +188,8 @@ def _fill_choices(args: argparse.Namespace, settings: Settings) -> tuple[backfil
         raise ValueError("--progress-tag can't be empty")
     # A selection previews what --apply would do: done documents are left out
     # and get the progress tag; plain ids compare with the marker as before.
-    preview = writes or not selection.empty
-    return selection, fill.RunChoice(fields=fields, only_empty=args.only_empty, progress_tag=args.progress_tag.strip() if preview else "")
+    progress_tag = args.progress_tag.strip() if args.apply or args.abandon or not selection.empty else ""
+    return selection, fill.RunChoice(fields=fields, only_empty=args.only_empty, progress_tag=progress_tag)
 
 
 def _fill_dry_run(args: argparse.Namespace, filler: fill.Filler, chat, selection: backfill.Selection, choice: fill.RunChoice) -> int:
@@ -198,7 +197,7 @@ def _fill_dry_run(args: argparse.Namespace, filler: fill.Filler, chat, selection
     if not selection.empty:
         # A sample: the first documents of the selection, DRY_RUN_SAMPLE unless --limit says otherwise.
         sample = dataclasses.replace(selection, limit=selection.limit or DRY_RUN_SAMPLE)
-        ids += [doc["id"] for doc in backfill.select(filler, filler.catalog(), sample, choice) if doc["id"] not in ids]
+        ids = list(dict.fromkeys([*ids, *(doc["id"] for doc in backfill.select(filler, filler.catalog(), sample, choice))]))
     results = []
     for result in fill.dry_run(filler, ids, chat, choice):
         print(json.dumps(result, ensure_ascii=False), flush=True)

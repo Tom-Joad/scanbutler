@@ -21,9 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from .claude import ClaudeClient, Unusable, message_json
-from .fill import KINDS, Catalog, Filler, RunChoice, build_request
+from .fileio import write_json
+from .fill import KINDS, Catalog, Filler, RunChoice, build_request, content_page
 from .metadata import document_text
-from .ocr import Page
 from .paperless import PaperlessError, PaperlessUnavailable
 
 log = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ def tag_id(catalog: Catalog, name: str) -> int | None:
     return next((o["id"] for o in catalog.objects.get("tags", []) if str(o.get("name", "")).casefold() == wanted), None)
 
 
-def select(filler: Filler, catalog: Catalog, selection: Selection, choice: RunChoice, leave_out: set[int] = frozenset()) -> list[dict]:
+def select(filler: Filler, catalog: Catalog, selection: Selection, choice: RunChoice) -> list[dict]:
     """The documents of the selection this run hasn't done yet, oldest id first.
 
     Documents with the progress tag are done; those with the unfilled tag
@@ -117,20 +117,17 @@ def select(filler: Filler, catalog: Catalog, selection: Selection, choice: RunCh
     documents = [
         doc
         for doc in filler.client.documents(params)
-        if doc.get("id") not in leave_out and selection.matches(doc) and not skip.intersection(doc.get("tags") or [])
+        if selection.matches(doc) and not skip.intersection(doc.get("tags") or [])
     ]
     return documents[: selection.limit] if selection.limit else documents
 
-
-def _page(document: dict) -> Page:
-    return Page(index=0, markdown=str(document.get("content") or ""), header="", footer="", has_images=False)
 
 
 def estimate(filler: Filler, catalog: Catalog, documents: list[dict], model: str) -> dict[str, Any]:
     """Rough tokens and cost of filling `documents` as batches, before anything is sent."""
     system, _ = build_request(filler.fill, catalog)
     system_tokens = math.ceil(len(system) / CHARS_PER_TOKEN)
-    text_tokens = sum(math.ceil(len(document_text([_page(d)], filler.settings.metadata_max_chars)) / CHARS_PER_TOKEN) for d in documents)
+    text_tokens = sum(math.ceil(len(document_text([content_page(d)], filler.settings.metadata_max_chars)) / CHARS_PER_TOKEN) for d in documents)
     chunks = math.ceil(len(documents) / CHUNK)
     out: dict[str, Any] = {
         "documents": len(documents),
@@ -177,12 +174,14 @@ class Run:
             return json.loads(self.state_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
+        except (OSError, ValueError) as exc:
+            # Its documents were never written: the next selection takes them again.
+            log.warning("fill batch state unreadable, ignored", extra={"error": str(exc)[:200]})
+            return None
 
     def _save(self, state: dict) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_path.with_name(self.state_path.name + ".tmp")
-        tmp.write_text(json.dumps(state), encoding="utf-8")
-        tmp.replace(self.state_path)
+        write_json(self.state_path, state)
 
     def abandon(self) -> bool:
         """Cancel the batch a stopped run left and forget it; True if there was one."""
@@ -219,7 +218,7 @@ class Run:
     def _submit(self, documents: list[dict], catalog: Catalog) -> dict | None:
         lines = []
         for document in documents:
-            request, reason = self.filler.prepare([_page(document)], catalog)
+            request, reason = self.filler.prepare([content_page(document)], catalog)
             if request is None:
                 self._write(document["id"], None, reason, self.choice)
                 continue
@@ -267,7 +266,7 @@ class Run:
         if proposal is None:
             log.info("paperless fields left unfilled", extra={"document": document_id, "reason": reason})
         try:
-            self.filler.write(document_id, proposal, choice.own_names(self.filler.fill, proposal is not None), choice=choice)
+            self.filler.write(document_id, proposal, choice=choice)
         except (PaperlessError, PaperlessUnavailable) as exc:
             # Untouched and without a tag: a later run tries it again.
             log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:300]})

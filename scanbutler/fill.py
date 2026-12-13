@@ -627,28 +627,23 @@ class Filler:
         Nothing here fails the file: the document exists in Paperless either way.
         """
         try:
-            self.write(document_id, proposal, own_tag_names(self.fill, proposal is not None), content)
+            self.write(document_id, proposal, content)
         except (PaperlessError, PaperlessUnavailable) as exc:
             # A 403: the fill user may not change this document (yet).
             log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:300]})
             return self._mark_unfilled(document_id, content)
         return content is not None
 
-    def write(
-        self,
-        document_id: int,
-        proposal: Proposal | None,
-        own_names: list[str],
-        content: str | None = None,
-        choice: RunChoice | None = None,
-    ) -> None:
-        """One PATCH: the proposal (cut to `choice` for the document as it is now) and the tags `own_names`.
+    def write(self, document_id: int, proposal: Proposal | None, content: str | None = None, choice: RunChoice | None = None) -> None:
+        """One PATCH: the proposal, cut to `choice` for the document as it is now, and the choice's own tags.
 
         PaperlessError and PaperlessUnavailable go to the caller.
         """
+        choice = choice or RunChoice()
         current = self.client.document(document_id)
         catalog = self.catalog()
-        if proposal is not None and choice is not None:
+        own_names = choice.own_names(self.fill, proposal is not None)
+        if proposal is not None:
             proposal = choice.restrict(proposal, current, catalog)
         share = self._share_with(current)
         resolved = self.resolve(proposal, catalog, create=True, share_with=share) if proposal else Resolved()
@@ -772,6 +767,11 @@ def _union(current: Any, chosen: list[int], own: list[int]) -> list[int]:
 # --- Dry run ---------------------------------------------------------------------
 
 
+def content_page(document: dict) -> Page:
+    """A Paperless document's content as the one page the model reads."""
+    return Page(index=0, markdown=str(document.get("content") or ""), header="", footer="", has_images=False)
+
+
 def dry_run(filler: Filler, document_ids: list[int], chat, choice: RunChoice | None = None) -> Iterator[dict]:
     """Current and proposed values of existing documents, one by one; writes nothing to Paperless."""
     choice = choice or RunChoice()
@@ -783,8 +783,7 @@ def dry_run(filler: Filler, document_ids: list[int], chat, choice: RunChoice | N
             # Such as a 404 or 403: no such document, or the token may not see it.
             yield {"document": document_id, "error": str(exc)[:300]}
             continue
-        page = Page(index=0, markdown=str(current.get("content") or ""), header="", footer="", has_images=False)
-        proposal, reason = filler.analyse([page], chat, catalog)
+        proposal, reason = filler.analyse([content_page(current)], chat, catalog)
         entry: dict[str, Any] = {"document": document_id, "current": _current(current, catalog), "proposed": None}
         if proposal is None:
             entry["unfilled"] = reason
