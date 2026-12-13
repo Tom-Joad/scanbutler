@@ -210,7 +210,8 @@ def test_the_closest_spelling_wins():
         ("Example Lab", "Examplelab"),
         ("Musterschule", "Mussterschule Beispielort"),
         ("Muster & Beispiel", "Muster S. & Beispiel S. GbR"),
-        ("Example Online", "Exmaple"),
+        ("Beispielwerk Online", "Biespielwerk Online"),
+        ("Exampleton", "Exampelton"),
     ],
 )
 def test_correspondents_are_found_loosely(existing, proposed):
@@ -227,6 +228,9 @@ def test_correspondents_are_found_loosely(existing, proposed):
         ("Example Online", "Online Example Shop"),
         ("Stadtwerke Nordstadt", "Stadtwerke Suedstadt"),
         ("Bach", "Buch"),
+        ("Müller", "Möller"),
+        ("Schmidt", "Schmitt"),
+        ("Example Online", "Exmaple"),
     ],
 )
 def test_loose_matching_keeps_different_correspondents_apart(existing, proposed):
@@ -247,18 +251,24 @@ def test_a_name_that_fits_two_correspondents_is_ambiguous():
 
 def test_the_match_field_names_other_spellings():
     brand = {"id": 1, "name": "Example", "match": '"Example Bank", Example Leasing, EXL', "matching_algorithm": 1}
-    other = {"id": 2, "name": "Other", "match": "^Exa.*", "matching_algorithm": fill.MATCH_REGEX}
-    index = NameIndex([brand, other], "correspondent")
+    other = {"id": 2, "name": "Other", "match": "^Exa.*", "matching_algorithm": 4}
+    auto = {"id": 3, "name": "Third", "match": "Old Name", "matching_algorithm": 6}
+    index = NameIndex([brand, other, auto], "correspondent")
     for name in ("Example Bank", "Example Leasing GmbH", "EXL", "exl ag"):
         assert index.find(name) == brand
     # A regular expression is no list of names.
     assert index.find("^Exa.*") is None
+    # Under auto Paperless ignores the text, and so does the fill.
+    assert index.find("Old Name") is None
     assert fill.match_names(brand) == ["Example Bank", "Example Leasing", "EXL"]
 
 
 def test_the_match_field_comes_before_leading_words():
     index = NameIndex(
-        [{"id": 1, "name": "Example Leasing Service"}, {"id": 2, "name": "Example", "match": "Example Leasing"}],
+        [
+            {"id": 1, "name": "Example Leasing Service"},
+            {"id": 2, "name": "Example", "match": '"Example Leasing"', "matching_algorithm": 1},
+        ],
         "correspondent",
     )
     assert index.find("Example Leasing")["id"] == 2

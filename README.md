@@ -1226,16 +1226,21 @@ don't turn into new entries:
 - by a name in the correspondent's Paperless match field: put
   `"Example Bank" "Example Leasing"` into the match field of `Example`, and
   both go to `Example`. Quoted phrases and comma-separated names count; a
-  regular expression doesn't. Quote names of several words: with the
+  regular expression doesn't, and nor does any text under the algorithms
+  *None* and *Auto*. Quote names of several words: with the
   matching algorithm *Any*, Paperless then uses the same phrases for its own
   matching, where an unquoted `Example Leasing` would match every document
   with the word `Leasing`.
 - by leading words: `Example` is `Example Online`, and `Example Bank` is
   `Example` when there is no `Example Bank`. The shorter name needs at least
-  five letters, so `Auto` doesn't take `Auto Example`.
+  five letters, so `Auto` doesn't take `Auto Example`. A short existing
+  name takes every longer one that starts with it: a correspondent `Thomas`
+  would also get `Thomas Example GmbH`, so give such entries their full
+  name.
 - written together or apart: `AutoExample` is `Auto Example`.
-- with a one-letter slip in a word of six letters or more: `Exmaple Online`
-  is `Example Online`.
+- with a one-letter slip in a word of eight letters or more:
+  `Exampelton` is `Exampleton`. Shorter words stay apart, so `Möller` is not
+  `Müller`.
 
 A name that fits two correspondents this loosely, such as `Stadtwerke` next
 to `Stadtwerke Nord` and `Stadtwerke Süd`, is left out rather than guessed.

@@ -81,11 +81,13 @@ _SEPARATORS = re.compile(r"[\W_]+")
 _UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue"})
 # Loose correspondent matching: the shorter name needs this many letters to
 # lead a longer one ("Example" leads "Example Online", "Auto" doesn't lead
-# "Auto Example"), and a word this long with a one-letter slip is the same.
+# "Auto Example"), and a word this long with a one-letter slip is the same:
+# long enough that "Müller" and "Möller" or "Schmidt" and "Schmitt" stay apart.
 _MIN_LEADING = 5
-_MIN_SLIP = 6
-# Paperless matching_algorithm of a regular expression.
-MATCH_REGEX = 4
+_MIN_SLIP = 8
+# Paperless matching algorithms whose match text is words or phrases:
+# any, all, exact, fuzzy. Not none, regular expression or auto.
+MATCH_NAMES = (1, 2, 3, 5)
 
 
 def _singular(word: str) -> str:
@@ -166,10 +168,11 @@ class NameIndex:
 def match_names(obj: dict) -> list[str]:
     """The names in a correspondent's Paperless match field: quoted phrases and comma-separated parts.
 
-    A regular expression is no list of names and gives none.
+    Only for algorithms that match words: a regular expression is no list of
+    names, and Paperless ignores the text under auto and none.
     """
     text = obj.get("match")
-    if not isinstance(text, str) or obj.get("matching_algorithm") == MATCH_REGEX:
+    if not isinstance(text, str) or obj.get("matching_algorithm") not in MATCH_NAMES:
         return []
     phrases = re.findall(r'"([^"]+)"', text)
     rest = re.sub(r'"[^"]*"', ",", text)
