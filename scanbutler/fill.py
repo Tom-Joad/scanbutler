@@ -620,8 +620,7 @@ class Filler:
             catalog = self.catalog()
             share = self._share_with(current)
             resolved = self.resolve(proposal, catalog, create=True, share_with=share) if proposal else Resolved()
-            own_names = [self.fill.marker_tag] if proposal else [self.fill.marker_tag, self.fill.unfilled_tag]
-            own = self._own_tags(catalog, own_names, share)
+            own = self._own_tags(catalog, own_tag_names(self.fill, proposal is not None), share)
             fields = dict(resolved.fields, tags=_union(current.get("tags"), resolved.tag_ids, own))
             if resolved.custom:
                 values = {item["field"]: item.get("value") for item in current.get("custom_fields") or [] if "field" in item}
@@ -677,6 +676,11 @@ class Filler:
         return content is not None
 
 
+def own_tag_names(fill: PaperlessFill, filled: bool) -> list[str]:
+    """The tags Scanbutler adds itself: the marker, and the unfilled tag when nothing was filled."""
+    return [fill.marker_tag] if filled else [fill.marker_tag, fill.unfilled_tag]
+
+
 def _union(current: Any, chosen: list[int], own: list[int]) -> list[int]:
     """The document's tags (PAPERLESS_TAGS, workflow tags) plus the chosen ones and Scanbutler's own."""
     tags = [t for t in current if isinstance(t, int)] if isinstance(current, list) else []
@@ -704,6 +708,7 @@ def dry_run(filler: Filler, document_ids: list[int], chat) -> Iterator[dict]:
         else:
             resolved = filler.resolve(proposal, catalog, create=False)
             entry["proposed"] = _proposed(resolved, proposal, catalog, filler.fill)
+        entry["result"] = _result(entry["current"], entry["proposed"], catalog, filler.fill)
         yield entry
 
 
@@ -717,6 +722,24 @@ def _current(document: dict, catalog: Catalog) -> dict:
         "document_type": catalog.name_of("document_type", document.get("document_type")),
         "custom_fields": {custom_names.get(i.get("field"), i.get("field")): i.get("value") for i in document.get("custom_fields") or []},
     }
+
+
+def _result(current: dict, proposed: dict | None, catalog: Catalog, fill: PaperlessFill) -> dict:
+    """The document as `apply` would leave it: the proposal over the current values, tags added to."""
+    filled, proposed = proposed is not None, proposed or {}
+    out = dict(current, custom_fields={**current["custom_fields"], **proposed.get("custom_fields", {})})
+    for field_name in ("title", "created", "correspondent", "document_type"):
+        if proposed.get(field_name) is not None:
+            out[field_name] = proposed[field_name]
+    own = [_named(catalog, "tags", name) for name in own_tag_names(fill, filled) if name]
+    out["tags"] = list(dict.fromkeys([*current["tags"], *proposed.get("tags", []), *own]))
+    return out
+
+
+def _named(catalog: Catalog, field_name: str, name: str) -> str:
+    """The name of an existing object as Paperless spells it, or the name marked as new."""
+    obj = catalog.indexes[field_name].find(name)
+    return obj["name"] if obj is not None else f"{name} (new)"
 
 
 def _proposed(resolved: Resolved, proposal: Proposal, catalog: Catalog, fill: PaperlessFill) -> dict:

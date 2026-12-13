@@ -20,6 +20,7 @@ from scanbutler.watcher import InboxWatcher
 
 from .conftest import FakeBackend, make_pdf
 from .test_paperless import FakePaperless, client_with
+from .test_text_layer import sign
 
 TEXT = "Stadtwerke Beispielstadt Stromrechnung März 2026 Betrag 84,20 EUR"
 ANSWER = {
@@ -283,6 +284,24 @@ def test_fields_are_filled_after_the_upload_in_one_patch(env, caplog):
     # Ids and counts in the log, never names or titles.
     logged = " ".join(json.dumps(r.__dict__, default=str) for r in caplog.records)
     assert "Stadtwerke" not in logged and "Stromrechnung" not in logged
+
+
+def test_a_signed_pdf_stays_unchanged_and_is_filled(env):
+    # The fields go in through the API: the file, and its signature, stay as they are.
+    settings = env(PAPERLESS_FILL_MARKER_TAG="ai-processed", OCRMYPDF_ENABLED="true", BLANK_MAX_INK_PERCENT="0.2")
+    client = owner_paperless()
+    profile = settings.profile("paperless")
+    profile.inbox.mkdir(parents=True, exist_ok=True)
+    make_pdf(profile.inbox / "a.pdf", 1)
+    sign(profile.inbox / "a.pdf")
+    original = (profile.inbox / "a.pdf").read_bytes()
+
+    InboxWatcher(settings, profile, FillBackend([TEXT]), threading.Event(), paperless=client).poll_once()
+
+    assert client.bodies == [original]
+    [(document, fields)] = client.patches
+    assert document == 42 and fields["title"] == "Stromrechnung März"
+    assert fields["tags"] == [3, 7, 10, 11, 13]
 
 
 def test_the_request_frames_the_users_prompt(env, tmp_path):
@@ -587,7 +606,7 @@ def test_custom_fields_are_filled_and_others_kept(env, caplog):
 
 
 def test_dry_run_prints_current_and_proposed_and_writes_nothing(env, monkeypatch, capsys):
-    env(PAPERLESS_FILL_TOKEN="fill-token")
+    env(PAPERLESS_FILL_TOKEN="fill-token", PAPERLESS_FILL_MARKER_TAG="AI-Processed")
     client = owner_paperless(document={"title": "scan", "content": TEXT, "tags": [11], "correspondent": 21, "created": "2026-01-01"})
     monkeypatch.setattr(fill, "make_client", lambda url, token: client)
     input_client = FillPaperless()
@@ -608,6 +627,16 @@ def test_dry_run_prints_current_and_proposed_and_writes_nothing(env, monkeypatch
     assert first["proposed"]["correspondent"] == "Ganz Neu AG (new)"
     assert first["proposed"]["tags"] == ["Strom"]
     assert first["proposed"]["left_out"] == {"tags": ["Unbekannt"]}
+    # What the document would look like: the proposal over what it has, tags only added to.
+    assert first["result"] == {
+        "title": "Stromrechnung März",
+        "created": "2026-03-04",
+        "tags": ["Strom", "ai-processed"],
+        "correspondent": "Ganz Neu AG (new)",
+        "document_type": "Rechnung",
+        "custom_fields": {},
+    }
+    assert first["current"]["title"] == "scan"
     assert not client.patches and not client.created and not client.uploads
     assert not input_client.patches
     assert client.closed and input_client.closed and not fill._FILL_CLIENTS
@@ -615,6 +644,23 @@ def test_dry_run_prints_current_and_proposed_and_writes_nothing(env, monkeypatch
     summary = [json.loads(line) for line in err.splitlines() if "dry run" in line]
     assert summary and summary[0]["documents"] == 2
     assert "Stromrechnung" not in err and "Ganz Neu" not in err
+
+
+def test_dry_run_result_without_a_proposal_shows_the_unfilled_tag(env, monkeypatch, capsys):
+    env(PAPERLESS_FILL_TOKEN="fill-token", PAPERLESS_FILL_MARKER_TAG="ai-processed")
+    client = owner_paperless(document={"title": "scan", "content": "kurz", "tags": [12], "created": "2026-01-01"})
+    monkeypatch.setattr(fill, "make_client", lambda url, token: client)
+    monkeypatch.setattr("scanbutler.__main__.client_for", lambda target: FillPaperless())
+    monkeypatch.setattr("scanbutler.__main__.keycheck.clients", lambda settings: _Closing(FillBackend([])))
+
+    from scanbutler.__main__ import main
+
+    assert main(["fill", "--dry-run", "5"]) == 0
+    line = json.loads(capsys.readouterr().out)
+    assert line["unfilled"] == "too little text" and line["proposed"] is None
+    assert line["result"]["title"] == "scan" and line["result"]["created"] == "2026-01-01"
+    assert line["result"]["tags"] == ["Versicherung", "ai-processed", "scanbutler-unfilled (new)"]
+    assert not client.patches and not client.created
 
 
 def test_dry_run_needs_fill_switched_on(settings, monkeypatch, capsys):

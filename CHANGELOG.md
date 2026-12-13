@@ -5,6 +5,13 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Added
+- `scanbutler fill --dry-run` shows each document as it would be after
+  filling (`result`): the proposal over the current values, the current tags
+  plus the proposed ones and the marker tag.
+
 ## [2.3.0] - 2026-12-12
 
 ### Added
@@ -1055,6 +1062,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[Unreleased]: https://github.com/Tom-Joad/scanbutler/compare/v2.3.0...HEAD
 [2.3.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.1.3...v2.2.0
