@@ -87,7 +87,7 @@ _MIN_LEADING = 5
 _MIN_SLIP = 8
 # Paperless matching algorithms whose match text is words or phrases:
 # any, all, exact, fuzzy. Not none, regular expression or auto.
-MATCH_NAMES = (1, 2, 3, 5)
+_MATCH_NAMES = (1, 2, 3, 5)
 
 
 def _singular(word: str) -> str:
@@ -104,16 +104,24 @@ def name_keys(name: str, field_name: str) -> tuple[str, str, str]:
     legal forms and articles, for tags and types the plural of the last word.
     """
     plain = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
-    # casefold() already turned ß into ss.
-    folded = unicodedata.normalize("NFD", plain.translate(_UMLAUTS))
-    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
-    # Dots go without a gap: "e.V." is "ev", "Co.KG" one word.
-    words = [word for word in _SEPARATORS.split(folded.replace(".", "")) if word]
+    folded = _fold(plain)
+    words = _words(folded)
     if field_name == "correspondent":
         words = [word for word in words if word not in _LEGAL_FORMS] or words
     elif words:
         words[-1] = _singular(words[-1])
     return plain, folded, " ".join(sorted(words))
+
+
+def _fold(plain: str) -> str:
+    """Umlauts as two letters, other accents dropped; casefold() already turned ß into ss."""
+    folded = unicodedata.normalize("NFD", plain.translate(_UMLAUTS))
+    return "".join(ch for ch in folded if not unicodedata.combining(ch))
+
+
+def _words(folded: str) -> list[str]:
+    # Dots go without a gap: "e.V." is "ev", "Co.KG" one word.
+    return [word for word in _SEPARATORS.split(folded.replace(".", "")) if word]
 
 
 class NameIndex:
@@ -156,10 +164,14 @@ class NameIndex:
         words = loose_words(name) if self._loose else ()
         if not words:
             return None, False
-        for fits in (_same_alias, _leading_words, _written_together):
-            found = {id(obj): obj for obj, own, aliases in self._loose if fits(words, own, aliases)}
+        for fits in (
+            lambda own, aliases: any(_same_words(words, alias) for alias in aliases),
+            lambda own, aliases: _leading_words(words, own),
+            lambda own, aliases: _written_together(words, own),
+        ):
+            found = [obj for obj, own, aliases in self._loose if fits(own, aliases)]
             if len(found) == 1:
-                return next(iter(found.values())), False
+                return found[0], False
             if found:
                 return None, True
         return None, False
@@ -172,7 +184,7 @@ def match_names(obj: dict) -> list[str]:
     names, and Paperless ignores the text under auto and none.
     """
     text = obj.get("match")
-    if not isinstance(text, str) or obj.get("matching_algorithm") not in MATCH_NAMES:
+    if not isinstance(text, str) or obj.get("matching_algorithm") not in _MATCH_NAMES:
         return []
     phrases = re.findall(r'"([^"]+)"', text)
     rest = re.sub(r'"[^"]*"', ",", text)
@@ -181,22 +193,17 @@ def match_names(obj: dict) -> list[str]:
 
 def loose_words(name: str) -> tuple[str, ...]:
     """A correspondent name's words in order, folded, without legal forms and single letters."""
-    folded = name_keys(name, "correspondent")[1]
-    words = [w for w in _SEPARATORS.split(folded.replace(".", "")) if w]
+    words = _words(_fold(" ".join(unicodedata.normalize("NFKC", name).casefold().split())))
     return tuple(w for w in words if w not in _LEGAL_FORMS and len(w) > 1)
 
 
-def _same_alias(words: tuple[str, ...], own: tuple[str, ...], aliases: tuple[tuple[str, ...], ...]) -> bool:
-    return any(_same_words(words, alias) for alias in aliases)
-
-
-def _leading_words(words: tuple[str, ...], own: tuple[str, ...], aliases: tuple[tuple[str, ...], ...]) -> bool:
+def _leading_words(words: tuple[str, ...], own: tuple[str, ...]) -> bool:
     """One name starts with all the words of the other, which is long enough to mean something."""
     short, long = sorted((words, own), key=len)
     return len("".join(short)) >= _MIN_LEADING and _same_words(short, long[: len(short)])
 
 
-def _written_together(words: tuple[str, ...], own: tuple[str, ...], aliases: tuple[tuple[str, ...], ...]) -> bool:
+def _written_together(words: tuple[str, ...], own: tuple[str, ...]) -> bool:
     joined, other = "".join(words), "".join(own)
     return len(words) != len(own) and _near(joined, other)
 
@@ -209,19 +216,21 @@ def _near(a: str, b: str) -> bool:
     """Equal, or one letter apart in a word long enough that a slip is likelier than another word."""
     if a == b:
         return True
-    if min(len(a), len(b)) < _MIN_SLIP or abs(len(a) - len(b)) > 1:
-        return False
-    return _one_edit(a, b)
+    return min(len(a), len(b)) >= _MIN_SLIP and _one_edit(a, b)
 
 
 def _one_edit(a: str, b: str) -> bool:
+    """One letter replaced, added or dropped, or two neighbours swapped.
+
+    Stricter than the similarity ratio of hybrid.agreement(): a ratio would
+    let two different short names through as well.
+    """
     if len(a) > len(b):
         a, b = b, a
     i = 0
     while i < len(a) and a[i] == b[i]:
         i += 1
     if len(a) == len(b):
-        # One letter replaced, or two neighbours swapped.
         return a[i + 1 :] == b[i + 1 :] or (a[i : i + 2] == b[i : i + 2][::-1] and a[i + 2 :] == b[i + 2 :])
     return a[i:] == b[i + 1 :]
 
