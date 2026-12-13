@@ -1553,9 +1553,9 @@ right line.
 container; it is shown once:
 
 ```bash
-docker exec scanbutler scanbutler token add cookbutler
+docker exec scanbutler scanbutler token add recipe-app
 docker exec scanbutler scanbutler token list
-docker exec scanbutler scanbutler token remove cookbutler
+docker exec scanbutler scanbutler token remove recipe-app
 ```
 
 Only a hash of each token is stored (`/config/api/tokens.json`). Changes

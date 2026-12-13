@@ -18,7 +18,7 @@ from .test_hybrid import PRINTED, block, page
 
 
 def make_job(client, tokens):
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     job = client.post("/api/v1/jobs", headers=auth(token), content=PDF).json()
     return token, job["id"]
 
@@ -60,7 +60,7 @@ def test_an_unreadable_job_is_404_logged_once_and_cleaned_up(setup, caplog):
 
 def test_an_unreadable_token_file_answers_503_and_logs_once(setup, caplog):
     _, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     good = tokens.path.read_text(encoding="utf-8")
     tokens.path.write_text("{ not json", encoding="utf-8")
     other = api.TokenStore(tokens.path)  # a fresh store has no earlier good list
@@ -78,7 +78,7 @@ def test_an_unreadable_token_file_answers_503_and_logs_once(setup, caplog):
 
 def test_the_last_good_token_list_is_kept(setup):
     _, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     assert client.get("/api/v1/jobs", headers=auth(token)).status_code == 200
     tokens.path.write_text("{ not json", encoding="utf-8")
     assert client.get("/api/v1/jobs", headers=auth(token)).status_code == 200

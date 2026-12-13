@@ -34,16 +34,16 @@ def auth(token):
 
 def test_tokens_hashed_and_unique(tmp_path):
     store = TokenStore(tmp_path / "tokens.json")
-    token = store.add("cookbutler")
+    token = store.add("recipe-app")
     assert token.startswith("sb_")
     assert token not in (tmp_path / "tokens.json").read_text()
-    assert store.check(token) == "cookbutler"
+    assert store.check(token) == "recipe-app"
     assert store.check("sb_wrong") is None
     with pytest.raises(TokenError):
-        store.add("cookbutler")
+        store.add("recipe-app")
     with pytest.raises(TokenError):
         store.add("../evil")
-    store.remove("cookbutler")
+    store.remove("recipe-app")
     assert store.check(token) is None
 
 
@@ -68,15 +68,15 @@ def test_no_token_no_access(setup):
     assert client.post("/api/v1/jobs", content=PDF).status_code == 401
     assert not jobs.root.exists()
     assert client.get("/api/v1/jobs", headers=auth("sb_nope")).status_code == 401
-    tokens.add("cookbutler")
+    tokens.add("recipe-app")
     assert client.get("/api/v1/jobs", headers={"Authorization": "Basic x"}).status_code == 401
 
 
 def test_submit_status_and_owner(setup):
     _, jobs, tokens, client = setup
-    mine, other = tokens.add("cookbutler"), tokens.add("other")
+    mine, other = tokens.add("recipe-app"), tokens.add("other")
     answer = client.post("/api/v1/jobs", headers=auth(mine), content=PDF,
-                         params={"filename": "Rezept.pdf", "callback_url": "http://cookbutler.lan/hook"})
+                         params={"filename": "Rezept.pdf", "callback_url": "http://recipe-app.lan/hook"})
     assert answer.status_code == 202
     job = answer.json()
     assert job["status"] == "queued" and job["filename"] == "Rezept.pdf"
@@ -96,7 +96,7 @@ def test_submit_status_and_owner(setup):
 
 def test_refuses_odd_files(setup):
     _, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     answer = client.post("/api/v1/jobs", headers=auth(token), content=b"MZ\x90\x00")
     assert answer.status_code == 415
     big = PDF + b"0" * (2 << 20)
@@ -117,15 +117,15 @@ def test_refuses_odd_files(setup):
 
 def test_job_ids_are_checked(setup):
     _, _, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     assert client.get("/api/v1/jobs/..%2F..%2Fapi", headers=auth(token)).status_code == 404
 
 
 def test_worker_runs_job_and_calls_back(setup):
     settings, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     job = client.post("/api/v1/jobs", headers=auth(token), content=PDF,
-                      params={"filename": "r.pdf", "callback_url": "https://cookbutler.lan/hook"}).json()
+                      params={"filename": "r.pdf", "callback_url": "https://recipe-app.lan/hook"}).json()
 
     def run(job, folder, settings):
         (folder / "result.pdf").write_bytes(PDF)
@@ -145,12 +145,12 @@ def test_worker_runs_job_and_calls_back(setup):
     pdf = client.get(done["links"]["pdf"], headers=auth(token))
     assert pdf.status_code == 200 and pdf.content == PDF
     assert 'filename="r.pdf"' in pdf.headers["content-disposition"]
-    assert told[0]["callback_url"] == "https://cookbutler.lan/hook"
+    assert told[0]["callback_url"] == "https://recipe-app.lan/hook"
 
 
 def test_failed_job_keeps_the_error(setup):
     settings, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     job = client.post("/api/v1/jobs", headers=auth(token), content=PDF, params={"filename": "r.pdf"}).json()
 
     def run(job, folder, settings):
@@ -165,7 +165,7 @@ def test_job_interrupted_by_a_restart_runs_again(setup):
     # A save on the settings page stops the service and kills its OCR run:
     # the job must not end as failed, and nobody is told it did.
     settings, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     job = client.post("/api/v1/jobs", headers=auth(token), content=PDF, params={"filename": "r.pdf"}).json()
     stop = threading.Event()
 
@@ -183,7 +183,7 @@ def test_job_interrupted_by_a_restart_runs_again(setup):
 
 def test_recover_and_clean(setup):
     settings, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     first = client.post("/api/v1/jobs", headers=auth(token), content=PDF).json()
     second = client.post("/api/v1/jobs", headers=auth(token), content=PDF).json()
     jobs.update(first["id"], status="running")
@@ -271,7 +271,7 @@ def test_mistral_errors_from_page_records(tmp_path):
 
 def test_delete_and_worker_dont_race(setup):
     settings, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     job = client.post("/api/v1/jobs", headers=auth(token), content=PDF).json()
     # The program deletes the job right after the worker listed it as queued.
     assert jobs.delete_unless_running(job["id"])
@@ -292,7 +292,7 @@ def test_clean_removes_crash_leftovers(setup):
     import time as clock
 
     settings, jobs, tokens, client = setup
-    token = tokens.add("cookbutler")
+    token = tokens.add("recipe-app")
     job = client.post("/api/v1/jobs", headers=auth(token), content=PDF).json()
     jobs.root.mkdir(parents=True, exist_ok=True)
     upload = jobs.root / ".upload-0123456789abcdef"
