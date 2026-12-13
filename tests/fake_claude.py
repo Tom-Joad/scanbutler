@@ -53,6 +53,8 @@ class FakeClaude:
         self.errored: set[str] = set()
         self.polls_until_ended = 1
         self.status = 200  # anything else is returned for every request
+        # The answer to every text-only chat request, such as filling in (unit tests only).
+        self.chat_answer: dict | None = None
 
     # --- answers ---------------------------------------------------------------
 
@@ -65,6 +67,8 @@ class FakeClaude:
             lines = [line.split(": ", 1) for line in content[-1]["text"].splitlines()[1:] if ": " in line]
             answer = {"lines": [{"line": int(n), "text": t} for n, t in lines], "missing": [{"after": 0, "text": TEXT}]}
             return _message(answer)
+        if self.chat_answer is not None:
+            return _message(self.chat_answer)
         # Splitting and naming answer as the Mistral fake does (unit tests only).
         from .conftest import FakeBackend
 

@@ -12,10 +12,12 @@ import sys
 import tempfile
 import threading
 import traceback
+from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import __version__, dns, fill, keycheck, languages, logging_setup, pdfops, settings_file, usage
+from . import __version__, backfill, dns, fill, keycheck, languages, logging_setup, pdfops, settings_file, usage
 from .accounts import AccountError, Accounts, Busy, StoreUnreadable, check_name
+from .claude import ClaudeClient
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, memory_limit_bytes
 from .paperless import PaperlessUnavailable, client_for
 from .pipeline import mark_archived, process_for_paperless, process_stack, rebuild, sha256
@@ -95,36 +97,114 @@ def _process_one(args: argparse.Namespace, settings: Settings, client: Providers
         process_stack(args.pdf, PurePosixPath(args.folder), settings, client, profile)
 
 
-def _fill(args: argparse.Namespace, settings: Settings) -> int:
-    """`scanbutler fill --dry-run ID...`: current and proposed values as JSON lines on stdout.
+DRY_RUN_SAMPLE = 10
 
-    Titles and names stay on the terminal; the log gets the counts.
+
+def _fill(args: argparse.Namespace, settings: Settings) -> int:
+    """`scanbutler fill`: existing Paperless documents, as JSON lines on stdout.
+
+    --dry-run shows current and proposed values, --apply fills them in as
+    Claude batches, --retag swaps a tag, --abandon drops a stopped run's batch.
+    Titles and names stay on the terminal; the log gets ids and counts.
     """
     if not settings.paperless_fill.enabled:
         print("error: PAPERLESS_FILL is empty, so there is nothing to fill", file=sys.stderr)
         return 2
     try:
         profile = settings.profile(args.profile)
-    except ConfigError as exc:
+        selection, choice = _fill_choices(args, settings)
+    except (ConfigError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     paperless = client_for(profile.paperless)
     clients = keycheck.clients(settings)
     try:
         filler = fill.Filler(settings, profile, paperless)
-        results = []
-        for result in fill.dry_run(filler, args.ids, pick(clients, profile.chat)):
-            print(json.dumps(result, ensure_ascii=False), flush=True)
-            results.append(result)
+        if args.retag:
+            print(json.dumps({"documents": backfill.retag(filler, filler.catalog(), *args.retag)}), flush=True)
+            return 0
+        chat = pick(clients, profile.chat)
+        if args.dry_run:
+            return _fill_dry_run(args, filler, chat, selection, choice)
+        if not isinstance(chat, ClaudeClient):
+            print("error: --apply sends the documents to Claude as batches; this input's chat provider is not Claude", file=sys.stderr)
+            return 2
+        run = backfill.Run(filler, chat, choice, settings.work_dir / backfill.STATE)
+        if args.abandon:
+            print(json.dumps({"abandoned": run.abandon()}), flush=True)
+            return 0
+        catalog = filler.catalog()
+        pending = run.pending()
+        documents = backfill.select(filler, catalog, selection, choice)
+        print(json.dumps({"estimate": backfill.estimate(filler, catalog, documents, chat.llm_model), "pending_batch": pending and pending["batch"]}), flush=True)
+        if not args.yes:
+            print("nothing written; add --yes to start", file=sys.stderr)
+            return 0
+        counts = run.run(selection, settings.batch_poll_seconds, settings.batch_max_wait_hours * 3600)
+        print(json.dumps(dict(counts)), flush=True)
+        return 0
+    except ValueError as exc:
+        # Such as a tag named in --tag or --retag that doesn't exist.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except (PaperlessUnavailable, ApiError) as exc:
         # Paperless or the provider can't be reached or refused the lists; the
-        # documents shown so far stand.
+        # documents done so far stand, and a stopped batch is picked up again.
         print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
         clients.close()
         paperless.close()
         fill.close_clients()
+
+
+def _fill_choices(args: argparse.Namespace, settings: Settings) -> tuple[backfill.Selection, fill.RunChoice]:
+    """The documents and the changes `fill` was asked for; ValueError for a contradiction."""
+    for name in ("created_from", "created_to", "added_from", "added_to"):
+        if getattr(args, name):
+            date.fromisoformat(getattr(args, name))  # ValueError names the bad date
+    selection = backfill.Selection(
+        ids=backfill.parse_ids(args.id_ranges) if args.id_ranges else (),
+        tag=args.tag or "",
+        created_from=args.created_from or "",
+        created_to=args.created_to or "",
+        added_from=args.added_from or "",
+        added_to=args.added_to or "",
+        limit=args.limit or 0,
+    )
+    fields = None
+    if args.fields:
+        fields = frozenset(name.strip() for name in args.fields.split(",") if name.strip())
+        if not fields or not fields <= set(settings.paperless_fill.fields):
+            raise ValueError(f"--fields takes fields of PAPERLESS_FILL: {', '.join(settings.paperless_fill.fields)}")
+    writes = args.apply or args.abandon
+    if args.ids and not args.dry_run:
+        raise ValueError("plain ids are for --dry-run; --apply takes --ids")
+    if args.apply:
+        if not (args.only_empty or args.overwrite):
+            raise ValueError("--apply needs --only-empty or --overwrite")
+        if selection.empty and not args.all:
+            raise ValueError("--apply needs documents: --ids, --tag, a date range or --all")
+    if args.dry_run and not args.ids and selection.empty:
+        raise ValueError("--dry-run needs documents: ids, --ids, --tag or a date range")
+    if not args.progress_tag.strip():
+        raise ValueError("--progress-tag can't be empty")
+    # A selection previews what --apply would do: done documents are left out
+    # and get the progress tag; plain ids compare with the marker as before.
+    preview = writes or not selection.empty
+    return selection, fill.RunChoice(fields=fields, only_empty=args.only_empty, progress_tag=args.progress_tag.strip() if preview else "")
+
+
+def _fill_dry_run(args: argparse.Namespace, filler: fill.Filler, chat, selection: backfill.Selection, choice: fill.RunChoice) -> int:
+    ids = list(args.ids)
+    if not selection.empty:
+        # A sample: the first documents of the selection, DRY_RUN_SAMPLE unless --limit says otherwise.
+        sample = dataclasses.replace(selection, limit=selection.limit or DRY_RUN_SAMPLE)
+        ids += [doc["id"] for doc in backfill.select(filler, filler.catalog(), sample, choice) if doc["id"] not in ids]
+    results = []
+    for result in fill.dry_run(filler, ids, chat, choice):
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        results.append(result)
     log.info(
         "fill dry run done",
         extra={
@@ -254,10 +334,28 @@ def _main(argv: list[str] | None) -> int:
     again = sub.add_parser("rebuild", help="re-cut a stack from its edited plan.json")
     again.add_argument("work_dir", help="the stack's work directory, absolute or relative to WORK_DIR")
     sub.add_parser("check-config", help="check the settings and exit; used by the container's init step")
-    filling = sub.add_parser("fill", help="show what PAPERLESS_FILL would set for existing Paperless documents")
-    filling.add_argument("--dry-run", action="store_true", required=True, help="write nothing to Paperless (the only mode)")
+    filling = sub.add_parser("fill", help="fill in PAPERLESS_FILL for documents already in Paperless")
+    mode = filling.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="show current and proposed values; write nothing")
+    mode.add_argument("--apply", action="store_true", help="fill the documents in, as Claude batches (with --yes)")
+    mode.add_argument("--retag", nargs=2, metavar=("OLD", "NEW"), help="replace the tag OLD with NEW on every document")
+    mode.add_argument("--abandon", action="store_true", help="cancel the batch of a stopped --apply run")
     filling.add_argument("--profile", default="paperless", choices=["paperless", "paperless-2"], help="the input whose Paperless and token to use")
-    filling.add_argument("ids", nargs="+", type=int, metavar="ID", help="Paperless document ids")
+    filling.add_argument("ids", nargs="*", type=int, metavar="ID", help="Paperless document ids (--dry-run)")
+    filling.add_argument("--ids", dest="id_ranges", metavar="RANGES", help="ids and id ranges, such as 1-500,612")
+    filling.add_argument("--tag", help="only documents with this tag")
+    filling.add_argument("--created-from", metavar="YYYY-MM-DD", help="only documents dated on or after this day")
+    filling.add_argument("--created-to", metavar="YYYY-MM-DD", help="only documents dated on or before this day")
+    filling.add_argument("--added-from", metavar="YYYY-MM-DD", help="only documents added on or after this day")
+    filling.add_argument("--added-to", metavar="YYYY-MM-DD", help="only documents added on or before this day")
+    filling.add_argument("--all", action="store_true", help="every document (--apply)")
+    filling.add_argument("--limit", type=int, help="at most this many documents")
+    filling.add_argument("--fields", metavar="LIST", help="only these fields of PAPERLESS_FILL, comma-separated")
+    existing = filling.add_mutually_exclusive_group()
+    existing.add_argument("--only-empty", action="store_true", help="leave values a document already has")
+    existing.add_argument("--overwrite", action="store_true", help="replace values a document already has")
+    filling.add_argument("--progress-tag", default="scanbutler-backfill", help="tag for documents done (default: scanbutler-backfill)")
+    filling.add_argument("--yes", action="store_true", help="start --apply after the estimate")
     token = sub.add_parser("token", help="manage API tokens")
     token_sub = token.add_subparsers(dest="action", required=True)
     token_sub.add_parser("add", help="create a token for a program; it is shown once").add_argument("name")

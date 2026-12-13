@@ -179,6 +179,15 @@ class PaperlessClient:
                 return items
             page += 1
 
+    def documents(self, params: dict | None = None) -> list[dict]:
+        """Every document the token may see that matches the filter `params`."""
+        return self._all("/api/documents/", params)
+
+    def modify_tags(self, document_ids: list[int], add: list[int], remove: list[int]) -> None:
+        """Add and remove tags on many documents in one request; their other tags stay."""
+        body = {"documents": document_ids, "method": "modify_tags", "parameters": {"add_tags": add, "remove_tags": remove}}
+        self._request("POST", "/api/documents/bulk_edit/", json=body)
+
     def objects(self, kind: str, full_perms: bool = True) -> list[dict]:
         """Every object of `kind` (tags, correspondents, document_types) the
         token may see; with `full_perms` also its owner and permissions, which take Paperless longer."""
