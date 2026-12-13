@@ -620,8 +620,7 @@ class Filler:
             catalog = self.catalog()
             share = self._share_with(current)
             resolved = self.resolve(proposal, catalog, create=True, share_with=share) if proposal else Resolved()
-            own_names = [self.fill.marker_tag] if proposal else [self.fill.marker_tag, self.fill.unfilled_tag]
-            own = self._own_tags(catalog, own_names, share)
+            own = self._own_tags(catalog, own_tag_names(self.fill, proposal is not None), share)
             fields = dict(resolved.fields, tags=_union(current.get("tags"), resolved.tag_ids, own))
             if resolved.custom:
                 values = {item["field"]: item.get("value") for item in current.get("custom_fields") or [] if "field" in item}
@@ -677,6 +676,11 @@ class Filler:
         return content is not None
 
 
+def own_tag_names(fill: PaperlessFill, filled: bool) -> list[str]:
+    """The tags Scanbutler adds itself: the marker, and the unfilled tag when nothing was filled."""
+    return [fill.marker_tag] if filled else [fill.marker_tag, fill.unfilled_tag]
+
+
 def _union(current: Any, chosen: list[int], own: list[int]) -> list[int]:
     """The document's tags (PAPERLESS_TAGS, workflow tags) plus the chosen ones and Scanbutler's own."""
     tags = [t for t in current if isinstance(t, int)] if isinstance(current, list) else []
@@ -699,13 +703,12 @@ def dry_run(filler: Filler, document_ids: list[int], chat) -> Iterator[dict]:
         page = Page(index=0, markdown=str(current.get("content") or ""), header="", footer="", has_images=False)
         proposal, reason = filler.analyse([page], chat, catalog)
         entry: dict[str, Any] = {"document": document_id, "current": _current(current, catalog), "proposed": None}
-        resolved = None
         if proposal is None:
             entry["unfilled"] = reason
         else:
             resolved = filler.resolve(proposal, catalog, create=False)
             entry["proposed"] = _proposed(resolved, proposal, catalog, filler.fill)
-        entry["result"] = _result(entry["current"], resolved, catalog, filler.fill)
+        entry["result"] = _result(entry["current"], entry["proposed"], catalog, filler.fill)
         yield entry
 
 
@@ -721,24 +724,15 @@ def _current(document: dict, catalog: Catalog) -> dict:
     }
 
 
-def _result(current: dict, resolved: Resolved | None, catalog: Catalog, fill: PaperlessFill) -> dict:
+def _result(current: dict, proposed: dict | None, catalog: Catalog, fill: PaperlessFill) -> dict:
     """The document as `apply` would leave it: the proposal over the current values, tags added to."""
-    out = dict(current, tags=list(current["tags"]), custom_fields=dict(current["custom_fields"]))
-    own = [fill.marker_tag] if resolved else [fill.marker_tag, fill.unfilled_tag]
-    added = [_named(catalog, "tags", name) for name in own if name]
-    if resolved is not None:
-        for field_name in ("title", "created"):
-            if field_name in resolved.fields:
-                out[field_name] = resolved.fields[field_name]
-        for field_name in ("correspondent", "document_type"):
-            if field_name in resolved.fields:
-                out[field_name] = catalog.name_of(field_name, resolved.fields[field_name])
-            elif new := resolved.created.get(field_name):
-                out[field_name] = f"{new[0]} (new)"
-        custom_names = catalog.custom_names()
-        out["custom_fields"].update({custom_names.get(k, k): v for k, v in resolved.custom.items()})
-        added = [catalog.name_of("tags", t) for t in resolved.tag_ids] + [f"{n} (new)" for n in resolved.created.get("tags", [])] + added
-    out["tags"] = list(dict.fromkeys([*out["tags"], *added]))
+    filled, proposed = proposed is not None, proposed or {}
+    out = dict(current, custom_fields={**current["custom_fields"], **proposed.get("custom_fields", {})})
+    for field_name in ("title", "created", "correspondent", "document_type"):
+        if proposed.get(field_name) is not None:
+            out[field_name] = proposed[field_name]
+    own = [_named(catalog, "tags", name) for name in own_tag_names(fill, filled) if name]
+    out["tags"] = list(dict.fromkeys([*current["tags"], *proposed.get("tags", []), *own]))
     return out
 
 
