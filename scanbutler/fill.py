@@ -5,7 +5,9 @@ text and proposes values, framed by the lists of what exists in Paperless.
 After Paperless confirms the document, one PATCH writes them.
 
 Proposed names go through a rule-based guard first: "Müller GmbH" is the
-existing correspondent "Mueller", "Rechnungen" the existing tag "Rechnung".
+existing correspondent "Mueller", "Rechnungen" the existing tag "Rechnung",
+"Example" the correspondent "Example Online" or one that lists it in its
+Paperless match field.
 Kinds limited to existing names drop what matches nothing; the others are
 created, after the upload only, so a rejected upload leaves nothing behind.
 
@@ -77,6 +79,15 @@ _PLURALS = (("ies", "y"), ("en", ""), ("es", ""), ("s", ""), ("n", ""), ("e", ""
 _MIN_STEM = 4
 _SEPARATORS = re.compile(r"[\W_]+")
 _UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue"})
+# Loose correspondent matching: the shorter name needs this many letters to
+# lead a longer one ("Example" leads "Example Online", "Auto" doesn't lead
+# "Auto Example"), and a word this long with a one-letter slip is the same:
+# long enough that "Müller" and "Möller" or "Schmidt" and "Schmitt" stay apart.
+_MIN_LEADING = 5
+_MIN_SLIP = 8
+# Paperless matching algorithms whose match text is words or phrases:
+# any, all, exact, fuzzy. Not none, regular expression or auto.
+_MATCH_NAMES = (1, 2, 3, 5)
 
 
 def _singular(word: str) -> str:
@@ -93,11 +104,8 @@ def name_keys(name: str, field_name: str) -> tuple[str, str, str]:
     legal forms and articles, for tags and types the plural of the last word.
     """
     plain = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
-    # casefold() already turned ß into ss.
-    folded = unicodedata.normalize("NFD", plain.translate(_UMLAUTS))
-    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
-    # Dots go without a gap: "e.V." is "ev", "Co.KG" one word.
-    words = [word for word in _SEPARATORS.split(folded.replace(".", "")) if word]
+    folded = _fold(plain)
+    words = _words(folded)
     if field_name == "correspondent":
         words = [word for word in words if word not in _LEGAL_FORMS] or words
     elif words:
@@ -105,12 +113,31 @@ def name_keys(name: str, field_name: str) -> tuple[str, str, str]:
     return plain, folded, " ".join(sorted(words))
 
 
+def _fold(plain: str) -> str:
+    """Umlauts as two letters, other accents dropped; casefold() already turned ß into ss."""
+    folded = unicodedata.normalize("NFD", plain.translate(_UMLAUTS))
+    return "".join(ch for ch in folded if not unicodedata.combining(ch))
+
+
+def _words(folded: str) -> list[str]:
+    # Dots go without a gap: "e.V." is "ev", "Co.KG" one word.
+    return [word for word in _SEPARATORS.split(folded.replace(".", "")) if word]
+
+
 class NameIndex:
-    """Existing objects of one kind, found by any spelling of their name."""
+    """Existing objects of one kind, found by any spelling of their name.
+
+    Correspondents are also found more loosely, as long as one object fits:
+    by a name in their Paperless match field, by leading words ("Example"
+    is "Example Online", "Example Bank" is "Example"), written together
+    ("ExampleShop" is "Example Shop") and with a one-letter slip in a long
+    word. Two objects that fit as well make the name ambiguous.
+    """
 
     def __init__(self, objects: list[dict], field_name: str) -> None:
         self.field = field_name
         self._levels: tuple[dict[str, dict], ...] = ({}, {}, {})
+        self._loose: list[tuple[dict, tuple[str, ...], tuple[tuple[str, ...], ...]]] = []
         for obj in sorted(objects, key=lambda o: o.get("id", 0)):
             self.add(obj)
 
@@ -121,13 +148,91 @@ class NameIndex:
         for level, key in zip(self._levels, name_keys(name, self.field)):
             # The oldest object wins when two share a key.
             level.setdefault(key, obj)
+        if self.field == "correspondent":
+            aliases = tuple(words for alias in match_names(obj) if (words := loose_words(alias)))
+            self._loose.append((obj, loose_words(name), aliases))
 
     def find(self, name: str) -> dict | None:
         """The object of that name, the closest spelling first."""
+        return self.lookup(name)[0]
+
+    def lookup(self, name: str) -> tuple[dict | None, bool]:
+        """The object of that name, and whether the name fits several objects loosely."""
         for level, key in zip(self._levels, name_keys(name, self.field)):
             if key and key in level:
-                return level[key]
-        return None
+                return level[key], False
+        words = loose_words(name) if self._loose else ()
+        if not words:
+            return None, False
+        for fits in (
+            lambda own, aliases: any(_same_words(words, alias) for alias in aliases),
+            lambda own, aliases: _leading_words(words, own),
+            lambda own, aliases: _written_together(words, own),
+        ):
+            found = [obj for obj, own, aliases in self._loose if fits(own, aliases)]
+            if len(found) == 1:
+                return found[0], False
+            if found:
+                return None, True
+        return None, False
+
+
+def match_names(obj: dict) -> list[str]:
+    """The names in a correspondent's Paperless match field: quoted phrases and comma-separated parts.
+
+    Only for algorithms that match words: a regular expression is no list of
+    names, and Paperless ignores the text under auto and none.
+    """
+    text = obj.get("match")
+    if not isinstance(text, str) or obj.get("matching_algorithm") not in _MATCH_NAMES:
+        return []
+    phrases = re.findall(r'"([^"]+)"', text)
+    rest = re.sub(r'"[^"]*"', ",", text)
+    return [part.strip() for part in [*phrases, *rest.split(",")] if part.strip()]
+
+
+def loose_words(name: str) -> tuple[str, ...]:
+    """A correspondent name's words in order, folded, without legal forms and single letters."""
+    words = _words(_fold(" ".join(unicodedata.normalize("NFKC", name).casefold().split())))
+    return tuple(w for w in words if w not in _LEGAL_FORMS and len(w) > 1)
+
+
+def _leading_words(words: tuple[str, ...], own: tuple[str, ...]) -> bool:
+    """One name starts with all the words of the other, which is long enough to mean something."""
+    short, long = sorted((words, own), key=len)
+    return len("".join(short)) >= _MIN_LEADING and _same_words(short, long[: len(short)])
+
+
+def _written_together(words: tuple[str, ...], own: tuple[str, ...]) -> bool:
+    joined, other = "".join(words), "".join(own)
+    return len(words) != len(own) and _near(joined, other)
+
+
+def _same_words(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    return len(a) == len(b) and all(_near(x, y) for x, y in zip(a, b))
+
+
+def _near(a: str, b: str) -> bool:
+    """Equal, or one letter apart in a word long enough that a slip is likelier than another word."""
+    if a == b:
+        return True
+    return min(len(a), len(b)) >= _MIN_SLIP and _one_edit(a, b)
+
+
+def _one_edit(a: str, b: str) -> bool:
+    """One letter replaced, added or dropped, or two neighbours swapped.
+
+    Stricter than the similarity ratio of hybrid.agreement(): a ratio would
+    let two different short names through as well.
+    """
+    if len(a) > len(b):
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    if len(a) == len(b):
+        return a[i + 1 :] == b[i + 1 :] or (a[i : i + 2] == b[i : i + 2][::-1] and a[i + 2 :] == b[i + 2 :])
+    return a[i:] == b[i + 1 :]
 
 
 # --- Lists from Paperless --------------------------------------------------------
@@ -285,6 +390,11 @@ def build_request(fill: PaperlessFill, catalog: Catalog) -> tuple[str, dict]:
         properties[field_name] = {"type": "array", "items": {"type": "string"}} if field_name == "tags" else nullable
         if fill.restricted(field_name):
             rules.append(f"- {field_name}: only names from the existing {label} below, written as listed; {empty} if none fits.")
+        elif field_name == "correspondent":
+            rules.append(
+                "- correspondent: a name from the existing correspondents below, written as listed, when one is the sender,"
+                " also when the text names a longer or shorter form, a branch or a subsidiary of it; a new name only when none fits."
+            )
         else:
             rules.append(
                 f"- {field_name}: a name from the existing {label} below when one means the same; a new name only when none fits."
@@ -447,7 +557,8 @@ class Resolved:
 
     fields: dict[str, Any] = field(default_factory=dict)
     tag_ids: list[int] = field(default_factory=list)
-    # field -> names that matched nothing and were left out (restricted kinds).
+    # field -> names left out: they matched nothing (restricted kinds) or
+    # several correspondents equally well.
     dropped: dict[str, list[str]] = field(default_factory=dict)
     # field -> names to create (dry run) or the ids created.
     created: dict[str, list[Any]] = field(default_factory=dict)
@@ -588,9 +699,9 @@ class Filler:
                 names = [getattr(proposal, field_name)] if getattr(proposal, field_name) else []
             ids = []
             for name in names:
-                obj = catalog.indexes[field_name].find(name)
+                obj, ambiguous = catalog.indexes[field_name].lookup(name)
                 if obj is None:
-                    if self.fill.restricted(field_name):
+                    if ambiguous or self.fill.restricted(field_name):
                         result.dropped.setdefault(field_name, []).append(name)
                         continue
                     if not create:

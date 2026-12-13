@@ -7,11 +7,25 @@ layout, a changed webhook payload) only comes with a new major version.
 
 ## [Unreleased]
 
+### Added
+- Filling in Paperless documents finds existing correspondents more
+  loosely before it creates one: by the names in a correspondent's match
+  field (`"Example Bank" "Example Leasing"` in the match field of `Example`),
+  by leading words (`Example` is `Example Online`), written together
+  (`AutoExample` is `Auto Example`) and with a one-letter slip in a long word.
+  A name that fits two correspondents is left out instead of guessed. The
+  model is also told to keep a listed name for a branch or a subsidiary.
+
 ### Changed
 - The services are defined in `/etc/s6-overlay/user-bundles.d`, where the
   linuxserver.io base image on Alpine 3.25 reads them. In the old place
   (`s6-rc.d/user`) the base image skipped its own list of start-up steps
   and no longer logged `[ls.io-init] done.`
+
+### Fixed
+- `scanbutler fill --ids 0-200` was refused; it now starts at 1.
+- The cost estimate of `fill --apply` showed `0.0` for a few documents; it
+  has four decimal places now.
 
 ## [2.4.0] - 2026-12-13
 

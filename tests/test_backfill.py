@@ -225,6 +225,7 @@ def test_selection_by_tag_dates_and_limit(env):
 
 def test_id_ranges():
     assert parse_ids("1-500, 612") == ((1, 500), (612, 612))
+    assert parse_ids("0-200") == ((1, 200),)
     for bad in ("", "5-1", "0", "a-b"):
         with pytest.raises(ValueError):
             parse_ids(bad)
@@ -239,7 +240,9 @@ def test_the_estimate_counts_tokens_and_prices_known_models(env):
 
     known = backfill.estimate(filler, catalog, docs, "claude-haiku-5-5")
     assert known["documents"] == 3 and known["batches"] == 1
-    assert known["input_tokens"] > 0 and known["cache_write_tokens"] > 0 and known["cost_usd"] >= 0
+    assert known["input_tokens"] > 0 and known["cache_write_tokens"] > 0
+    # Three documents cost a fraction of a cent, which must not show as 0.0.
+    assert 0 < known["cost_usd"] < 0.01
     assert "cost_usd" not in backfill.estimate(filler, catalog, docs, "some-other-model")
 
 

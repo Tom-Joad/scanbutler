@@ -199,6 +199,97 @@ def test_the_closest_spelling_wins():
     assert name_keys("GmbH", "correspondent")[2] == "gmbh"
 
 
+@pytest.mark.parametrize(
+    "existing, proposed",
+    [
+        ("Example Online", "Example"),
+        ("Example", "Example IT Services GmbH"),
+        ("Example", "Example Bank"),
+        ("ABC Bank Beispielland", "ABC Bank"),
+        ("Auto Example GmbH", "AutoExample"),
+        ("Example Lab", "Examplelab"),
+        ("Musterschule", "Mussterschule Beispielort"),
+        ("Muster & Beispiel", "Muster S. & Beispiel S. GbR"),
+        ("Beispielwerk Online", "Biespielwerk Online"),
+        ("Exampleton", "Exampelton"),
+    ],
+)
+def test_correspondents_are_found_loosely(existing, proposed):
+    index = NameIndex([{"id": 1, "name": existing}], "correspondent")
+    assert index.lookup(proposed) == ({"id": 1, "name": existing}, False)
+
+
+@pytest.mark.parametrize(
+    "existing, proposed",
+    [
+        ("Auto Example", "Auto"),
+        ("Bank Beispiel", "Bank"),
+        ("Deutsche Bank", "Deutsche Bahn"),
+        ("Example Online", "Online Example Shop"),
+        ("Stadtwerke Nordstadt", "Stadtwerke Suedstadt"),
+        ("Bach", "Buch"),
+        ("Müller", "Möller"),
+        ("Schmidt", "Schmitt"),
+        ("Example Online", "Exmaple"),
+    ],
+)
+def test_loose_matching_keeps_different_correspondents_apart(existing, proposed):
+    assert NameIndex([{"id": 1, "name": existing}], "correspondent").lookup(proposed) == (None, False)
+
+
+def test_loose_matching_is_for_correspondents_only():
+    assert NameIndex([{"id": 1, "name": "Versicherung Auto"}], "tags").find("Versicherung") is None
+
+
+def test_a_name_that_fits_two_correspondents_is_ambiguous():
+    index = NameIndex(objects("Stadtwerke Nordstadt", "Stadtwerke Suedstadt"), "correspondent")
+    assert index.lookup("Stadtwerke") == (None, True)
+    # The exact name still wins over the loose fits.
+    index.add({"id": 3, "name": "Stadtwerke"})
+    assert index.lookup("Stadtwerke")[0]["id"] == 3
+
+
+def test_the_match_field_names_other_spellings():
+    brand = {"id": 1, "name": "Example", "match": '"Example Bank", Example Leasing, EXL', "matching_algorithm": 1}
+    other = {"id": 2, "name": "Other", "match": "^Exa.*", "matching_algorithm": 4}
+    auto = {"id": 3, "name": "Third", "match": "Old Name", "matching_algorithm": 6}
+    index = NameIndex([brand, other, auto], "correspondent")
+    for name in ("Example Bank", "Example Leasing GmbH", "EXL", "exl ag"):
+        assert index.find(name) == brand
+    # A regular expression is no list of names.
+    assert index.find("^Exa.*") is None
+    # Under auto Paperless ignores the text, and so does the fill.
+    assert index.find("Old Name") is None
+    assert fill.match_names(brand) == ["Example Bank", "Example Leasing", "EXL"]
+
+
+def test_the_match_field_comes_before_leading_words():
+    index = NameIndex(
+        [
+            {"id": 1, "name": "Example Leasing Service"},
+            {"id": 2, "name": "Example", "match": '"Example Leasing"', "matching_algorithm": 1},
+        ],
+        "correspondent",
+    )
+    assert index.find("Example Leasing")["id"] == 2
+
+
+def test_an_ambiguous_correspondent_is_left_out_not_created(env):
+    client = owner_paperless()
+    client.lists["correspondents"] += objects("Stadtwerke Nordstadt", start=40)
+    run(env(PAPERLESS_FILL_EXISTING_ONLY="none"), client, FillBackend([TEXT], answer=dict(ANSWER, correspondent="Stadtwerke")))
+    _, fields = client.patches[0]
+    assert "correspondent" not in fields
+    assert ("correspondents", "Stadtwerke") not in client.created
+
+
+def test_a_short_form_takes_the_existing_correspondent(env):
+    client = owner_paperless()
+    run(env(PAPERLESS_FILL_EXISTING_ONLY="none"), client, FillBackend([TEXT], answer=dict(ANSWER, correspondent="Stadtwerke")))
+    assert client.patches[0][1]["correspondent"] == 20
+    assert not [c for c in client.created if c[0] == "correspondents"]
+
+
 # --- config ---------------------------------------------------------------------
 
 
