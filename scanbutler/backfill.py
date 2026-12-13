@@ -79,7 +79,9 @@ def parse_ids(text: str) -> tuple[tuple[int, int], ...]:
             continue
         low, _, high = part.partition("-")
         first, last = int(low), int(high or low)
-        if first < 1 or last < first:
+        # Paperless counts from 1; "0-200" still means the first 200.
+        first = max(first, 1)
+        if last < first:
             raise ValueError(f"not an id range: {part}")
         ranges.append((first, last))
     if not ranges:
@@ -147,7 +149,8 @@ def estimate(filler: Filler, catalog: Catalog, documents: list[dict], model: str
             + out["cache_read_tokens"] * price_in * 0.1
             + out["output_tokens"] * price_out
         ) / 1_000_000
-        out["cost_usd"] = round(full / 2, 2)  # batch: half price
+        # Batch: half price. Four places, so a handful of documents isn't 0.0.
+        out["cost_usd"] = round(full / 2, 4)
     return out
 
 

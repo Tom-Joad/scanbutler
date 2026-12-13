@@ -1218,7 +1218,28 @@ rules, without asking a model: case, accents and umlauts (`Müller` is
 `Mueller`), punctuation and word order are ignored, legal forms and articles
 of correspondents (`Example GmbH` is `Example`), and the plural of tags and
 document types (`Rechnungen` is `Rechnung`). A match uses the existing
-object. A name that matches nothing is left out for the kinds in
+object.
+
+Correspondents are also matched more loosely, so short forms and slips
+don't turn into new entries:
+
+- by a name in the correspondent's Paperless match field: put
+  `"Example Bank" "Example Leasing"` into the match field of `Example`, and
+  both go to `Example`. Quoted phrases and comma-separated names count; a
+  regular expression doesn't. Quote names of several words: with the
+  matching algorithm *Any*, Paperless then uses the same phrases for its own
+  matching, where an unquoted `Example Leasing` would match every document
+  with the word `Leasing`.
+- by leading words: `Example` is `Example Online`, and `Example Bank` is
+  `Example` when there is no `Example Bank`. The shorter name needs at least
+  five letters, so `Auto` doesn't take `Auto Example`.
+- written together or apart: `AutoExample` is `Auto Example`.
+- with a one-letter slip in a word of six letters or more: `Exmaple Online`
+  is `Example Online`.
+
+A name that fits two correspondents this loosely, such as `Stadtwerke` next
+to `Stadtwerke Nord` and `Stadtwerke Süd`, is left out rather than guessed.
+A name that matches nothing is left out for the kinds in
 `PAPERLESS_FILL_EXISTING_ONLY`, and created for the others, after the upload,
 with Paperless's automatic matching off. With
 `PAPERLESS_SHARE_CORRESPONDENTS=true` a new correspondent is then shared like
