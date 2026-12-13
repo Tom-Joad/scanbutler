@@ -656,6 +656,7 @@ def test_only_the_admin_reads_the_log(web_settings):
     data = client.get("/api/log").json()
     entry = next(json.loads(item["line"]) for item in data["lines"] if "visible line" in item["line"])
     assert entry["level"] == "WARNING" and entry["file"] == "a.pdf"
+    assert data["boot"] == logging_setup.BUFFER.boot
     assert client.get(f"/api/log?since={data['last']}").json()["lines"] == []
     assert client.get("/api/log?since=-1").status_code == 422
     download = client.get("/api/log/download")

@@ -15,6 +15,7 @@ import json
 import logging
 import sys
 import threading
+import uuid
 from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -83,6 +84,8 @@ class LogBuffer(logging.Handler):
         self._lines: deque[tuple[int, str]] = deque(maxlen=size)
         self._next = 1
         self._lock = threading.Lock()
+        # Numbers start again with every process: this tells a page that it restarted.
+        self.boot = uuid.uuid4().hex
 
     def emit(self, record: logging.LogRecord) -> None:
         try:

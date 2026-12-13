@@ -788,21 +788,50 @@ function logEntry(seq, text) {
   try {
     line = JSON.parse(text);
   } catch {
-    line = { event: text };
+    line = null;
   }
+  if (line === null || typeof line !== "object" || Array.isArray(line)) line = { event: text };
   const { ts, level, event, ...fields } = line;
   const rest = Object.entries(fields)
     .map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
     .join(" ");
-  return { seq, ts, level: level || "", rank: LEVELS[level] || 0, event: String(event ?? ""), rest, text: text.toLowerCase() };
+  const time = logTime(ts);
+  const shown = { seq, time, level: String(level ?? ""), rank: LEVELS[level] || 0, event: String(event ?? ""), rest };
+  // Searched as the page shows it.
+  shown.text = `${time} ${shown.level} ${shown.event} ${rest}`.toLowerCase();
+  return shown;
 }
 
+// Where lines were dropped between two loads; shown whatever the filter.
+const LOG_GAP = { gap: true, text: "" };
+
 function renderLogEntry(entry) {
+  if (entry.gap) return element("li", "log-gap", "Lines are missing here: the page keeps the last 2,000.");
   const item = element("li", entry.rank >= 40 ? "is-error" : entry.rank >= 30 ? "is-warning" : "");
-  item.append(element("span", "log-time", logTime(entry.ts)), element("span", "log-level", entry.level));
+  item.dataset.seq = entry.seq;
+  item.append(element("span", "log-time", entry.time), element("span", "log-level", entry.level));
   item.append(element("span", "log-event", entry.event));
   if (entry.rest) item.append(element("span", "log-fields", entry.rest));
   return item;
+}
+
+async function downloadLog() {
+  try {
+    const response = await fetch("/api/log/download", { credentials: "same-origin" });
+    if (response.status === 401) {
+      location.assign("/login");
+      return;
+    }
+    if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+    const name = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "");
+    const link = element("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = name ? name[1] : "scanbutler.log";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (err) {
+    say($("#log-message"), `The log could not be downloaded: ${err.message}`);
+  }
 }
 
 function logPage() {
@@ -811,42 +840,64 @@ function logPage() {
   const search = $("#log-search");
   const pause = $("#log-pause");
   let entries = [];
+  let boot = null;
   let last = 0;
-  let gap = false;
   let paused = false;
+  let loading = false;
 
-  const draw = () => {
-    const min = Number(level.value);
+  const matches = (entry) => {
     const words = search.value.trim().toLowerCase();
-    const shown = entries.filter((e) => e.rank >= min && (!words || e.text.includes(words)));
-    const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
-    const items = shown.map(renderLogEntry);
-    if (gap) items.unshift(element("li", "log-gap", "Earlier lines are no longer kept."));
-    list.replaceChildren(...items);
-    $("#log-empty").hidden = shown.length > 0;
-    $("#log-count").textContent = `${shown.length} of ${entries.length} lines${paused ? " · paused" : " · every 2 seconds"}`;
-    if (atBottom && !paused) window.scrollTo(0, document.body.scrollHeight);
+    return entry.gap || (entry.rank >= Number(level.value) && (!words || entry.text.includes(words)));
+  };
+  const count = () => {
+    const shown = entries.filter((e) => !e.gap && matches(e)).length;
+    const total = entries.filter((e) => !e.gap).length;
+    $("#log-empty").hidden = shown > 0;
+    $("#log-count").textContent = `${shown} of ${total} lines${paused ? " · paused" : " · every 2 seconds"}`;
+  };
+  const atBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+  // The whole list, after a filter change or a restart.
+  const draw = () => {
+    list.replaceChildren(...entries.filter(matches).map(renderLogEntry));
+    count();
+  };
+  // New lines only, so a selection in the older ones stays.
+  const add = (fresh) => {
+    const follow = atBottom();
+    list.append(...fresh.filter(matches).map(renderLogEntry));
+    while (list.children.length > LOG_KEPT + 1) list.firstElementChild.remove();
+    count();
+    if (follow && !paused) window.scrollTo(0, document.body.scrollHeight);
   };
 
   const load = async () => {
-    if (paused || document.hidden) return;
+    if (paused || document.hidden || loading) return;
+    loading = true;
     try {
-      const data = await api("GET", `/api/log?since=${last}`);
+      const data = await api("GET", `/api/log?since=${boot === null ? 0 : last}`);
       say($("#log-message"), "");
-      if (data.last < last) {
-        // Scanbutler started again: its numbering too.
+      if (boot !== null && data.boot !== boot) {
+        // Scanbutler started again, and its numbering with it.
+        boot = null;
         entries = [];
-        last = 0;
-        return load();
+        draw();
+        loading = false;
+        return await load();
       }
-      if (data.gap) gap = true;
-      if (data.lines.length) {
-        entries = entries.concat(data.lines.map((l) => logEntry(l.seq, l.line))).slice(-LOG_KEPT);
+      boot = data.boot;
+      const fresh = data.lines.map((l) => logEntry(l.seq, l.line));
+      if (data.gap) fresh.unshift(LOG_GAP);
+      if (fresh.length) {
+        entries = entries.concat(fresh).slice(-LOG_KEPT);
         last = data.last;
+        add(fresh);
+      } else {
+        count();
       }
-      draw();
     } catch (err) {
       say($("#log-message"), `The log could not be loaded: ${err.message}`);
+    } finally {
+      loading = false;
     }
   };
 
@@ -856,9 +907,10 @@ function logPage() {
     paused = !paused;
     pause.textContent = paused ? "Resume" : "Pause";
     pause.setAttribute("aria-pressed", String(paused));
-    draw();
+    count();
     if (!paused) load();
   });
+  $("#log-download").addEventListener("click", downloadLog);
   load();
   setInterval(load, 2000);
   document.addEventListener("visibilitychange", load);

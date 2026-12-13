@@ -584,7 +584,7 @@ class WebUI:
         @router.get("/api/log")
         def log_lines(_: Admin, since: Annotated[int, Query(ge=0)] = 0) -> dict:
             lines, last, gap = logging_setup.BUFFER.since(since)
-            return {"lines": [{"seq": seq, "line": line} for seq, line in lines], "last": last, "gap": gap}
+            return {"boot": logging_setup.BUFFER.boot, "lines": [{"seq": seq, "line": line} for seq, line in lines], "last": last, "gap": gap}
 
         @router.get("/api/log/download")
         def log_download(_: Admin) -> Response:
