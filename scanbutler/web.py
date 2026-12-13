@@ -66,8 +66,7 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 
-# The navigation: (page id, address, label).
-# (page id, path, label, admin only)
+# The navigation: (page id, address, label, admin only).
 NAV = (
     ("status", "/", "Status", False),
     ("log", "/log", "Log", True),
@@ -214,6 +213,7 @@ class Page:
     id: str
     title: str
     template: str
+    admin_only: bool = False
 
 
 @functools.cache
@@ -248,7 +248,7 @@ LOGIN = Page("login", "Log in · Scanbutler", "login.html")
 STATUS = Page("status", "Status · Scanbutler", "status.html")
 SETTINGS = Page("settings", "Settings · Scanbutler", "settings.html")
 ACCOUNT = Page("account", "Account · Scanbutler", "account.html")
-LOG = Page("log", "Log · Scanbutler", "log.html")
+LOG = Page("log", "Log · Scanbutler", "log.html", admin_only=True)
 
 
 class WebUI:
@@ -474,12 +474,12 @@ class WebUI:
 
         # ---- pages -------------------------------------------------------
 
-        def page_for(request: Request, page: Page, admin_only: bool = False, **values: str) -> Response:
+        def page_for(request: Request, page: Page, **values: str) -> Response:
             probe = Response()
             user = self.session(request, probe)
             if user is None:
                 return RedirectResponse("/login", status_code=303)
-            if admin_only and not user.admin:
+            if page.admin_only and not user.admin:
                 return RedirectResponse("/", status_code=303)
             response = HTMLResponse(render(page, user, user=user.name, **values))
             for cookie in probe.headers.getlist("set-cookie"):  # an extended session
@@ -500,7 +500,7 @@ class WebUI:
 
         @router.get("/log", response_class=HTMLResponse)
         def log_page(request: Request):
-            return page_for(request, LOG, admin_only=True)
+            return page_for(request, LOG)
 
         @router.get("/login", response_class=HTMLResponse)
         def login_page(request: Request):

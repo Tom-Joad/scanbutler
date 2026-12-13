@@ -52,13 +52,14 @@ function element(tag, className, text) {
   return node;
 }
 
-// Times as bare local dates and times: 2026-12-12 14:05.
-function when(iso) {
+// Times as bare local dates and times: 2026-12-12 14:05 (with seconds: 14:05:09).
+function when(iso, seconds = false) {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}${seconds ? `:${pad(d.getSeconds())}` : ""}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
 }
 
 // ---- Passkeys ------------------------------------------------------------
@@ -775,14 +776,6 @@ function waitForRestart(oldBoot) {
 const LEVELS = { DEBUG: 10, INFO: 20, WARNING: 30, ERROR: 40, CRITICAL: 50 };
 const LOG_KEPT = 2000;
 
-// Local date and time to the second: 2026-12-12 14:05:09.
-function logTime(iso) {
-  const d = new Date(iso);
-  if (!iso || Number.isNaN(d.getTime())) return iso || "";
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
 function logEntry(seq, text) {
   let line;
   try {
@@ -795,7 +788,7 @@ function logEntry(seq, text) {
   const rest = Object.entries(fields)
     .map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
     .join(" ");
-  const time = logTime(ts);
+  const time = when(ts, true);
   const shown = { seq, time, level: String(level ?? ""), rank: LEVELS[level] || 0, event: String(event ?? ""), rest };
   // Searched as the page shows it.
   shown.text = `${time} ${shown.level} ${shown.event} ${rest}`.toLowerCase();
@@ -877,12 +870,11 @@ function logPage() {
       const data = await api("GET", `/api/log?since=${boot === null ? 0 : last}`);
       say($("#log-message"), "");
       if (boot !== null && data.boot !== boot) {
-        // Scanbutler started again, and its numbering with it.
+        // Scanbutler started again, and its numbering with it: the next load starts over.
         boot = null;
         entries = [];
         draw();
-        loading = false;
-        return await load();
+        return;
       }
       boot = data.boot;
       const fresh = data.lines.map((l) => logEntry(l.seq, l.line));
@@ -901,8 +893,12 @@ function logPage() {
     }
   };
 
+  let typing;
   level.addEventListener("change", draw);
-  search.addEventListener("input", draw);
+  search.addEventListener("input", () => {
+    clearTimeout(typing);
+    typing = setTimeout(draw, 150);
+  });
   pause.addEventListener("click", () => {
     paused = !paused;
     pause.textContent = paused ? "Resume" : "Pause";

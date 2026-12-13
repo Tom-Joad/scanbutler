@@ -99,7 +99,8 @@ h2 {
 }
 
 code,
-pre {
+pre,
+.log {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 15px;
 }
@@ -770,7 +771,6 @@ table.usage td:first-child {
   margin: var(--space-14) 0 0;
   padding: 0;
   border-top: var(--stroke-structural) solid var(--border-structural);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 14px;
 }
 
