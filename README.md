@@ -1299,8 +1299,11 @@ docker exec scanbutler scanbutler fill --dry-run 1201 1202 1203
 
 For each document id, one JSON line on the terminal holds the current values
 (`current`) and the proposal (`proposed`); a name that would be created ends
-in `(new)`, names that would be left out are under `left_out`. Nothing is
-written to Paperless. The dry run reads with `PAPERLESS_FILL_TOKEN`, or with
+in `(new)`, names that would be left out are under `left_out`. `result`
+shows the document as it would be afterwards: the proposal over the current
+values, and the tags it has plus the proposed ones and the marker tag (tags
+are only ever added). A document without a proposal shows what it would get
+then, the unfilled tag. Nothing is written to Paperless. The dry run reads with `PAPERLESS_FILL_TOKEN`, or with
 `PAPERLESS_TOKEN` (`--profile paperless-2`: `PAPERLESS_2_TOKEN`), and uses
 the document's content in Paperless as the text. Its chat requests cost the
 same as for a new document and are counted in the usage figures; the log

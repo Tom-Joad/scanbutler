@@ -699,11 +699,13 @@ def dry_run(filler: Filler, document_ids: list[int], chat) -> Iterator[dict]:
         page = Page(index=0, markdown=str(current.get("content") or ""), header="", footer="", has_images=False)
         proposal, reason = filler.analyse([page], chat, catalog)
         entry: dict[str, Any] = {"document": document_id, "current": _current(current, catalog), "proposed": None}
+        resolved = None
         if proposal is None:
             entry["unfilled"] = reason
         else:
             resolved = filler.resolve(proposal, catalog, create=False)
             entry["proposed"] = _proposed(resolved, proposal, catalog, filler.fill)
+        entry["result"] = _result(entry["current"], resolved, catalog, filler.fill)
         yield entry
 
 
@@ -717,6 +719,33 @@ def _current(document: dict, catalog: Catalog) -> dict:
         "document_type": catalog.name_of("document_type", document.get("document_type")),
         "custom_fields": {custom_names.get(i.get("field"), i.get("field")): i.get("value") for i in document.get("custom_fields") or []},
     }
+
+
+def _result(current: dict, resolved: Resolved | None, catalog: Catalog, fill: PaperlessFill) -> dict:
+    """The document as `apply` would leave it: the proposal over the current values, tags added to."""
+    out = dict(current, tags=list(current["tags"]), custom_fields=dict(current["custom_fields"]))
+    own = [fill.marker_tag] if resolved else [fill.marker_tag, fill.unfilled_tag]
+    added = [_named(catalog, "tags", name) for name in own if name]
+    if resolved is not None:
+        for field_name in ("title", "created"):
+            if field_name in resolved.fields:
+                out[field_name] = resolved.fields[field_name]
+        for field_name in ("correspondent", "document_type"):
+            if field_name in resolved.fields:
+                out[field_name] = catalog.name_of(field_name, resolved.fields[field_name])
+            elif new := resolved.created.get(field_name):
+                out[field_name] = f"{new[0]} (new)"
+        custom_names = catalog.custom_names()
+        out["custom_fields"].update({custom_names.get(k, k): v for k, v in resolved.custom.items()})
+        added = [catalog.name_of("tags", t) for t in resolved.tag_ids] + [f"{n} (new)" for n in resolved.created.get("tags", [])] + added
+    out["tags"] = list(dict.fromkeys([*out["tags"], *added]))
+    return out
+
+
+def _named(catalog: Catalog, field_name: str, name: str) -> str:
+    """The name of an existing object as Paperless spells it, or the name marked as new."""
+    obj = catalog.indexes[field_name].find(name)
+    return obj["name"] if obj is not None else f"{name} (new)"
 
 
 def _proposed(resolved: Resolved, proposal: Proposal, catalog: Catalog, fill: PaperlessFill) -> dict:
