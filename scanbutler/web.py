@@ -1,4 +1,4 @@
-"""The web interface: login (password and passkeys), status page, account.
+"""The web interface: login (password and passkeys), status, log, settings, account.
 
 It runs on the HTTP API's server and port (api.py). Every page and every
 JSON route needs a login, except the login page itself, /health and
