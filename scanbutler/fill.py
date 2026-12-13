@@ -24,9 +24,10 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from collections.abc import Iterator
+from pathlib import PurePath
 from typing import Any
 
-from .config import PaperlessFill, Profile, Settings
+from .config import FILL_FIELDS, PaperlessFill, Profile, Settings
 from .metadata import document_text, normalize_date
 from .ocr import Page
 from .paperless import PaperlessClient, PaperlessError, PaperlessForbidden, PaperlessUnavailable
@@ -510,6 +511,21 @@ class Filler:
         the file then waits in the inbox. An answer that is no use for this
         one document gives None: it is uploaded without the fields.
         """
+        request, reason = self.prepare(pages, catalog)
+        if request is None:
+            return None, reason
+        try:
+            answer = chat.chat_json(*request, "paperless_fill")
+        except (ApiLimitError, ApiUnavailable):
+            raise
+        except ApiError as exc:
+            # A refusal, a cut-off or malformed answer, a request the
+            # provider won't take for this document.
+            return None, f"no usable answer: {str(exc)[:200]}"
+        return self.interpret(answer)
+
+    def prepare(self, pages: list[Page], catalog: Catalog | None = None) -> tuple[tuple[str, str, dict] | None, str]:
+        """(system, text, schema) to ask the model, or None and why there is nothing to ask."""
         if sum(page.text_chars() for page in pages) < MIN_TEXT_CHARS:
             return None, "too little text"
         try:
@@ -523,15 +539,10 @@ class Filler:
         if not schema["properties"]:
             # Only custom fields, and none of them found in Paperless: nothing to ask for.
             return None, "nothing to fill"
-        text = document_text(pages, self.settings.metadata_max_chars)
-        try:
-            answer = chat.chat_json(system, text, schema, "paperless_fill")
-        except (ApiLimitError, ApiUnavailable):
-            raise
-        except ApiError as exc:
-            # A refusal, a cut-off or malformed answer, a request the
-            # provider won't take for this document.
-            return None, f"no usable answer: {str(exc)[:200]}"
+        return (system, document_text(pages, self.settings.metadata_max_chars), schema), ""
+
+    def interpret(self, answer: Any) -> tuple[Proposal | None, str]:
+        """The proposal in the model's answer, or None and why it is no use."""
         try:
             proposal = Proposal.from_answer(answer, self.fill)
         except ValueError as exc:
@@ -616,32 +627,44 @@ class Filler:
         Nothing here fails the file: the document exists in Paperless either way.
         """
         try:
-            current = self.client.document(document_id)
-            catalog = self.catalog()
-            share = self._share_with(current)
-            resolved = self.resolve(proposal, catalog, create=True, share_with=share) if proposal else Resolved()
-            own = self._own_tags(catalog, own_tag_names(self.fill, proposal is not None), share)
-            fields = dict(resolved.fields, tags=_union(current.get("tags"), resolved.tag_ids, own))
-            if resolved.custom:
-                values = {item["field"]: item.get("value") for item in current.get("custom_fields") or [] if "field" in item}
-                values.update(resolved.custom)
-                fields["custom_fields"] = [{"field": key, "value": value} for key, value in values.items()]
-            if content is not None:
-                fields["content"] = content
-            try:
-                self.client.update_document(document_id, fields)
-            except PaperlessError as exc:
-                if "custom_fields" not in fields:
-                    raise
-                # One value Paperless won't take must not cost the title and the rest.
-                log.warning("paperless custom fields not accepted", extra={"document": document_id, "error": str(exc)[:300]})
-                del fields["custom_fields"]
-                resolved.custom.clear()
-                self.client.update_document(document_id, fields)
+            self.write(document_id, proposal, content)
         except (PaperlessError, PaperlessUnavailable) as exc:
             # A 403: the fill user may not change this document (yet).
             log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:300]})
             return self._mark_unfilled(document_id, content)
+        return content is not None
+
+    def write(self, document_id: int, proposal: Proposal | None, content: str | None = None, choice: RunChoice | None = None) -> None:
+        """One PATCH: the proposal, cut to `choice` for the document as it is now, and the choice's own tags.
+
+        PaperlessError and PaperlessUnavailable go to the caller.
+        """
+        choice = choice or RunChoice()
+        current = self.client.document(document_id)
+        catalog = self.catalog()
+        own_names = choice.own_names(self.fill, proposal is not None)
+        if proposal is not None:
+            proposal = choice.restrict(proposal, current, catalog)
+        share = self._share_with(current)
+        resolved = self.resolve(proposal, catalog, create=True, share_with=share) if proposal else Resolved()
+        own = self._own_tags(catalog, own_names, share)
+        fields = dict(resolved.fields, tags=_union(current.get("tags"), resolved.tag_ids, own))
+        if resolved.custom:
+            values = {item["field"]: item.get("value") for item in current.get("custom_fields") or [] if "field" in item}
+            values.update(resolved.custom)
+            fields["custom_fields"] = [{"field": key, "value": value} for key, value in values.items()]
+        if content is not None:
+            fields["content"] = content
+        try:
+            self.client.update_document(document_id, fields)
+        except PaperlessError as exc:
+            if "custom_fields" not in fields:
+                raise
+            # One value Paperless won't take must not cost the title and the rest.
+            log.warning("paperless custom fields not accepted", extra={"document": document_id, "error": str(exc)[:300]})
+            del fields["custom_fields"]
+            resolved.custom.clear()
+            self.client.update_document(document_id, fields)
         log.info(
             "paperless fields filled" if proposal else "paperless document marked unfilled",
             extra={
@@ -653,7 +676,6 @@ class Filler:
                 "new_objects": resolved.created,
             },
         )
-        return content is not None
 
     def _mark_unfilled(self, document_id: int, content: str | None) -> bool:
         """After a failed PATCH: the unfilled tag (and the content) as the input's own user."""
@@ -681,6 +703,61 @@ def own_tag_names(fill: PaperlessFill, filled: bool) -> list[str]:
     return [fill.marker_tag] if filled else [fill.marker_tag, fill.unfilled_tag]
 
 
+@dataclass(frozen=True)
+class RunChoice:
+    """What one run over existing documents may change (`scanbutler fill`)."""
+
+    # None: every field of PAPERLESS_FILL.
+    fields: frozenset[str] | None = None
+    # Leave values the document already has; tags are only ever added anyway.
+    only_empty: bool = False
+    # Set for a run that writes: a document done gets this tag instead of the marker.
+    progress_tag: str = ""
+
+    def own_names(self, fill: PaperlessFill, filled: bool) -> list[str]:
+        """The tags this run adds itself: the progress tag, or the unfilled tag when nothing was filled."""
+        if not self.progress_tag:
+            return own_tag_names(fill, filled)
+        return [self.progress_tag] if filled else [fill.unfilled_tag]
+
+    def restrict(self, proposal: Proposal, document: dict, catalog: Catalog) -> Proposal:
+        """The proposal without the fields this run leaves alone."""
+        keep = {name for name in FILL_FIELDS if self.fields is None or name in self.fields}
+        if self.only_empty:
+            # Paperless always has a date and starts the title as the file
+            # name: a title still equal to it counts as empty, the date never.
+            keep.discard("created")
+            if not _title_is_file_name(document):
+                keep.discard("title")
+            for field_name in ("correspondent", "document_type"):
+                if document.get(field_name) is not None:
+                    keep.discard(field_name)
+        custom = proposal.custom_fields if "custom_fields" in keep else {}
+        if custom and self.only_empty:
+            names = catalog.custom_names()
+            filled = {
+                str(names.get(item.get("field"), "")).casefold()
+                for item in document.get("custom_fields") or []
+                if item.get("value") not in (None, "")
+            }
+            custom = {name: value for name, value in custom.items() if str(name).casefold() not in filled}
+        return Proposal(
+            title=proposal.title if "title" in keep else "",
+            created=proposal.created if "created" in keep else None,
+            tags=proposal.tags if "tags" in keep else [],
+            correspondent=proposal.correspondent if "correspondent" in keep else "",
+            document_type=proposal.document_type if "document_type" in keep else "",
+            custom_fields=dict(custom),
+        )
+
+
+def _title_is_file_name(document: dict) -> bool:
+    """Whether the title is still what Paperless takes from the file name (or nothing)."""
+    title = str(document.get("title") or "").strip()
+    stem = PurePath(str(document.get("original_file_name") or "")).stem
+    return not title or title.casefold() == stem.strip().casefold()
+
+
 def _union(current: Any, chosen: list[int], own: list[int]) -> list[int]:
     """The document's tags (PAPERLESS_TAGS, workflow tags) plus the chosen ones and Scanbutler's own."""
     tags = [t for t in current if isinstance(t, int)] if isinstance(current, list) else []
@@ -690,8 +767,14 @@ def _union(current: Any, chosen: list[int], own: list[int]) -> list[int]:
 # --- Dry run ---------------------------------------------------------------------
 
 
-def dry_run(filler: Filler, document_ids: list[int], chat) -> Iterator[dict]:
+def content_page(document: dict) -> Page:
+    """A Paperless document's content as the one page the model reads."""
+    return Page(index=0, markdown=str(document.get("content") or ""), header="", footer="", has_images=False)
+
+
+def dry_run(filler: Filler, document_ids: list[int], chat, choice: RunChoice | None = None) -> Iterator[dict]:
     """Current and proposed values of existing documents, one by one; writes nothing to Paperless."""
+    choice = choice or RunChoice()
     catalog = filler.catalog()
     for document_id in document_ids:
         try:
@@ -700,15 +783,16 @@ def dry_run(filler: Filler, document_ids: list[int], chat) -> Iterator[dict]:
             # Such as a 404 or 403: no such document, or the token may not see it.
             yield {"document": document_id, "error": str(exc)[:300]}
             continue
-        page = Page(index=0, markdown=str(current.get("content") or ""), header="", footer="", has_images=False)
-        proposal, reason = filler.analyse([page], chat, catalog)
+        proposal, reason = filler.analyse([content_page(current)], chat, catalog)
         entry: dict[str, Any] = {"document": document_id, "current": _current(current, catalog), "proposed": None}
         if proposal is None:
             entry["unfilled"] = reason
         else:
+            proposal = choice.restrict(proposal, current, catalog)
             resolved = filler.resolve(proposal, catalog, create=False)
             entry["proposed"] = _proposed(resolved, proposal, catalog, filler.fill)
-        entry["result"] = _result(entry["current"], entry["proposed"], catalog, filler.fill)
+        own = choice.own_names(filler.fill, proposal is not None)
+        entry["result"] = _result(entry["current"], entry["proposed"], catalog, own)
         yield entry
 
 
@@ -724,14 +808,14 @@ def _current(document: dict, catalog: Catalog) -> dict:
     }
 
 
-def _result(current: dict, proposed: dict | None, catalog: Catalog, fill: PaperlessFill) -> dict:
+def _result(current: dict, proposed: dict | None, catalog: Catalog, own_names: list[str]) -> dict:
     """The document as `apply` would leave it: the proposal over the current values, tags added to."""
-    filled, proposed = proposed is not None, proposed or {}
+    proposed = proposed or {}
     out = dict(current, custom_fields={**current["custom_fields"], **proposed.get("custom_fields", {})})
     for field_name in ("title", "created", "correspondent", "document_type"):
         if proposed.get(field_name) is not None:
             out[field_name] = proposed[field_name]
-    own = [_named(catalog, "tags", name) for name in own_tag_names(fill, filled) if name]
+    own = [_named(catalog, "tags", name) for name in own_names if name]
     out["tags"] = list(dict.fromkeys([*current["tags"], *proposed.get("tags", []), *own]))
     return out
 

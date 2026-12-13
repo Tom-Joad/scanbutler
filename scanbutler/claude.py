@@ -339,7 +339,11 @@ class ClaudeClient(ApiClient):
                 last_logged = progress
             time.sleep(poll_seconds)
 
-    def batch_results(self, job: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    def cancel_batch(self, job_id: str) -> None:
+        """Stop a batch that is still running; requests already answered are still billed."""
+        self._request("POST", f"/messages/batches/{job_id}/cancel")
+
+    def batch_results(self, job: dict[str, Any], model: str | None = None) -> dict[str, dict[str, Any]]:
         """custom_id -> message, for every request that succeeded.
 
         Read from the batch's results path under ANTHROPIC_API_BASE rather
@@ -356,9 +360,9 @@ class ClaudeClient(ApiClient):
             result = record.get("result") or {}
             if result.get("type") == "succeeded" and isinstance(result.get("message"), dict):
                 results[record["custom_id"]] = result["message"]
-        # Only OCR runs as a batch. Counted under the name the request used:
-        # the answer may name the dated model instead.
-        self.count(list(results.values()), self.ocr_model, "batch")
+        # Counted under the name the request used (the OCR model unless
+        # given): the answer may name the dated model instead.
+        self.count(list(results.values()), model or self.ocr_model, "batch")
         return results
 
     def delete_files(self, file_ids: list[str | None]) -> None:
@@ -374,9 +378,13 @@ class ClaudeClient(ApiClient):
 
     # --- Chat ------------------------------------------------------------------
 
+    def chat_params(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+        """The Messages request `chat_json` sends, for a batch."""
+        return self._params(self.llm_model, system, [{"type": "text", "text": user}], schema, 16000)
+
     def chat_json(self, system: str, user: str, schema: dict[str, Any], name: str) -> dict[str, Any]:
         """One schema-constrained answer. One re-ask after a cut-off or malformed answer."""
-        params = self._params(self.llm_model, system, [{"type": "text", "text": user}], schema, 16000)
+        params = self.chat_params(system, user, schema)
         for attempt in (1, 2):
             try:
                 return message_json(self.message(params), f"chat ({name})")

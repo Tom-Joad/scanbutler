@@ -15,6 +15,19 @@ layout, a changed webhook payload) only comes with a new major version.
   tags, correspondents and document types: the next document within five
   minutes pays a tenth or less for them. Batch requests keep the cache for an
   hour.
+- `scanbutler fill --apply` fills in documents already in Paperless, as
+  Claude batches at half price. Choose the documents by ids, tag, date or
+  all of them, and for each run whether values a document has stay
+  (`--only-empty`) or are replaced (`--overwrite`), and which fields. Without
+  `--yes` it prints an estimate of tokens and cost. Documents done get a
+  progress tag, so a stopped run starts where it left off; `fill --retag`
+  swaps that tag for another one afterwards.
+- `scanbutler fill --dry-run` takes the same options and shows a sample of
+  the selection.
+
+### Fixed
+- The README's example prices for the Home Assistant cost sensor had Claude
+  Haiku 5.5 at ten times its price.
 
 ## [2.3.0] - 2026-12-12
 

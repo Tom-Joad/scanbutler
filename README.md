@@ -733,7 +733,7 @@ tokens, and per 1,000 pages for Mistral OCR.
         state: >
           {# YOUR prices, per million tokens; batch is taken as half price. #}
           {% set prices = {
-               "claude-haiku-5-5": {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25},
+               "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125},
                "mistral-large-4-0": {"input": 0.5, "output": 1.5, "cache_read": 0.05, "cache_write": 0} } %}
           {% set price_per_1000_pages = 2.0 %}
           {% set ns = namespace(total=0) %}
@@ -1314,9 +1314,66 @@ gets only the number of documents.
 well under a cent, a little more the longer your lists of tags and
 correspondents. With Claude, the instructions and the lists are cached: a
 document that follows within five minutes (in a batch: within the hour)
-pays a tenth or less for them, the first one a quarter more. `cache_read` and
-`cache_write` in the usage figures show it. The document's text and the names in those lists go to the
-chat provider ([Privacy](#privacy)).
+pays a tenth or less for them, the first one a quarter more. `cache_read`
+and `cache_write` in the usage figures show it. The document's text and the
+names in those lists go to the chat provider ([Privacy](#privacy)).
+
+### Filling in existing documents
+
+The documents already in Paperless can be filled in afterwards, from their
+content in Paperless. They go to Claude as message batches: half the price,
+answers within minutes to hours. This needs Claude as the chat provider of
+the input (`--profile`, default `paperless`) and runs in the container:
+
+```
+docker exec scanbutler scanbutler fill --apply --only-empty --all
+```
+
+Without `--yes` that only prints an estimate as one JSON line: the number of
+documents and batches, the tokens and, for the Claude 5.5 models, a rough
+cost in dollars. Nothing is sent or written. Add `--yes` to start.
+
+Which documents (several parts narrow it down together):
+
+| Option | Documents |
+|---|---|
+| `--ids 1-500,612` | with these ids |
+| `--tag NAME` | with this tag |
+| `--created-from` / `--created-to YYYY-MM-DD` | dated within these days |
+| `--added-from` / `--added-to YYYY-MM-DD` | added to Paperless within these days |
+| `--all` | all of them; `--apply` needs one of these options |
+| `--limit N` | at most N of them |
+
+What may change, chosen for each run:
+
+- `--only-empty` leaves the values a document already has: a correspondent,
+  a document type, filled-in custom fields, and a title other than the file
+  name Paperless started it with. The date always counts as set.
+- `--overwrite` replaces them with the proposal.
+- `--fields title,correspondent` limits the run to some of the fields of
+  `PAPERLESS_FILL`.
+- Tags are only ever added, never removed.
+
+A document done gets the progress tag (`--progress-tag`, default
+`scanbutler-backfill`) instead of the marker tag; one Claude can't fill
+(too little text, no usable answer) gets the unfilled tag. Both are left out
+by the next run, so stopping and starting again costs nothing twice; a run
+picks up its stopped batch first, with the choices it was started with. To
+retry the unfilled ones, select them with `--tag scanbutler-unfilled`.
+`fill --abandon` cancels a stopped run's batch instead.
+
+Try a run first: `--dry-run` with the same options shows the first 10
+documents of the selection (or `--limit`) as described above, with `result`
+showing the progress tag. After the run, swap the progress tag for your
+marker on every document in one go:
+
+```
+docker exec scanbutler scanbutler fill --retag scanbutler-backfill ai-processed
+```
+
+Documents go 500 to a batch. The log gets ids and counts, the terminal the
+counts of documents filled, unfilled and not answered (a request that
+failed or expired; the next run tries it again).
 
 ### Shared tags, correspondents and document types
 
