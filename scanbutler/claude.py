@@ -127,6 +127,16 @@ def _message_text(message: dict[str, Any]) -> str:
     )
 
 
+def _hour_cache(params: dict[str, Any]) -> dict[str, Any]:
+    """The request with its instructions cached for an hour instead of five minutes.
+
+    Rewritten here because the same params serve direct calls; `system` is the
+    list of blocks `ClaudeClient._params` builds.
+    """
+    hour = {"type": "ephemeral", "ttl": "1h"}
+    return dict(params, system=[dict(block, cache_control=hour) for block in params["system"]])
+
+
 def message_json(message: dict[str, Any], what: str) -> dict[str, Any]:
     """The schema-constrained JSON of a message; Unusable for a refusal or a cut-off answer.
 
@@ -200,7 +210,11 @@ class ClaudeClient(ApiClient):
         params: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
-            "system": system,
+            # The instructions (and, for filling, the lists of names) come
+            # first and stay the same between documents: cached, a repeat
+            # costs a tenth. Below the model's minimum length nothing is
+            # cached, and nothing is charged for trying.
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": content}],
             # No temperature: the 5.5 models reject sampling parameters.
             "output_config": {"effort": self.effort, "format": {"type": "json_schema", "schema": schema}},
@@ -290,7 +304,9 @@ class ClaudeClient(ApiClient):
         after a transport error that may have reached the server, which could
         leave a second batch behind.
         """
-        body = {"requests": [{"custom_id": cid, "params": params} for cid, params in lines]}
+        # A batch's requests run spread over minutes or hours: the 5-minute
+        # cache would be gone between them.
+        body = {"requests": [{"custom_id": cid, "params": _hour_cache(params)} for cid, params in lines]}
         batch = self._post("/messages/batches", body, repeatable=False)
         log.info("batch submitted", extra={"provider": self.provider, "job": batch["id"], "requests": len(lines)})
         return {"job": batch["id"], "input_file": batch["id"]}

@@ -11,6 +11,10 @@ layout, a changed webhook payload) only comes with a new major version.
 - `scanbutler fill --dry-run` shows each document as it would be after
   filling (`result`): the proposal over the current values, the current tags
   plus the proposed ones and the marker tag.
+- Claude requests cache their instructions, for filling also the lists of
+  tags, correspondents and document types: the next document within five
+  minutes pays a tenth or less for them. Batch requests keep the cache for an
+  hour.
 
 ## [2.3.0] - 2026-12-12
 

@@ -1312,7 +1312,10 @@ gets only the number of documents.
 
 **Cost and privacy.** One chat request per document; with Claude Haiku 5.5
 well under a cent, a little more the longer your lists of tags and
-correspondents. The document's text and the names in those lists go to the
+correspondents. With Claude, the instructions and the lists are cached: a
+document that follows within five minutes (in a batch: within the hour)
+pays a tenth or less for them, the first one a quarter more. `cache_read` and
+`cache_write` in the usage figures show it. The document's text and the names in those lists go to the
 chat provider ([Privacy](#privacy)).
 
 ### Shared tags, correspondents and document types

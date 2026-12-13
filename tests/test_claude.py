@@ -144,6 +144,9 @@ def test_chat_sends_effort_and_schema_without_sampling_parameters(counted):
     assert body["output_config"]["effort"] == "low" and body["output_config"]["format"]["type"] == "json_schema"
     assert "temperature" not in body and "top_p" not in body
     assert body["inference_geo"] == "us"
+    # The instructions are cached for the next document; the document itself is not.
+    assert body["system"] == [{"type": "text", "text": "system", "cache_control": {"type": "ephemeral"}}]
+    assert "cache_control" not in body["messages"][0]["content"][0]
     assert counted() == {"claude": {"llm-model": {"direct": {"input": 100, "output": 20, "cache_read": 0, "cache_write": 0, "pages": 0}}}}
 
 
@@ -207,6 +210,8 @@ def test_batch_reads_every_page_and_deletes_the_batch(tmp_path, counted):
     # OCR_CHUNK_PAGES=50 is capped for Claude: 12 pages in chunks of 5.
     assert len(fake.batches["msgbatch_0"]["requests"]) == -(-len(TEXTS) // MAX_CHUNK_PAGES)
     assert fake.deleted == ["msgbatch_0"]
+    # Batch requests run spread out: their cached instructions are kept for an hour.
+    assert all(r["params"]["system"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"} for r in fake.batches["msgbatch_0"]["requests"])
     assert "POST /messages" not in fake.calls  # nothing at full price
     assert not (tmp_path / "ocr" / BATCH_STATE).exists()
     # Counted as batch tokens, under the OCR model, once per chunk.
