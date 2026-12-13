@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import os
 import threading
 import time
@@ -14,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from scanbutler import accounts as accounts_module
-from scanbutler import api, web
+from scanbutler import api, logging_setup, web
 from scanbutler.__main__ import main
 from scanbutler.accounts import AccountError, Accounts, LoginThrottle
 from scanbutler.config import ConfigError, Settings
@@ -361,7 +362,7 @@ def test_changes_need_the_csrf_header(web_settings):
 
 
 def test_every_page_and_json_route_needs_a_login(client, web_settings):
-    for path in ("/", "/settings", "/account"):
+    for path in ("/", "/settings", "/account", "/log"):
         answer = client.get(path, follow_redirects=False)
         assert answer.status_code == 303 and answer.headers["location"] == "/login"
     for method, path in (
@@ -373,12 +374,15 @@ def test_every_page_and_json_route_needs_a_login(client, web_settings):
         ("PUT", "/api/account/password-login"),
         ("POST", "/api/account/passkeys/options"),
         ("DELETE", "/api/account/passkeys/abc"),
+        ("GET", "/api/log"),
+        ("GET", "/api/log/download"),
     ):
         assert client.request(method, path, json={}).status_code == 401, path
     # Every route of the app is either listed here, public, or the API's.
     public = {"/login", "/api/status", "/api/login", "/api/session", "/api/session/passkey/options", "/api/session/passkey", "/health", "/static"}
     checked = {"/", "/settings", "/api/settings", "/account", "/api/status/details", "/api/account", "/api/account/password", "/api/account/password-login",
-               "/api/account/passkeys/options", "/api/account/passkeys", "/api/account/passkeys/{passkey_id}"}
+               "/api/account/passkeys/options", "/api/account/passkeys", "/api/account/passkeys/{passkey_id}",
+               "/log", "/api/log", "/api/log/download"}
     ui = web.WebUI(web_settings, Accounts(web_settings.work_dir / "web"), web.StatusSource())
     paths = {route.path for route in ui.router().routes} | {"/static", "/health"}
     assert paths <= public | checked, paths - public - checked
@@ -603,3 +607,58 @@ def test_user_commands(tmp_path, monkeypatch, capsys):
     assert main(["user", "remove", "ben"]) == 0
     assert main(["user", "remove", "ben"]) == 2
     assert [u.name for u in store.users()] == ["anna"]
+
+
+# ---- log -----------------------------------------------------------------
+
+
+def test_log_buffer_numbers_lines_and_tells_of_a_gap():
+    buffer = logging_setup.LogBuffer(size=3)
+    buffer.setFormatter(logging_setup.JsonFormatter())
+    log = logging.getLogger("scanbutler.test_log_buffer")
+    log.addHandler(buffer)
+    log.setLevel(logging.INFO)
+    try:
+        for n in range(5):
+            log.info("line", extra={"n": n})
+    finally:
+        log.removeHandler(buffer)
+
+    lines, last, gap = buffer.since(0)
+    assert last == 5 and gap  # 1 and 2 are gone
+    assert [seq for seq, _ in lines] == [3, 4, 5]
+    assert json.loads(lines[0][1])["n"] == 2
+    assert buffer.since(2)[2] is False
+    assert buffer.since(4)[0] == [lines[2]] and buffer.since(5) == ([], 5, False)
+    assert buffer.text().count("\n") == 3
+
+
+def test_only_the_admin_reads_the_log(web_settings):
+    client, accounts = make_client(web_settings)
+    accounts.add_user("anna", PASSWORD)  # the first user: the admin
+    accounts.add_user("ben", PASSWORD)
+    logging_setup.BUFFER.setFormatter(logging_setup.JsonFormatter())
+    logging.getLogger("scanbutler").addHandler(logging_setup.BUFFER)
+    try:
+        logging.getLogger("scanbutler.test").warning("visible line", extra={"file": "a.pdf"})
+    finally:
+        logging.getLogger("scanbutler").removeHandler(logging_setup.BUFFER)
+
+    log_in(client, "ben")
+    assert client.get("/api/log").status_code == 403
+    assert client.get("/api/log/download").status_code == 403
+    answer = client.get("/log", follow_redirects=False)
+    assert answer.status_code == 303 and answer.headers["location"] == "/"
+    assert 'href="/log"' not in client.get("/").text
+
+    client.delete("/api/session")
+    log_in(client, "anna")
+    data = client.get("/api/log").json()
+    entry = next(json.loads(item["line"]) for item in data["lines"] if "visible line" in item["line"])
+    assert entry["level"] == "WARNING" and entry["file"] == "a.pdf"
+    assert client.get(f"/api/log?since={data['last']}").json()["lines"] == []
+    assert client.get("/api/log?since=-1").status_code == 422
+    download = client.get("/api/log/download")
+    assert "visible line" in download.text and "attachment" in download.headers["content-disposition"]
+    page = client.get("/log")
+    assert page.status_code == 200 and 'id="log-lines"' in page.text and 'href="/log"' in page.text

@@ -1,6 +1,6 @@
 "use strict";
 
-// Scanbutler's web interface: the login, status and account pages. Text from
+// Scanbutler's web interface: the login, status, log, settings and account pages. Text from
 // the server goes in with textContent only, never as HTML.
 
 const $ = (selector) => document.querySelector(selector);
@@ -770,6 +770,100 @@ function waitForRestart(oldBoot) {
   setTimeout(poll, 1500);
 }
 
-const pages = { login: loginPage, status: statusPage, account: accountPage, settings: loadSettings };
+// ---- Log -----------------------------------------------------------------
+
+const LEVELS = { DEBUG: 10, INFO: 20, WARNING: 30, ERROR: 40, CRITICAL: 50 };
+const LOG_KEPT = 2000;
+
+// Local date and time to the second: 2026-12-12 14:05:09.
+function logTime(iso) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return iso || "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function logEntry(seq, text) {
+  let line;
+  try {
+    line = JSON.parse(text);
+  } catch {
+    line = { event: text };
+  }
+  const { ts, level, event, ...fields } = line;
+  const rest = Object.entries(fields)
+    .map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
+    .join(" ");
+  return { seq, ts, level: level || "", rank: LEVELS[level] || 0, event: String(event ?? ""), rest, text: text.toLowerCase() };
+}
+
+function renderLogEntry(entry) {
+  const item = element("li", entry.rank >= 40 ? "is-error" : entry.rank >= 30 ? "is-warning" : "");
+  item.append(element("span", "log-time", logTime(entry.ts)), element("span", "log-level", entry.level));
+  item.append(element("span", "log-event", entry.event));
+  if (entry.rest) item.append(element("span", "log-fields", entry.rest));
+  return item;
+}
+
+function logPage() {
+  const list = $("#log-lines");
+  const level = $("#log-level");
+  const search = $("#log-search");
+  const pause = $("#log-pause");
+  let entries = [];
+  let last = 0;
+  let gap = false;
+  let paused = false;
+
+  const draw = () => {
+    const min = Number(level.value);
+    const words = search.value.trim().toLowerCase();
+    const shown = entries.filter((e) => e.rank >= min && (!words || e.text.includes(words)));
+    const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+    const items = shown.map(renderLogEntry);
+    if (gap) items.unshift(element("li", "log-gap", "Earlier lines are no longer kept."));
+    list.replaceChildren(...items);
+    $("#log-empty").hidden = shown.length > 0;
+    $("#log-count").textContent = `${shown.length} of ${entries.length} lines${paused ? " · paused" : " · every 2 seconds"}`;
+    if (atBottom && !paused) window.scrollTo(0, document.body.scrollHeight);
+  };
+
+  const load = async () => {
+    if (paused || document.hidden) return;
+    try {
+      const data = await api("GET", `/api/log?since=${last}`);
+      say($("#log-message"), "");
+      if (data.last < last) {
+        // Scanbutler started again: its numbering too.
+        entries = [];
+        last = 0;
+        return load();
+      }
+      if (data.gap) gap = true;
+      if (data.lines.length) {
+        entries = entries.concat(data.lines.map((l) => logEntry(l.seq, l.line))).slice(-LOG_KEPT);
+        last = data.last;
+      }
+      draw();
+    } catch (err) {
+      say($("#log-message"), `The log could not be loaded: ${err.message}`);
+    }
+  };
+
+  level.addEventListener("change", draw);
+  search.addEventListener("input", draw);
+  pause.addEventListener("click", () => {
+    paused = !paused;
+    pause.textContent = paused ? "Resume" : "Pause";
+    pause.setAttribute("aria-pressed", String(paused));
+    draw();
+    if (!paused) load();
+  });
+  load();
+  setInterval(load, 2000);
+  document.addEventListener("visibilitychange", load);
+}
+
+const pages = { login: loginPage, status: statusPage, account: accountPage, settings: loadSettings, log: logPage };
 const start = pages[document.body.dataset.page];
 if (start) start();
