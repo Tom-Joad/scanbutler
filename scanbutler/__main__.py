@@ -16,7 +16,6 @@ from pathlib import Path, PurePosixPath
 
 from . import __version__, backfill, dns, fill, keycheck, languages, logging_setup, pdfops, settings_file, usage
 from .accounts import AccountError, Accounts, Busy, StoreUnreadable, check_name
-from .claude import ClaudeClient
 from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, memory_limit_bytes
 from .paperless import PaperlessUnavailable, client_for
 from .pipeline import mark_archived, process_for_paperless, process_stack, rebuild, sha256
@@ -131,12 +130,9 @@ def _fill_with(args, settings, profile, filler, clients, selection, choice) -> i
     if args.retag:
         print(json.dumps({"documents": backfill.retag(filler, filler.catalog(), *args.retag)}), flush=True)
         return 0
-    chat = pick(clients, profile.chat)
     if args.dry_run:
-        return _fill_dry_run(args, filler, chat, selection, choice)
-    if not isinstance(chat, ClaudeClient):
-        print("error: --apply sends the documents to Claude as batches; this input's chat provider is not Claude", file=sys.stderr)
-        return 2
+        return _fill_dry_run(args, filler, pick(clients, profile.chat), selection, choice)
+    chat = backfill.claude_chat(clients, profile)
     run = backfill.Run(filler, chat, choice, backfill.state_path(settings.work_dir, profile.name))
     if args.abandon:
         print(json.dumps({"abandoned": run.abandon()}), flush=True)

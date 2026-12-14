@@ -15,7 +15,6 @@ the cookie.
 
 import functools
 import html
-import json
 import logging
 import secrets
 import threading
@@ -35,7 +34,6 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from . import __version__, backfill, fill, keycheck, logging_setup, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
-from .claude import ClaudeClient
 from .config import ConfigError, Profile, Settings
 from .paperless import PaperlessUnavailable
 from .provider import ApiError, pick
@@ -509,11 +507,10 @@ class WebUI:
                 overwrite=body.mode == "overwrite",
                 progress_tag=body.progress_tag,
                 apply=apply,
+                need_documents=True,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
-        if selection.empty and not body.all:
-            raise HTTPException(400, "say which documents: ids, a tag, a date range or all")
         return profile, selection, choice
 
     @contextmanager
@@ -534,16 +531,14 @@ class WebUI:
 
     def fill_state(self) -> dict:
         profiles = []
+        busy = self.fill_jobs.busy()
         for profile in backfill.fill_profiles(self.settings):
             path = backfill.state_path(self.settings.work_dir, profile.name)
-            try:
-                pending = json.loads(path.read_text(encoding="utf-8"))
-                stopped = {"documents": len(pending["documents"]), "only_empty": bool(pending.get("only_empty")), "progress_tag": pending.get("progress_tag")}
-            except (OSError, ValueError, KeyError, TypeError):
-                stopped = None
             # A run from `docker exec` holds the lock: its batch is not a stopped one.
-            elsewhere = not self.fill_jobs.busy() and backfill.lock_held(path)
-            profiles.append({"name": profile.name, "stopped": None if elsewhere else stopped, "running_elsewhere": elsewhere})
+            elsewhere = not busy and backfill.lock_held(path)
+            state = None if busy or elsewhere else backfill.pending(path)
+            stopped = state and {"documents": len(state["documents"]), "only_empty": bool(state.get("only_empty")), "progress_tag": state.get("progress_tag")}
+            profiles.append({"name": profile.name, "stopped": stopped, "running_elsewhere": elsewhere})
         return {
             "enabled": self.settings.paperless_fill.enabled,
             "fields": list(self.settings.paperless_fill.fields),
@@ -552,6 +547,13 @@ class WebUI:
             "profiles": profiles,
             **self.fill_jobs.status(),
         }
+
+    def start_fill(self, profile: Profile, selection: "backfill.Selection | None", choice: fill.RunChoice) -> dict:
+        try:
+            self.fill_jobs.start(profile, selection, choice)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return self.fill_state()
 
     def restart_now(self) -> None:
         log.info("restarting for new settings")
@@ -690,9 +692,10 @@ class WebUI:
             return self.details()
 
         def admin(user: CurrentUser) -> User:
-            # The log names files and documents: only the admin reads it.
+            # The log names files and documents, and a fill run overwrites
+            # documents and costs money: only the admin.
             if not user.admin:
-                raise HTTPException(403, "only the admin (the first user) reads the log")
+                raise HTTPException(403, "only the admin (the first user) may do this")
             return user
 
         Admin = Annotated[User, Depends(admin)]
@@ -713,31 +716,21 @@ class WebUI:
 
         # ---- filling in documents already in Paperless (backfill.py) ------
 
-        def fill_admin(user: CurrentUser) -> User:
-            # A run overwrites documents and costs money: only the admin starts one.
-            if not user.admin:
-                raise HTTPException(403, "only the admin (the first user) fills in documents")
-            return user
-
-        FillAdmin = Annotated[User, Depends(fill_admin)]
-
         @router.get("/api/fill")
-        def fill_view(_: FillAdmin) -> dict:
+        def fill_view(_: Admin) -> dict:
             return self.fill_state()
 
         @router.post("/api/fill/estimate")
-        def fill_estimate(body: FillRequest, _: FillAdmin) -> dict:
+        def fill_estimate(body: FillRequest, _: Admin) -> dict:
             profile, selection, choice = self.fill_choices(body, apply=False)
             with self.filling(profile) as (filler, clients):
-                chat = pick(clients, profile.chat)
-                if not isinstance(chat, ClaudeClient):
-                    raise HTTPException(409, "runs go to Claude as batches, and this input's chat provider is not Claude")
+                chat = backfill.claude_chat(clients, profile)
                 catalog = filler.catalog()
                 documents = backfill.select(filler, catalog, selection, choice)
                 return backfill.estimate(filler, catalog, documents, chat.llm_model)
 
         @router.post("/api/fill/preview")
-        def fill_preview(body: FillRequest, _: FillAdmin) -> dict:
+        def fill_preview(body: FillRequest, _: Admin) -> dict:
             if body.mode is None:
                 # What the run leaves depends on it: the preview shows one or the other.
                 raise HTTPException(400, "say whether to fill only empty fields or to overwrite")
@@ -748,46 +741,35 @@ class WebUI:
                 return {"results": list(fill.dry_run(filler, ids, chat, choice))}
 
         @router.post("/api/fill/start")
-        def fill_start(body: FillStart, user: FillAdmin, request: Request) -> dict:
+        def fill_start(body: FillStart, user: Admin, request: Request) -> dict:
             profile, selection, choice = self.fill_choices(body, apply=True)
             self.confirm_password(request, user, body.password)
-            try:
-                self.fill_jobs.start(profile, selection, choice)
-            except RuntimeError as exc:
-                raise HTTPException(409, str(exc)) from None
             log.info("fill_run_started", extra={"user_id": user.id, "profile": profile.name})
-            return self.fill_state()
+            return self.start_fill(profile, selection, choice)
 
         @router.post("/api/fill/resume")
-        def fill_resume(body: FillProfile, user: FillAdmin, request: Request) -> dict:
+        def fill_resume(body: FillProfile, user: Admin, request: Request) -> dict:
             profile = self.fill_profile(body.profile)
             self.confirm_password(request, user, body.password)
-            try:
-                # The stopped batch is written with the choice it was sent with.
-                self.fill_jobs.start(profile, None, fill.RunChoice(progress_tag=backfill.PROGRESS_TAG))
-            except RuntimeError as exc:
-                raise HTTPException(409, str(exc)) from None
-            return self.fill_state()
+            # The stopped batch is written with the choice it was sent with.
+            return self.start_fill(profile, None, fill.RunChoice(progress_tag=backfill.PROGRESS_TAG))
 
         @router.post("/api/fill/stop")
-        def fill_stop(user: FillAdmin) -> dict:
+        def fill_stop(user: Admin) -> dict:
             self.fill_jobs.stop()
             log.info("fill_run_stopped", extra={"user_id": user.id})
             return self.fill_state()
 
         @router.post("/api/fill/abandon")
-        def fill_abandon(body: FillProfile, user: FillAdmin, request: Request) -> dict:
+        def fill_abandon(body: FillProfile, user: Admin, request: Request) -> dict:
             profile = self.fill_profile(body.profile)
             self.confirm_password(request, user, body.password)
             with self.filling(profile) as (filler, clients):
-                chat = pick(clients, profile.chat)
-                if not isinstance(chat, ClaudeClient):
-                    raise HTTPException(409, "this input's chat provider is not Claude")
-                run = backfill.Run(filler, chat, fill.RunChoice(), backfill.state_path(self.settings.work_dir, profile.name))
+                run = backfill.Run(filler, backfill.claude_chat(clients, profile), fill.RunChoice(), backfill.state_path(self.settings.work_dir, profile.name))
                 return {"abandoned": run.abandon(), **self.fill_state()}
 
         @router.post("/api/fill/retag")
-        def fill_retag(body: FillRetag, user: FillAdmin, request: Request) -> dict:
+        def fill_retag(body: FillRetag, user: Admin, request: Request) -> dict:
             profile = self.fill_profile(body.profile)
             self.confirm_password(request, user, body.password)
             if self.fill_jobs.busy():

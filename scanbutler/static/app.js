@@ -169,17 +169,20 @@ const COUNTS = [
   ["duplicates", "Duplicates"],
 ];
 
+// A figure with its label in a stat band.
+function stat(label, value) {
+  const cell = element("div", "stat");
+  cell.append(element("dt", "", label), element("dd", "", typeof value === "number" ? value.toLocaleString() : String(value)));
+  return cell;
+}
+
 function renderInput(profile) {
   const block = element("article", "input");
   const head = element("div", "input-head");
   head.append(element("h3", "", profile.name));
   if (profile.paused) head.append(element("span", "state", "Paused"));
   const stats = element("dl", "stats");
-  for (const [key, label] of COUNTS) {
-    const cell = element("div", "stat");
-    cell.append(element("dt", "", label), element("dd", "", String(profile[key])));
-    stats.append(cell);
-  }
+  stats.append(...COUNTS.map(([key, label]) => stat(label, profile[key])));
   block.append(head, stats);
   return block;
 }
@@ -929,12 +932,6 @@ const SHOWN_FIELDS = [
   ["tags", "Tags"],
 ];
 
-function stat(label, value) {
-  const cell = element("div", "stat");
-  cell.append(element("dt", "", label), element("dd", "", typeof value === "number" ? value.toLocaleString("en") : String(value)));
-  return cell;
-}
-
 function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -1007,17 +1004,17 @@ function fillPage() {
     const stats = $("#fill-run-stats");
     const stop = $("#fill-stop");
     stop.hidden = !run;
+    const counts = (run || last || {}).counts || {};
+    if (run || last) stats.replaceChildren(...FILL_COUNTS.map(([key, label]) => stat(label, counts[key] || 0)));
     if (run) {
       const part = run.chunks ? ` · batch ${Math.max(run.chunk, 1)} of ${run.chunks}` : "";
       const what = run.documents === null ? "Selecting documents" : `${plural(run.documents, "document")}${part}`;
       const waiting = run.batch ? " · waiting for Claude" : "";
       $("#fill-run-text").textContent = `${run.stopping ? "Stopping" : "Running"} since ${when(run.started)} · ${run.profile} · ${what}${waiting}`;
       stop.disabled = run.stopping;
-      stats.replaceChildren(...FILL_COUNTS.map(([key, label]) => stat(label, (run.counts || {})[key] || 0)));
     } else if (last) {
       const end = last.error ? `failed: ${last.error}` : last.stopped ? "stopped" : "done";
       $("#fill-run-text").textContent = `Last run ${end} · ${last.profile} · ${when(last.started)} to ${when(last.finished)}`;
-      stats.replaceChildren(...FILL_COUNTS.map(([key, label]) => stat(label, (last.counts || {})[key] || 0)));
     }
   };
 
@@ -1041,8 +1038,13 @@ function fillPage() {
     renderRun();
     if (on) renderStopped();
     $("#fill-start").disabled = Boolean(state.running) || !(estimated && estimated.mode);
+    poll();
+  };
+
+  // Only while a run goes on and the page is seen.
+  const poll = () => {
     clearTimeout(timer);
-    if (state.running) timer = setTimeout(load, FILL_POLL_MS);
+    if (state && state.running && !document.hidden) timer = setTimeout(load, FILL_POLL_MS);
   };
 
   const load = async () => {
@@ -1052,8 +1054,7 @@ function fillPage() {
       render();
     } catch (err) {
       say(message, err.message);
-      clearTimeout(timer);
-      timer = setTimeout(load, FILL_POLL_MS);
+      poll();
     }
   };
 

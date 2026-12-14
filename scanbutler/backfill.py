@@ -13,7 +13,6 @@ Titles, names and the text stay out of the log: it gets ids and counts.
 from __future__ import annotations
 
 import dataclasses
-import fcntl
 import json
 import logging
 import math
@@ -27,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .claude import ClaudeClient, Unusable, message_json
-from .fileio import write_json
+from .fileio import locked, write_json
 from . import fill, keycheck
 from .config import Profile, Settings
 from .fill import KINDS, Catalog, Filler, RunChoice, build_request, content_page
@@ -98,6 +97,7 @@ def choices(
     overwrite: bool = False,
     progress_tag: str = PROGRESS_TAG,
     apply: bool = False,
+    need_documents: bool = False,
 ) -> tuple[Selection, RunChoice]:
     """The documents and changes asked for, by `fill` or the web page; ValueError names what's wrong."""
     # As YYYY-MM-DD, the form they are compared in; ValueError names a bad date.
@@ -115,11 +115,10 @@ def choices(
             raise ValueError(f"the fields are those of PAPERLESS_FILL: {', '.join(settings.paperless_fill.fields)}")
     if only_empty and overwrite:
         raise ValueError("only empty fields or overwrite, not both")
-    if apply:
-        if not (only_empty or overwrite):
-            raise ValueError("say whether to fill only empty fields or to overwrite")
-        if selection.empty and not all_documents:
-            raise ValueError("say which documents: ids, a tag, a date range or all")
+    if apply and not (only_empty or overwrite):
+        raise ValueError("say whether to fill only empty fields or to overwrite")
+    if (apply or need_documents) and selection.empty and not all_documents:
+        raise ValueError("say which documents: ids, a tag, a date range or all")
     if not progress_tag.strip():
         raise ValueError("the progress tag can't be empty")
     return selection, RunChoice(fields=chosen, only_empty=only_empty, progress_tag=progress_tag.strip())
@@ -239,13 +238,11 @@ def estimate(filler: Filler, catalog: Catalog, documents: list[dict], model: str
 
 @contextmanager
 def _locked(path: Path) -> Iterator[None]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_suffix(".lock"), "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("another fill run of this input is going on") from None
-        yield
+    try:
+        with locked(path.with_suffix(".lock"), wait=False):
+            yield
+    except BlockingIOError:
+        raise RuntimeError("another fill run of this input is going on") from None
 
 
 def lock_held(path: Path) -> bool:
@@ -257,6 +254,29 @@ def lock_held(path: Path) -> bool:
         return True
     except OSError:
         return False  # no lock file can be made, so no run holds one
+
+
+def pending(path: Path) -> dict | None:
+    """The batch a stopped run left in the state file `path`, if any."""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(state, dict) and isinstance(state.get("batch"), str) and isinstance(state.get("documents"), list):
+            return state
+        raise ValueError("not a fill batch state")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        # Its documents were never written: the next selection takes them again.
+        log.warning("fill batch state unreadable, ignored", extra={"error": str(exc)[:200]})
+        return None
+
+
+def claude_chat(clients: Providers, profile: Profile) -> ClaudeClient:
+    """The input's chat client, which has to be Claude: runs go to Claude as batches."""
+    chat = pick(clients, profile.chat)
+    if not isinstance(chat, ClaudeClient):
+        raise RuntimeError("runs go to Claude as batches, and this input's chat provider is not Claude")
+    return chat
 
 
 def state_path(work_dir: Path, profile: str) -> Path:
@@ -307,14 +327,7 @@ class Run:
 
     def pending(self) -> dict | None:
         """The batch a stopped run left, if any."""
-        try:
-            return json.loads(self.state_path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError) as exc:
-            # Its documents were never written: the next selection takes them again.
-            log.warning("fill batch state unreadable, ignored", extra={"error": str(exc)[:200]})
-            return None
+        return pending(self.state_path)
 
     def _save(self, state: dict) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -501,10 +514,7 @@ class Jobs:
         last: dict[str, Any] = {"profile": profile.name, "started": self._current["started"]}
         try:
             with opened(self.settings, profile, shared=True) as (filler, clients):
-                chat = pick(clients, profile.chat)
-                if not isinstance(chat, ClaudeClient):
-                    raise RuntimeError("this input's chat provider is not Claude, and runs go to Claude as batches")
-                run = Run(filler, chat, choice, state_path(self.settings.work_dir, profile.name))
+                run = Run(filler, claude_chat(clients, profile), choice, state_path(self.settings.work_dir, profile.name))
                 self._run = run
                 if self._stopping.is_set():
                     run.stop()
@@ -519,6 +529,7 @@ class Jobs:
                 last["counts"] = self._run.counted()
         last["finished"] = _now()
         self.last = last
+        self._run = None  # its filler and lists aren't needed any more
 
 
 def _now() -> str:
