@@ -176,11 +176,12 @@ def test_downsampling_can_be_switched_off(tmp_path, monkeypatch):
 
 
 def test_downsampling_has_a_time_limit(tmp_path, monkeypatch):
-    def hang(cmd, capture_output, text, timeout=None, env=None):
+    def hang(cmd, timeout, env=None):
         assert timeout == 60
         raise subprocess.TimeoutExpired(cmd, timeout)
 
-    monkeypatch.setattr(pdfops.subprocess, "run", hang)
+    # Through run_group, so a restart of the service ends Ghostscript as well.
+    monkeypatch.setattr(pdfops, "run_group", hang)
     with pytest.raises(RuntimeError, match="did not finish"):
         pdfops.downsample_images(tmp_path / "in.pdf", tmp_path / "out.pdf", 600, timeout=60)
 

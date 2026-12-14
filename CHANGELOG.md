@@ -16,6 +16,91 @@ layout, a changed webhook payload) only comes with a new major version.
 - One fill run per input at a time: a second one, from the page or from
   `docker exec`, refuses to start while another runs.
 
+### Changed
+- `callback_url` of the HTTP API may no longer point to link-local addresses
+  (such as a cloud metadata address), to unspecified or multicast addresses,
+  or to Scanbutler's own port on localhost. It is checked when the job is
+  sent in and again before each attempt to post; a malformed URL answers
+  `422`. Hosts in your network and other ports on localhost work as before.
+- With `WEB_TRUSTED_PROXIES=*` (the default), the first request with an
+  `X-Forwarded-For` header logs one info line per start, as a reminder to
+  name the reverse proxy if the port is also reachable directly.
+- Fill: the id, created and added filters go to Paperless, and listing stops
+  once the limit is reached, so a preview no longer downloads the whole
+  archive.
+
+### Fixed
+- A key or a model set on the settings page that the provider refuses later
+  (a revoked key, a retired model) no longer stops the container at its next
+  start, which left no way to fix it but editing `settings.json` by hand.
+  With the web interface on, Scanbutler starts and holds that provider:
+  nothing is sent to it, its files wait in their inboxes, API jobs for it
+  fail at once, the Fill page starts no run, and the status page says what to
+  set. Saving the settings checks again. A key or a model from a container
+  variable still stops the container, as before.
+- After a provider pause, processing no longer stays paused until a restart
+  when the file tried as a probe was a duplicate still being uploaded, met an
+  unreachable Paperless, or was still being written.
+- A file whose Paperless task no longer exists, for example after
+  Paperless's database was restored, is uploaded again instead of waiting 30
+  minutes on every try and never leaving the inbox. If Paperless already has
+  the document, the file is archived as uploaded. A damaged task file no
+  longer fails the file either.
+- With `OCRMYPDF_ENABLED=false`, a crash or a full disk while copying the
+  scan no longer leaves a truncated searchable PDF that every retry reuses.
+- Creating a Claude batch, a Mistral upload or a Mistral batch job is no
+  longer sent again at once after a gateway error (500, 502, 503, 504), which
+  could create and bill a second batch that was never collected or deleted.
+  Only a rate limit or an overload answer is retried; after anything else
+  the file waits in the inbox and is tried again later.
+- An HTML page or another answer that isn't JSON, from a proxy or a captive
+  portal in front of the API, no longer moves files to `failed/`: the file
+  waits in the inbox and is tried again later.
+- Fill: an abandoned batch is deleted at Anthropic once it has stopped
+  cancelling. Until then its id is kept and the delete is tried again at the
+  next run, instead of the batch staying there for 29 days.
+- Fill: if the id of a batch can't be saved (a full disk, say), the batch
+  just sent is cancelled and deleted; a run stopped while sending is named in
+  the log by the next run.
+- Fill: an id range like `abc`, `-5` or `1-2-3` gives "not an id range"
+  instead of a Python error, and `1–500` with an en dash is accepted.
+- A malformed page decision from the chat model (from an OpenAI-compatible
+  server without strict JSON schemas, say) no longer fails the whole stack;
+  the pages concerned are flagged for review.
+- Filling Paperless fields no longer removes tags that a user or a workflow
+  added while the document was being filled: tags are added instead of the
+  whole list being replaced.
+- Monetary custom fields keep the minus of amounts such as `-€12.50`,
+  `-EUR 12.50` or `12,50-`; whole amounts such as `12,-` stay positive.
+- `PAPERLESS_URL`, `PAPERLESS_2_URL`, `QUEUE_WEBHOOK_URL`, `TESSDATA_URL` and
+  the `*_API_BASE` settings without `http://` or `https://`, or without a
+  host, are named in a warning at start, and the settings page refuses to
+  save them. Before, they only failed at the first request, with an error
+  that didn't say which setting was wrong.
+- A `WEB_PUBLIC_URL` with an unclosed `[`, such as `https://[abc`, gives the
+  usual one-line settings error instead of a traceback.
+- Spaces around `WORK_DIR` are ignored, as around the other folders;
+  `WORK_DIR=/config ` used another folder before.
+- A `WEB_TRUSTED_PROXIES` entry that can never match, such as a host name or
+  a network with host bits set like `192.168.1.1/24`, is named in a warning
+  at start. Before, it silently trusted nobody.
+- A job's callback is no longer lost when the service restarts just as the
+  job finishes (after a save on the settings page, say): it is sent after
+  the restart.
+- Fetching `result.pdf` or `result.json` of a job removed at that moment
+  answers `404` instead of `500`.
+- Two `scanbutler token add` or `token remove` commands run at the same time
+  no longer lose a token that was already shown.
+- Output of ocrmypdf or Ghostscript that isn't UTF-8 (a font name quoted in a
+  warning, say) no longer fails a file that was read fine.
+- Ghostscript downsampling large images is stopped with the service, like
+  ocrmypdf, instead of running on next to the restarted one.
+- A slow cleanup of old work folders no longer marks the container as
+  unhealthy.
+- `SECURITY.md` describes the web interface, which listens by default since
+  2.3; `.env.example` shows the real defaults of the fill and share settings;
+  the README's API examples use the published port 8484.
+
 ## [2.5.0] - 2026-12-14
 
 ### Added

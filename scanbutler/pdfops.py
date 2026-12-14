@@ -6,7 +6,6 @@ import logging
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import threading
@@ -19,7 +18,7 @@ import pikepdf
 import pypdfium2 as pdfium
 from PIL import ImageFilter
 
-from . import images
+from . import fileio, images
 
 log = logging.getLogger(__name__)
 
@@ -290,7 +289,8 @@ def downsample_images(src: Path, dst: Path, dpi: int, timeout: float | None = No
         str(src),
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # In its own group, like ocrmypdf: a restart of the service ends it too.
+        result = run_group(cmd, timeout)
     except subprocess.TimeoutExpired:
         dst.unlink(missing_ok=True)
         raise RuntimeError(f"Ghostscript did not finish downsampling images within {timeout:.0f} s") from None
@@ -394,13 +394,7 @@ def make_searchable(
         # are born digital and normally carry their text already; Paperless
         # also leaves them as they are and uses their own text.
         log.info("text layer skipped", extra={"file": src.name, "reason": "digitally signed", "has_text": has_text})
-        tmp = dst.with_name(dst.name + ".tmp.pdf")
-        try:
-            shutil.copyfile(src, tmp)
-            tmp.replace(dst)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        fileio.copy(src, dst)
         return
     # Tagged PDFs only get the quick plain mode, and a piece would lose the tags.
     if chunk_pages and pages > chunk_pages and not tagged:
@@ -572,7 +566,7 @@ _GROUPS_LOCK = threading.Lock()
 _ending = threading.Event()  # set by kill_groups(): nothing new starts
 
 
-def run_group(cmd: list[str], timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def run_group(cmd: list[str], timeout: float | None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Run `cmd` in its own process group; on a timeout, kill the whole group.
 
     subprocess.run(timeout=...) kills only the process it started. ocrmypdf's
@@ -584,7 +578,9 @@ def run_group(cmd: list[str], timeout: float, env: dict[str, str] | None = None)
         if _ending.is_set():
             raise RuntimeError("the service is stopping")
         process = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True
+            # errors="replace": a warning may quote bytes from the PDF (a font
+            # or file name in Latin-1), which must not fail a file that OCR'd fine.
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=env, start_new_session=True
         )
         _GROUPS.add(process.pid)
     with process:

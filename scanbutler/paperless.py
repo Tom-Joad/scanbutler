@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -168,20 +169,27 @@ class PaperlessClient:
         items = result.get("results", []) if isinstance(result, dict) else result
         return items[0] if items else None
 
-    def _all(self, path: str, params: dict | None = None) -> list[dict]:
-        """Every item of a paginated list endpoint."""
-        items: list[dict] = []
+    def _pages(self, path: str, params: dict | None = None) -> Iterator[dict]:
+        """The items of a paginated list endpoint, a page at a time: a caller that stops early fetches no further pages."""
         page = 1
         while True:
             result = self._request("GET", path, params={**(params or {}), "page": page, "page_size": 100}).json()
-            items += result.get("results", [])
+            yield from result.get("results", [])
             if not result.get("next"):
-                return items
+                return
             page += 1
+
+    def _all(self, path: str, params: dict | None = None) -> list[dict]:
+        """Every item of a paginated list endpoint."""
+        return list(self._pages(path, params))
 
     def documents(self, params: dict | None = None) -> list[dict]:
         """Every document the token may see that matches the filter `params`."""
         return self._all("/api/documents/", params)
+
+    def documents_iter(self, params: dict | None = None) -> Iterator[dict]:
+        """documents(), a page at a time: a caller that stops early fetches no further pages."""
+        return self._pages("/api/documents/", params)
 
     def modify_tags(self, document_ids: list[int], add: list[int], remove: list[int]) -> None:
         """Add and remove tags on many documents in one request; their other tags stay."""
@@ -224,13 +232,36 @@ class PaperlessClient:
     ) -> None:
         self.set_permissions("tags", ids, owner, view_users, change_users)
 
+    # Paperless lists a task as soon as the upload is accepted; one it still
+    # doesn't know after this long is gone (e.g. its database was restored).
+    UNKNOWN_TASK_SECONDS = 180
+
     def wait(self, task_id: str, poll_seconds: float, max_wait_seconds: float) -> dict | None:
-        """The finished task, or None if it is still running after max_wait_seconds."""
+        """The finished task, or None if it is still running after max_wait_seconds.
+
+        TaskUnknown if Paperless doesn't list the task for UNKNOWN_TASK_SECONDS,
+        or until the deadline if that comes first.
+        """
         deadline = time.monotonic() + max_wait_seconds
+        unknown_since = None
         while True:
             task = self.task(task_id)
-            if task and task_status(task) in ("SUCCESS", "FAILURE", "REVOKED"):
-                return task
-            if time.monotonic() > deadline:
+            now = time.monotonic()
+            if task is None:
+                unknown_since = now if unknown_since is None else unknown_since
+                if now - unknown_since >= self.UNKNOWN_TASK_SECONDS or now > deadline:
+                    raise TaskUnknown(f"Paperless does not know task {task_id}")
+            else:
+                unknown_since = None
+                if task_status(task) in ("SUCCESS", "FAILURE", "REVOKED"):
+                    return task
+            if now > deadline:
                 return None
             time.sleep(poll_seconds)
+
+
+class TaskUnknown(PaperlessUnavailable):
+    """Paperless doesn't list the task, as opposed to one still running.
+
+    A PaperlessUnavailable, so a caller that doesn't handle it simply tries again later.
+    """

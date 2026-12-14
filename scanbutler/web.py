@@ -464,6 +464,11 @@ class WebUI:
                 raise HTTPException(503, str(exc)) from None
             except ConfigError as exc:  # also AmbiguousProvider
                 raise HTTPException(400, f"not saved: {exc}") from None
+            # The service starts with a malformed address (and notes it), but none is saved;
+            # one stored before doesn't block saving other settings.
+            bad_addresses = [text for name, text in candidate.address_problems if name in wanted]
+            if bad_addresses:
+                raise HTTPException(400, f"not saved: {'; '.join(bad_addresses)}")
             # The key check asks the providers over the network: only when what it looks at changed.
             providers_changed = keycheck.checked(candidate) != keycheck.checked(self.settings)
             problems = self.verify(candidate) if self.verify and restart and providers_changed else []
@@ -488,6 +493,18 @@ class WebUI:
         if profile is None:
             raise HTTPException(400, f"no input named {name!r} sends documents to Paperless")
         return profile
+
+    def not_held(self, profile: Profile) -> None:
+        """Refuse a fill request whose provider was held at start: it would only send the refused key or model.
+
+        Not checked for what works without it: the estimate (Paperless only),
+        swapping a tag, and abandoning a batch (its failures are logged, and a
+        retired model's key still cancels and deletes).
+        """
+        gates = self.status.reporter.gate
+        held = gates.held(profile.chat) if gates else None
+        if held:
+            raise HTTPException(409, f"not started: {held}")
 
     def fill_choices(self, body: FillRequest, apply: bool) -> tuple[Profile, backfill.Selection, fill.RunChoice]:
         profile = self.fill_profile(body.profile)
@@ -549,6 +566,7 @@ class WebUI:
         }
 
     def start_fill(self, profile: Profile, selection: "backfill.Selection | None", choice: fill.RunChoice) -> dict:
+        self.not_held(profile)
         try:
             self.fill_jobs.start(profile, selection, choice)
         except RuntimeError as exc:
@@ -735,6 +753,7 @@ class WebUI:
                 # What the run leaves depends on it: the preview shows one or the other.
                 raise HTTPException(400, "say whether to fill only empty fields or to overwrite")
             profile, selection, choice = self.fill_choices(body, apply=False)
+            self.not_held(profile)
             with self.filling(profile) as (filler, clients):
                 chat = pick(clients, profile.chat)
                 ids = backfill.sample(filler, filler.catalog(), selection, choice)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,6 +22,18 @@ def write_text(path: Path, text: str) -> None:
     try:
         tmp.write_text(text, encoding="utf-8")
         tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def copy(src: Path, dst: Path) -> None:
+    """Copy through a temporary name, as write_text() writes: a crash or full
+    disk mid-copy must not leave a truncated `dst`, which every retry would take as finished."""
+    tmp = dst.with_name(dst.name + ".tmp")
+    try:
+        shutil.copyfile(src, tmp)
+        tmp.replace(dst)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

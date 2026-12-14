@@ -16,6 +16,7 @@ import signal
 import threading
 import time
 import traceback
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
@@ -190,7 +191,6 @@ class InboxWatcher:
             log.info("identical file in progress, trying later", extra={"source": (folder / path.name).as_posix()})
             return
         except UploadRecovered as exc:
-            self._skip_probe()
             self._archive(path, folder, exc.digest)
             log.info(
                 "upload found from before a restart, archived",
@@ -198,9 +198,7 @@ class InboxWatcher:
             )
         except DuplicateFile as exc:
             # Nothing to fix and nothing to read: no error file, no traceback.
-            if exc.checked_before_upload:
-                self._skip_probe()  # no provider was asked
-            else:
+            if not exc.checked_before_upload:  # else no provider was asked
                 self._done()
             self._move(path, self.profile.duplicates, folder)
             log.info(
@@ -226,14 +224,10 @@ class InboxWatcher:
                 # sending more until the account accepts work again.
                 refused = self.all_gates.get(limit.provider)
                 refused.pause(str(limit))
-                for gate in self.gates:
-                    if gate is not refused:
-                        gate.skip_probe()
                 return
             if outage := unavailable_error_in(exc):
                 # The provider or the network is down: not this file's fault.
                 # Keep it in the inbox, like for an unreachable Paperless.
-                self._skip_probe()
                 self._retry_after = time.monotonic() + PROVIDER_RETRY_SECONDS
                 log.warning(
                     f"{outage.provider} unavailable, retrying later",
@@ -243,7 +237,6 @@ class InboxWatcher:
             if self.stop.is_set():
                 # The service is stopping and may have closed the provider
                 # clients under this file: whatever failed, it is not broken.
-                self._skip_probe()
                 log.info("interrupted by shutdown, file stays in the inbox", extra={"profile": self.profile.name, "source": (folder / path.name).as_posix()})
                 return
             if self._signature(path) != before:
@@ -253,9 +246,8 @@ class InboxWatcher:
                     extra={"profile": self.profile.name, "source": (folder / path.name).as_posix(), "error": str(exc)[:300]},
                 )
                 return
-            if isinstance(exc, EmptyFile):
-                self._skip_probe()  # no provider was asked
-            else:  # a plain Paperless upload has no gates: it says nothing about an account
+            if not isinstance(exc, EmptyFile):  # an empty file asked no provider
+                # (a plain Paperless upload has no gates: it says nothing about an account)
                 self._done()
             log.exception("stack failed", extra={"profile": self.profile.name, "source": (folder / path.name).as_posix()})
             target = self._move(path, self.profile.failed, folder)
@@ -266,6 +258,11 @@ class InboxWatcher:
             self._done()
             self._archive(path, folder, None)
         finally:
+            # Whatever the outcome, this file's probe (if it was one) is over.
+            # done() and pause() above already said what it showed; for every
+            # other outcome the file said nothing about the accounts, so let
+            # another file probe.
+            self._skip_probe()
             self._seen.pop(path, None)
             if self.reporter:
                 self.reporter.set_processing(self.profile.name, False)
@@ -364,8 +361,12 @@ class InboxWatcher:
             self.stop.wait(self.settings.poll_interval)
 
 
-def run_all(settings: Settings, backend) -> None:
-    """Watch every enabled profile until SIGTERM/SIGINT."""
+def run_all(settings: Settings, backend, held: Mapping[str, str] | None = None) -> None:
+    """Watch every enabled profile until SIGTERM/SIGINT.
+
+    `held`: providers whose key or model was refused at start, with the reason
+    (keycheck.held); their files wait until the settings page fixes it.
+    """
     settings.work_dir.mkdir(parents=True, exist_ok=True)
     stop = threading.Event()
 
@@ -377,6 +378,8 @@ def run_all(settings: Settings, backend) -> None:
     signal.signal(signal.SIGINT, request_stop)
 
     gate = PauseGates.per_provider(settings.pause_retry_minutes * 60)
+    for provider, reason in (held or {}).items():
+        gate.get(provider).hold(reason)
     # Counts the files being worked on, for the webhook and the web interface.
     reporter = QueueReporter(
         settings.queue_webhook_url,
@@ -421,10 +424,21 @@ def run_all(settings: Settings, backend) -> None:
 
         services = serve(settings, stop, reporter)
 
+    # Old work folders go at start and then every few hours, in a thread of
+    # their own: a cleanup on a slow disk must not hold up the heartbeat.
+    # Not watched: a cleanup that ends stops nothing.
+    def clean_periodically() -> None:
+        while not stop.is_set():
+            try:
+                retention.clean(settings)
+            except Exception:  # noqa: BLE001 - cleanup must never stop the watcher
+                log.exception("work folder cleanup failed")
+            stop.wait(retention.CHECK_SECONDS)
+
+    threading.Thread(target=clean_periodically, name="cleanup", daemon=True).start()
+
     # The main thread keeps the healthcheck heartbeat going; a single stack
-    # can take an hour, which must not count as hung. It also clears out old
-    # work folders, at start and then every few hours.
-    next_cleanup = 0.0
+    # can take an hour, which must not count as hung.
     watched = [*workers, *helpers, *services]
 
     def ended() -> list[str]:
@@ -435,12 +449,6 @@ def run_all(settings: Settings, backend) -> None:
 
     while not stop.is_set() and not ended():
         HEARTBEAT.touch()
-        if time.monotonic() >= next_cleanup:
-            next_cleanup = time.monotonic() + retention.CHECK_SECONDS
-            try:
-                retention.clean(settings)
-            except Exception:  # noqa: BLE001 - cleanup must never stop the watcher
-                log.exception("work folder cleanup failed")
         stop.wait(HEARTBEAT_SECONDS)
     if not stop.is_set():
         log.error("stopped: an input or the API is no longer running", extra={"threads": ended()})

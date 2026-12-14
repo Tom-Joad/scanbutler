@@ -52,6 +52,8 @@ class FillPaperless(FakePaperless):
         self.shared_with: list[tuple] = []
         # The first PATCH fails with this, the next ones go through.
         self.first_patch_error: Exception | None = None
+        self.tag_edits: list[tuple[list[int], list[int], list[int]]] = []
+        self.tag_edit_error: Exception | None = None
 
     closed = False
 
@@ -84,6 +86,16 @@ class FillPaperless(FakePaperless):
             error, self.first_patch_error = self.first_patch_error, None
             raise error
         self.patches.append((document_id, fields))
+        if "tags" in fields:
+            self.doc["tags"] = list(fields["tags"])
+
+    def modify_tags(self, document_ids, add, remove):
+        """bulk_edit: adds to the tags the document has now, whatever the fill read before."""
+        if self.tag_edit_error is not None:
+            raise self.tag_edit_error
+        self.tag_edits.append((list(document_ids), list(add), list(remove)))
+        tags = [t for t in self.doc["tags"] if t not in remove]
+        self.doc["tags"] = list(dict.fromkeys([*tags, *add]))
 
 
 class FillBackend(FakeBackend):
@@ -365,8 +377,11 @@ def test_fields_are_filled_after_the_upload_in_one_patch(env, caplog):
     assert fields["created"] == "2026-03-04"
     assert fields["correspondent"] == 20  # "... GmbH" is the existing correspondent
     assert fields["document_type"] == 30
-    # PAPERLESS_TAGS stay, "Rechnungen" is the tag "Rechnung", the marker is added.
-    assert fields["tags"] == [3, 7, 10, 11, 13]
+    # PAPERLESS_TAGS stay, "Rechnungen" is the tag "Rechnung", the marker is added;
+    # added after the PATCH, without sending the whole list.
+    assert "tags" not in fields
+    assert client.tag_edits == [([42], [10, 11, 13], [])]
+    assert client.doc["tags"] == [3, 7, 10, 11, 13]
     # The same user: the provider's text goes in the same PATCH.
     assert fields["content"] == TEXT and client.contents == []
     assert "language" not in fields
@@ -392,7 +407,7 @@ def test_a_signed_pdf_stays_unchanged_and_is_filled(env):
     assert client.bodies == [original]
     [(document, fields)] = client.patches
     assert document == 42 and fields["title"] == "Stromrechnung März"
-    assert fields["tags"] == [3, 7, 10, 11, 13]
+    assert client.doc["tags"] == [3, 7, 10, 11, 13]
 
 
 def test_the_request_frames_the_users_prompt(env, tmp_path):
@@ -424,11 +439,11 @@ def test_the_request_frames_the_users_prompt(env, tmp_path):
 @pytest.mark.parametrize(
     "fields, expected",
     [
-        ("title", {"title", "tags"}),
-        ("created", {"created", "tags"}),
-        ("tags", {"tags"}),
-        ("correspondent", {"correspondent", "tags"}),
-        ("document_type", {"document_type", "tags"}),
+        ("title", {"title"}),
+        ("created", {"created"}),
+        ("tags", None),
+        ("correspondent", {"correspondent"}),
+        ("document_type", {"document_type"}),
     ],
 )
 def test_each_field_is_switched_on_its_own(env, fields, expected, monkeypatch):
@@ -438,12 +453,10 @@ def test_each_field_is_switched_on_its_own(env, fields, expected, monkeypatch):
     # The Tesseract text layer is what the model reads here.
     monkeypatch.setattr("scanbutler.pdfops.page_texts", lambda path: [TEXT])
     run(settings, client, backend)
-    _, patched = client.patches[0]
-    assert set(patched) == expected
-    # tags always carries the document's own ones; chosen ones only with "tags".
-    assert patched["tags"][:2] == [3, 7]
-    if fields != "tags":
-        assert patched["tags"] == [3, 7]
+    # Only tags: nothing to PATCH, the tags are added on their own.
+    assert [set(patched) for _, patched in client.patches] == ([expected] if expected else [])
+    # The document's own tags stay; chosen ones only with "tags".
+    assert client.doc["tags"] == ([3, 7, 10, 11] if fields == "tags" else [3, 7])
 
 
 def test_restricted_kinds_drop_unknown_names_and_free_ones_are_created(env):
@@ -452,7 +465,7 @@ def test_restricted_kinds_drop_unknown_names_and_free_ones_are_created(env):
     answer = dict(ANSWER, tags=["Strom", "Brandneu"], correspondent="Neue Firma GmbH", document_type="Kontoauszug")
     run(settings, client, FillBackend([TEXT], answer=answer))
     _, fields = client.patches[0]
-    assert fields["tags"] == [3, 7, 11]  # "Brandneu" dropped
+    assert client.doc["tags"] == [3, 7, 11]  # "Brandneu" dropped
     assert "document_type" not in fields  # "Kontoauszug" dropped
     assert client.created == [("correspondents", "Neue Firma GmbH")]
     assert fields["correspondent"] == 500
@@ -473,7 +486,7 @@ def test_unrestricted_tags_are_created(env):
 def test_tags_union_keeps_workflow_tags(env):
     client = owner_paperless(document={"tags": [3, 7, 99], "custom_fields": []})
     run(env(), client, FillBackend([TEXT], answer=dict(ANSWER, tags=["Strom", "strom"])))
-    assert client.patches[0][1]["tags"] == [3, 7, 99, 11]
+    assert client.doc["tags"] == [3, 7, 99, 11]
 
 
 @pytest.mark.parametrize(
@@ -507,8 +520,8 @@ def test_too_little_text_uploads_with_the_unfilled_tag(env):
     assert not backend.chat_calls  # no model asked
     assert client.created == [("tags", "scanbutler-unfilled")]
     _, fields = client.patches[0]
-    assert fields["tags"] == [3, 7, 13, 500]  # marker and the new unfilled tag
-    assert set(fields) == {"tags", "content"}
+    assert client.doc["tags"] == [3, 7, 13, 500]  # marker and the new unfilled tag
+    assert set(fields) == {"content"}
     assert (profile.archive / "a.pdf").exists()
 
 
@@ -517,14 +530,14 @@ def test_an_unusable_answer_uploads_with_the_unfilled_tag(env):
     backend = FillBackend([TEXT], error=ApiError("chat (paperless_fill): stop_reason refusal", "mistral"))
     profile = run(env(), client, backend)
     assert len(client.uploads) == 1
-    assert client.patches[0][1]["tags"] == [3, 7, 60]
+    assert client.doc["tags"] == [3, 7, 60]
     assert (profile.archive / "a.pdf").exists()
 
 
 def test_an_answer_that_is_not_an_object_counts_as_unusable(env):
     client = owner_paperless()
     run(env(), client, FillBackend([TEXT], answer=["not", "an", "object"]))
-    assert client.patches[0][1]["tags"][-1] == 500 and client.created == [("tags", "scanbutler-unfilled")]
+    assert client.doc["tags"][-1] == 500 and client.created == [("tags", "scanbutler-unfilled")]
 
 
 @pytest.mark.parametrize("error", [ApiLimitError("spending limit", "mistral"), ApiUnavailable("HTTP 503", "mistral")])
@@ -567,7 +580,8 @@ def test_a_refused_patch_marks_the_document_unfilled_as_its_own_user(env, monkey
 
     assert len(input_client.uploads) == 1
     # The unfilled and marker tags, as the input's user.
-    assert input_client.patches == [(42, {"tags": [3, 7, 500, 13]})]
+    assert not input_client.patches
+    assert input_client.doc["tags"] == [3, 7, 500, 13]
     assert input_client.contents == [(42, TEXT)]  # set apart, before the fill
     assert (profile.archive / "a.pdf").exists()
 
@@ -821,7 +835,7 @@ def test_lists_the_token_may_not_read_upload_unfilled(env):
     assert not backend.chat_calls
     assert len(client.uploads) == 1 and (profile.archive / "a.pdf").exists()
     # The content still made it, though no tag could be looked up.
-    assert client.patches == [(42, {"tags": [3, 7], "content": TEXT})]
+    assert client.patches == [(42, {"content": TEXT})] and not client.tag_edits
 
 
 def test_a_name_created_meanwhile_is_taken_instead_of_failing(env):
@@ -847,7 +861,7 @@ def test_a_refused_custom_value_keeps_the_other_fields(env):
     client = owner_paperless(custom_fields=CUSTOM)
     client.first_patch_error = PaperlessError("HTTP 400: invalid monetary value")
     run(settings, client, FillBackend([TEXT], answer={"title": "Strom", "custom_fields": {"Amount": "12 EUR"}}))
-    assert client.patches == [(42, {"title": "Strom", "tags": [3, 7], "content": TEXT})]
+    assert client.patches == [(42, {"title": "Strom", "content": TEXT})]
 
 
 def test_an_empty_answer_counts_as_unfilled(env):
@@ -909,7 +923,7 @@ def test_a_name_the_user_may_not_create_keeps_the_other_fields(env):
     _, fields = client.patches[0]
     assert fields["title"] == "Stromrechnung März" and fields["created"] == "2026-03-04"
     assert "correspondent" not in fields
-    assert fields["tags"] == [3, 7, 10, 11]  # no unfilled tag
+    assert client.doc["tags"] == [3, 7, 10, 11]  # no unfilled tag
 
 
 def test_custom_fields_none_of_which_exist_ask_no_model(env):
@@ -930,3 +944,75 @@ def test_dry_run_reports_an_unreachable_provider_as_an_error(env, monkeypatch, c
 
     assert main(["fill", "--dry-run", "5"]) == 2
     assert "error: mistral: HTTP 503" in capsys.readouterr().err
+
+
+# --- review: tags added, not replaced; signed amounts ---------------------------------
+
+
+def test_a_tag_set_after_the_fill_read_the_document_stays(env):
+    settings = env(PAPERLESS_FILL_MARKER_TAG="ai-processed")
+    client = owner_paperless()
+    read = client.document
+
+    def document(document_id):
+        current = read(document_id)
+        # A user or a workflow tags the document while the model is asked.
+        client.doc["tags"] = [*client.doc["tags"], 99]
+        return current
+
+    client.document = document
+    run(settings, client, FillBackend([TEXT]))
+    assert client.doc["tags"] == [3, 7, 99, 10, 11, 13]
+    assert all("tags" not in fields for _, fields in client.patches)
+
+
+def test_tags_go_in_by_patch_where_bulk_edit_is_refused(env, caplog):
+    caplog.set_level(logging.WARNING)
+    settings = env(PAPERLESS_FILL_MARKER_TAG="ai-processed")
+    client = owner_paperless()
+    client.tag_edit_error = PaperlessForbidden("HTTP 403: token rejected, check PAPERLESS_TOKEN")
+
+    profile = run(settings, client, FillBackend([TEXT]))
+
+    [(_, fields), (_, tags)] = client.patches
+    assert fields["title"] == "Stromrechnung März" and "tags" not in fields
+    assert tags == {"tags": [3, 7, 10, 11, 13]}
+    assert [r.getMessage() for r in caplog.records] == ["paperless tags added by patch"]
+    assert not client.created and (profile.archive / "a.pdf").exists()
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("-€12.50", "EUR-12.50"),
+        ("-EUR 12.50", "EUR-12.50"),
+        ("−€12.50", "EUR-12.50"),
+        ("−12,50 EUR", "EUR-12.50"),
+        ("EUR -12.50", "EUR-12.50"),
+        ("-12.50 EUR", "EUR-12.50"),
+        ("12,50- EUR", "EUR-12.50"),
+        ("12,50−", "-12.50"),
+        # Unchanged: positive amounts, parentheses, ranges, a dash between words.
+        ("€12.50", "EUR12.50"),
+        ("12,50 EUR", "EUR12.50"),
+        ("(12.50 EUR)", "EUR12.50"),
+        ("12-15 EUR", "EUR12.00"),
+        ("Net - EUR 12.50", "EUR12.50"),
+        ("Re-VAT 12.50 EUR", "EUR12.50"),
+        ("-0,00 EUR", "EUR0.00"),
+        # Whole amounts written with a dash for the cents stay positive.
+        ("12,-", "12.00"),
+        ("49,--", "49.00"),
+        ("CHF 12.-", "CHF12.00"),
+        ("120,- €", "EUR120.00"),
+        ("1.234,-- EUR", "EUR1234.00"),
+        ("50-Euro", "50.00"),
+        ("12,50-15,00 EUR", "EUR12.50"),
+        ("12,50--", "12.50"),
+        ("12,- € - 15,- €", "EUR12.00"),
+        ("10-12 €", "EUR10.00"),
+        ("-12,- €", "EUR-12.00"),
+    ],
+)
+def test_a_minus_before_the_currency_or_after_the_amount_counts(raw, expected):
+    assert custom_value({"data_type": "monetary"}, raw) == expected

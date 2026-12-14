@@ -354,6 +354,25 @@ def test_a_change_the_service_would_refuse_saves_nothing(page):
     assert not page.path.exists() and page.restarts == 0
 
 
+def test_an_address_without_http_saves_nothing(page):
+    # Saved, it would only fail at the first upload, with an error that names no setting.
+    answer = page.save({"PAPERLESS_2_URL": "paperless:8000", "PAPERLESS_2_TOKEN": "second-token"})
+    assert answer.status_code == 400 and "PAPERLESS_2_URL must start with http:// or https://" in answer.json()["detail"]
+    answer = page.save({"QUEUE_WEBHOOK_URL": "homeassistant.example.com:8123/api/webhook/hook-id-0123"})
+    assert answer.status_code == 400 and "QUEUE_WEBHOOK_URL must start with http://" in answer.json()["detail"]
+    assert "hook-id" not in answer.text
+    assert not page.path.exists() and page.restarts == 0
+
+
+def test_an_old_bad_address_doesnt_block_other_settings(env, monkeypatch):
+    # The service starts with it and notes it; only a save of that setting is refused.
+    monkeypatch.setenv("PAPERLESS_URL", "paperless.example.com:8000")
+    page = Page()
+    page.log_in()
+    assert page.save({"TITLE_LANGUAGE": "German"}).status_code == 200
+    assert page.stored() == {"TITLE_LANGUAGE": "German"}
+
+
 def test_a_refused_key_saves_nothing(env):
     page = Page(problems=["claude: the model claude-nope doesn't exist"])
     page.log_in()

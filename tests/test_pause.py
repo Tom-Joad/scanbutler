@@ -213,3 +213,56 @@ def test_a_failure_while_stopping_leaves_the_file_in_the_inbox(settings):
 
     assert [p.name for p in scanner.inbox.iterdir()] == ["a.pdf"]
     assert not scanner.failed.exists() or not any(scanner.failed.iterdir())
+
+
+def test_a_held_gate_never_probes_and_nothing_but_a_restart_lifts_it():
+    now = [0.0]
+    gate = PauseGate(retry_seconds=1800, clock=lambda: now[0], provider="claude")
+    reason = "claude: the API key was refused (HTTP 401) at start; set a new key under Settings"
+    gate.hold(reason)
+    assert gate.held == reason
+    status = gate.status()
+    assert status["paused"] and status["pause_reason"] == reason and status["paused_since"]
+    now[0] = 10 * 1800
+    assert not gate.may_process()  # no probe, however long it waits
+    gate.done()  # e.g. a file of another input sharing the gate
+    gate.pause("HTTP 402: credit")
+    assert gate.held == reason and not gate.may_process()
+    assert PauseGates({"claude": gate, "mistral": PauseGate(1800)}).status()["pause_reason"] == reason
+
+
+def test_the_files_of_a_held_provider_wait_in_the_inbox(settings):
+    scanner = settings.profile("scanner")
+    scanner.inbox.mkdir(parents=True)
+    make_pdf(scanner.inbox / "a.pdf", 1)
+    now = [0.0]
+    gates = PauseGates({provider: PauseGate(1800, clock=lambda: now[0], provider=provider) for provider in ("mistral", "claude", "openai")})
+    assert scanner.providers
+    for provider in scanner.providers:
+        gates.get(provider).hold(f"{provider}: the API key was refused (HTTP 401) at start; set a new key under Settings")
+    backend = RefusingBackend([])  # would pause, not hold, if it were asked
+    watcher = InboxWatcher(settings, scanner, backend, threading.Event(), gate=gates)
+
+    for now[0] in (0.0, 1800.0, 3600.0):
+        watcher.poll_once()
+
+    assert [p.name for p in scanner.inbox.iterdir()] == ["a.pdf"]
+    assert not scanner.failed.exists() or not any(scanner.failed.iterdir())
+    assert all(gate.held for gate in gates.of(scanner.providers))
+
+
+def test_run_all_holds_the_providers_it_is_handed(settings, monkeypatch):
+    from scanbutler import watcher
+
+    monkeypatch.setattr(watcher.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(watcher.retention, "clean", lambda settings: None)
+    monkeypatch.setattr(watcher, "HEARTBEAT", type("Beat", (), {"touch": lambda self: None})())
+    monkeypatch.setattr(watcher, "HEARTBEAT_SECONDS", 0.01)
+    seen = []
+    # The inputs end at once, which ends run_all.
+    monkeypatch.setattr(InboxWatcher, "run", lambda self: seen.append(self.all_gates))
+    watcher.run_all(settings, FakeBackend([]), held={"mistral": "mistral: the API key was refused (HTTP 401) at start; set a new key under Settings"})
+    assert seen
+    assert seen[0].get("mistral").held.startswith("mistral: the API key was refused")
+    assert seen[0].get("claude").held is None
+    assert seen[0].status()["paused"]

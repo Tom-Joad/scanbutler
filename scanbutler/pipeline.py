@@ -18,14 +18,23 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import boundaries, fill, metadata, pdfops, priority, retention
+from . import boundaries, fileio, fill, metadata, pdfops, priority, retention
 from .config import Profile, Settings
 from .fileio import write_json
 from .naming import build_stem, sanitize, unique_path
 from .llm_cache import CachedChat
 from .ocr import BatchOptions, Page, run_ocr
 from .pdfops import Ink
-from .paperless import DuplicateFile, PaperlessError, PaperlessUnavailable, duplicate_of, task_document_id, task_message, task_status
+from .paperless import (
+    DuplicateFile,
+    PaperlessError,
+    PaperlessUnavailable,
+    TaskUnknown,
+    duplicate_of,
+    task_document_id,
+    task_message,
+    task_status,
+)
 from .plan import Plan, PlannedDocument, format_pages, parse_pages
 from .provider import pick
 
@@ -394,7 +403,7 @@ def _process_stack(
                 chunk_pages=0 if profile.priority else CHUNK_PAGES,
             )
         else:
-            shutil.copyfile(src, searchable)
+            fileio.copy(src, searchable)
 
     pages = read_text(src, work, settings, backend, profile.text_source)
     if pdfops.page_count(searchable) != len(pages):
@@ -579,7 +588,7 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
                 chunk_pages=0 if profile.priority else CHUNK_PAGES,
             )
         else:
-            shutil.copyfile(src, searchable)
+            fileio.copy(src, searchable)
 
     # Blank pages go by their ink alone: there is no text rule to fall back
     # on, so BLANK_MAX_INK_PERCENT=0 leaves every page in. Checked before
@@ -626,29 +635,60 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
             log.info("paperless fields left unfilled", extra={"source": source, "reason": reason})
 
     state = work / UPLOAD
+    wait_seconds = settings.paperless_max_wait_minutes * 60
+    task = task_id = None
+    lost = False  # uploaded before, but Paperless has no record of that upload
     if state.exists():
-        task_id = json.loads(state.read_text(encoding="utf-8"))["task_id"]
-        log.info("paperless upload resumed", extra={"source": source, "task": task_id})
-    else:
+        task_id, lost = _stored_task(state, source)
+        if task_id is not None:
+            log.info("paperless upload resumed", extra={"source": source, "task": task_id})
+            try:
+                task = client.wait(task_id, 5, wait_seconds)
+            except TaskUnknown:
+                # A restored or reset Paperless database: waiting would never end.
+                log.warning("paperless task unknown, uploading again", extra={"source": source, "task": task_id})
+                task_id = None
+                lost = True
+        if task_id is None:
+            # The same bytes again: if the first upload did become a document,
+            # Paperless rejects this one as a duplicate of it (see below).
+            # Kept on disk until the outcome is known: a try that ends before
+            # it must still treat a duplicate as the lost upload's document.
+            write_json(state, {"lost": True})
+    if task_id is None:
         upload = searchable
         if blank:
             upload = work / TRIMMED
-            pdfops.drop_pages(searchable, blank, upload)
+            # Trimmed again, the file would differ from the first upload and
+            # slip past Paperless's duplicate check.
+            if not (lost and upload.exists()):
+                pdfops.drop_pages(searchable, blank, upload)
         task_id = client.upload(upload, src.name, list(profile.paperless.tags))
-        write_json(state, {"task_id": task_id})
+        write_json(state, {"task_id": task_id, "lost": lost})
         log.info("paperless uploaded", extra={"source": source, "task": task_id})
+        task = client.wait(task_id, 5, wait_seconds)
 
-    task = client.wait(task_id, 5, settings.paperless_max_wait_minutes * 60)
     if task is None:
         # Still queued in Paperless. Leave everything in place; the next try
         # resumes waiting for the same task.
         raise PaperlessUnavailable(f"consumption of task {task_id} not finished yet")
     if task_status(task) != "SUCCESS":
-        # A later retry (e.g. after deleting a duplicate) must upload again.
-        state.unlink(missing_ok=True)
+        # A later retry (e.g. after deleting a duplicate) must upload again,
+        # still knowing that an earlier upload may have become a document.
+        if lost:
+            write_json(state, {"lost": True})
+        else:
+            state.unlink(missing_ok=True)
         message = task_message(task)
         existing = duplicate_of(message)
         if existing is not False:
+            if lost:
+                # The first upload's document: it was consumed before
+                # Paperless forgot the task. Archived like an upload recovered
+                # after a restart; its content and fields stay as they are.
+                _record_upload(ledger, digest, existing, source)
+                shutil.rmtree(work, ignore_errors=True)
+                raise UploadRecovered(digest, existing)
             raise DuplicateFile(
                 "Paperless rejected it as a duplicate", document=existing, checked_before_upload=False
             )
@@ -667,15 +707,40 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
             elif merged:
                 # The fields failed and took the content with them: on its own, then.
                 _replace_content(client, document, content)
+    _record_upload(ledger, digest, document, source)
+    # Nothing left to review: the work copy would only duplicate the document.
+    shutil.rmtree(work, ignore_errors=True)
+    return document
+
+
+def _record_upload(ledger: Path, digest: str, document: int | None, source: str) -> None:
     with _LEDGER_LOCK:  # re-read: other uploads may have finished meanwhile
         uploaded = _read_ledger(ledger)
         # pending_archive: until the watcher has moved the original to
         # archive/, this entry is not yet a "duplicate" (see mark_archived).
         uploaded[digest] = {"document": document, "file": source, "date": date.today().isoformat(), "pending_archive": True}
         write_json(ledger, uploaded, ensure_ascii=False, indent=1)
-    # Nothing left to review: the work copy would only duplicate the document.
-    shutil.rmtree(work, ignore_errors=True)
-    return document
+
+
+def _stored_task(state: Path, source: str) -> tuple[str | None, bool]:
+    """The task id saved after an upload and whether an earlier upload was lost.
+
+    `{"lost": true}` alone: Paperless had forgotten an upload, and the one
+    sent again has no task yet. Files of older versions hold only "task_id".
+    An unreadable file counts as a lost upload without a task: sent again.
+    """
+    try:
+        stored = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stored = None
+    if isinstance(stored, dict):
+        task_id, lost = stored.get("task_id"), stored.get("lost") is True
+        if isinstance(task_id, str) and task_id:
+            return task_id, lost
+        if lost:
+            return None, True
+    log.warning("paperless task file unreadable, uploading again", extra={"source": source})
+    return None, True
 
 
 def _replace_content(client, document: int, content: str) -> None:

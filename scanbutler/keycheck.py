@@ -3,10 +3,15 @@
 Listing models costs no tokens, yet answers whether the key is accepted and
 the configured model exists. A rejected key or an unknown model would fail
 every file the same way, so the service stops instead (`main` returns 2 and
-the service's finish script stops the container). Anything else (no network,
-a busy service) only warns: the service starts, and files wait as they do
-during an outage. Whether the account has credit left only shows on the first
-paid request.
+the service's finish script stops the container). Only when the web interface
+is on and every refused key or model was set on its settings page (not by a
+container variable) does the service start anyway: it holds those providers
+(nothing is sent to them, their files wait) and the status page says what to
+set, since the page is the one place it can be fixed. The hold lasts until the
+next start; a save on the settings page restarts the service, which checks
+again. Anything else (no network, a busy service) only warns: the service
+starts, and files wait as they do during an outage. Whether the account has
+credit left only shows on the first paid request.
 
 Never logged: the key, and response bodies, which might echo it.
 """
@@ -16,11 +21,13 @@ from __future__ import annotations
 import contextvars
 import logging
 import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx
 
-from . import __version__, openai
+from . import __version__, openai, settings_file
 from .claude import ClaudeClient
 from .config import Settings
 from .mistral import MistralClient
@@ -31,16 +38,30 @@ log = logging.getLogger("scanbutler")
 
 TIMEOUT = 10.0
 RETRY_DELAY = 2.0
-# What stopped the check, in words, while verify() collects it.
-_PROBLEMS: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("problems", default=None)
+# The settings each provider's key and models are read from, as the settings page names them.
+KEY_FIELDS = {"mistral": "MISTRAL_API_KEY", "claude": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+MODEL_FIELDS = {"mistral": "MISTRAL_{}_MODEL", "claude": "ANTHROPIC_{}_MODEL", "openai": "OPENAI_{}_MODEL"}
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """A verdict that stops the service: the provider refused its key (model None) or `model`."""
+
+    provider: str
+    text: str
+    model: str | None = None
+
+
+# What stopped the check, while refused() collects it.
+_REFUSED: contextvars.ContextVar[list[Refusal] | None] = contextvars.ContextVar("refused", default=None)
 
 
 def _refuse(event: str, text: str, **extra) -> None:
-    """Log a verdict that stops the service; verify() also hands `text` to the settings page."""
+    """Log a verdict that stops the service; refused() also hands it to the caller."""
     log.error(event, extra=extra)
-    problems = _PROBLEMS.get()
-    if problems is not None:
-        problems.append(text)
+    found = _REFUSED.get()
+    if found is not None:
+        found.append(Refusal(extra.get("provider", ""), text, extra.get("model")))
 
 
 class _Unchecked(Exception):
@@ -208,6 +229,57 @@ def check(settings: Settings, clients: Providers) -> bool:
     return ok
 
 
+def refused(settings: Settings, clients: Providers) -> list[Refusal]:
+    """As check(), with what was refused; empty when the service may start."""
+    found: list[Refusal] = []
+    token = _REFUSED.set(found)
+    try:
+        ok = check(settings, clients)
+    finally:
+        _REFUSED.reset(token)
+    if not ok and not found:
+        found.append(Refusal("", "a provider refused the settings; see the log"))
+    return found
+
+
+def held(settings: Settings, clients: Providers, found: list[Refusal], container: Mapping[str, str]) -> dict[str, str] | None:
+    """The providers to hold instead of stopping, with the reason the status page shows.
+
+    None when the service must stop: the web interface is off, or a refused
+    key or model comes from a container variable (`container`, the
+    environment before settings.json), which the settings page can't change.
+    """
+    if not found:
+        return {}
+    if not settings.web_ui_enabled:
+        return None
+    page = settings_file.SettingsFile(settings.work_dir / settings_file.FILE_NAME, container)
+    reasons: dict[str, list[str]] = {}
+    for refusal in found:
+        if refusal.provider not in KEY_FIELDS:
+            return None
+        if refusal.model is None:
+            names = [KEY_FIELDS[refusal.provider]]
+            reason = f"{refusal.text} at start; set a new key under Settings"
+        else:
+            # Each role that names the model: OCR, naming or both.
+            names = [
+                MODEL_FIELDS[provider].format(role.upper())
+                for provider, role in settings.calls
+                if provider == refusal.provider and getattr(clients[provider], f"{role}_model") == refusal.model
+            ]
+            reason = f"{refusal.text} (checked at start); choose another model under Settings"
+        if not names or any(page.locked_by(name) for name in names):
+            return None
+        reasons.setdefault(refusal.provider, []).append(reason)
+    return {provider: "; ".join(texts) for provider, texts in reasons.items()}
+
+
+def at_start(settings: Settings, clients: Providers) -> dict[str, str] | None:
+    """The check `run` makes: None to stop, else the providers to hold (usually none)."""
+    return held(settings, clients, refused(settings, clients), settings_file.container_environ())
+
+
 def clients(settings: Settings) -> Providers:
     """A client for each provider that is set up (its key, or OpenAI's OPENAI_API_BASE)."""
     built = Providers()
@@ -255,16 +327,11 @@ def verify(settings: Settings) -> list[str]:
     that got no answer, say without network, doesn't stop it either). The
     settings page runs it before saving.
     """
-    problems: list[str] = []
-    token = _PROBLEMS.set(problems)
     built = clients(settings)
     try:
-        if not check(settings, built) and not problems:
-            problems.append("a provider refused the settings; see the log")
+        return [refusal.text for refusal in refused(settings, built)]
     finally:
         built.close()
-        _PROBLEMS.reset(token)
-    return problems
 
 
 def checked(settings: Settings) -> tuple:

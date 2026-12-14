@@ -4,6 +4,9 @@ All workers use the same account per provider, so one refusal pauses every
 input that calls that provider; inputs that use only the other one go on.
 Files stay in their inboxes. Every `retry_seconds` exactly one worker may try
 one file as a probe: if the account answers normally again, processing resumes.
+
+A provider whose key or model was refused at start is held instead (hold()):
+paused with no probes, until the service starts again with other settings.
 """
 
 from __future__ import annotations
@@ -16,6 +19,11 @@ from datetime import datetime, timezone
 from .provider import NAMES, ApiLimitError, ApiUnavailable
 
 log = logging.getLogger(__name__)
+
+
+def _now_utc() -> str:
+    """The time now in UTC, to the second, with Z."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _find(exc: BaseException, kind: type) -> BaseException | None:
@@ -48,6 +56,7 @@ class PauseGate:
         self._since: str | None = None
         self._next_probe = 0.0
         self._probing = False
+        self._held = False
 
     @property
     def paused(self) -> bool:
@@ -63,18 +72,38 @@ class PauseGate:
         with self._lock:
             if self._reason is None:
                 return True
-            if self._probing or self._clock() < self._next_probe:
+            if self._held or self._probing or self._clock() < self._next_probe:
                 return False
             self._probing = True
         log.info("pause probe: trying one file")
         return True
 
+    @property
+    def held(self) -> str | None:
+        """The reason when held (see hold()), else None."""
+        with self._lock:
+            return self._reason if self._held else None
+
+    def hold(self, reason: str) -> None:
+        """Paused until the next start: the key or model was refused at start.
+
+        No probe: one would only fail again, and with an unknown model it
+        would move a good file to failed/. Nothing lifts it but a restart.
+        """
+        with self._lock:
+            self._held = True
+            self._reason = reason[:300]
+            self._since = _now_utc()
+        log.error(f"processing held: {self.name} refused at start", extra={"reason": reason[:300]})
+
     def pause(self, reason: str) -> None:
         with self._lock:
+            if self._held:
+                return
             first = self._reason is None
             self._reason = reason[:300]
             if first:
-                self._since = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                self._since = _now_utc()
             self._next_probe = self._clock() + self.retry_seconds
             self._probing = False
         log.error(
@@ -91,6 +120,8 @@ class PauseGate:
     def done(self) -> None:
         """A file finished without a limit error: the account works again."""
         with self._lock:
+            if self._held:
+                return
             was_paused = self._reason is not None
             self._reason, self._since, self._probing = None, None, False
         if was_paused:
@@ -117,6 +148,10 @@ class PauseGates:
 
     def get(self, provider: str) -> PauseGate:
         return self._gates.get(provider) or next(iter(self._gates.values()))
+
+    def held(self, provider: str) -> str | None:
+        """Why `provider` is held since the start (see PauseGate.hold()), else None."""
+        return self.get(provider).held
 
     def status(self) -> dict:
         """As PauseGate.status, over all providers: paused if any one is."""

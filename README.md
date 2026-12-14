@@ -165,7 +165,7 @@ All inputs share that budget, and scanner and Paperless files go first:
 - The scanner and Paperless inputs work on several files at once.
 
 Beyond a certain point, more memory no longer helps: the CPUs become the
-limit. Full speed needs about **1 GB + 0.75 GB × CPU cores**, so 5.5 GB for 6
+limit. Full speed needs about 1 GB + 0.75 GB × CPU cores, so 5.5 GB for 6
 cores, or 7 GB for 8. The startup log shows the outcome:
 `"memory_gb":6.0,"cpus":6,"ocr_jobs_total":6`.
 
@@ -824,14 +824,14 @@ earlier comparison of 238 pages it was at least as accurate as Mistral OCR;
 unlike Mistral OCR, it also read the text of pages that are mostly a
 picture, such as copies, and it returned nothing for empty
 pages. Handwriting: see [HTTP API](#http-api). One household's documents,
-German only, little handwriting: treat these numbers as a hint, not a
-benchmark.
+German only, little handwriting: treat these numbers only as a rough
+hint.
 
 ### OpenAI and compatible servers (not tested by the maintainer)
 
 Scanbutler speaks OpenAI's Chat Completions protocol
 (`POST <OPENAI_API_BASE>/chat/completions` with a Bearer key). That covers
-OpenAI itself and every server that offers the same protocol: OpenRouter,
+OpenAI itself and every server that uses the same protocol: OpenRouter,
 Gemini's OpenAI compatibility, IONOS, LM Studio, Ollama, vLLM, LiteLLM and
 others. It can read the page text (`STACKS_TEXT_SOURCE=openai`,
 `SCANNER_TEXT_SOURCE=openai`, `PAPERLESS_TEXT_SOURCE=openai`), split and
@@ -924,13 +924,25 @@ without a key if none is set. The result is one log line per model:
 | Log line | Meaning | Container |
 | --- | --- | --- |
 | `INFO api_key_ok` with `provider`, `model` | key accepted, model available | starts |
-| `ERROR api_key_invalid` with `provider`, `status` | the key was rejected (HTTP 401 or 403) | **stops** |
-| `ERROR model_unknown` with `provider`, `model` | the model doesn't exist (or, with Claude, is retired): check `ANTHROPIC_OCR_MODEL`, `ANTHROPIC_LLM_MODEL`, `MISTRAL_OCR_MODEL`, `MISTRAL_LLM_MODEL`, `OPENAI_OCR_MODEL` or `OPENAI_LLM_MODEL`. With `openai`, only when the server's answer names the model as not found (OpenAI, Ollama); a plain 404 from a server without this path only warns | **stops** |
+| `ERROR api_key_invalid` with `provider`, `status` | the key was rejected (HTTP 401 or 403) | **stops**, or holds the provider (below) |
+| `ERROR model_unknown` with `provider`, `model` | the model doesn't exist (or, with Claude, is retired): check `ANTHROPIC_OCR_MODEL`, `ANTHROPIC_LLM_MODEL`, `MISTRAL_OCR_MODEL`, `MISTRAL_LLM_MODEL`, `OPENAI_OCR_MODEL` or `OPENAI_LLM_MODEL`. With `openai`, only when the server's answer names the model as not found (OpenAI, Ollama); a plain 404 from a server without this path only warns | **stops**, or holds the provider (below) |
 | `WARNING model_deprecated` with `model` and `retires_at` | Claude still serves the model, but will retire it | starts |
 | `WARNING api_key_unchecked` with `provider`, `reason` | no answer to judge by: no network, a timeout, a busy service (`timeout`, `connect_error`, `http_503`, …) | starts |
 
 A wrong key or model stops the container instead of failing every file the
-same way; fix the setting and start it again. A network problem only warns:
+same way; fix the setting and start it again. The settings page checks a key
+or model before saving it, but one can still be revoked or retired later. If
+every refused key or model was set on the
+[settings page](#settings-page) (not by a container variable) and the web
+interface is on, the container starts anyway, since the page is where it can
+be fixed: it holds that provider. Nothing is sent to it, the files of inputs
+that use it wait in their inboxes, API jobs for it fail at once, and the Fill
+page doesn't start. The status page shows it as paused with what to do, for
+example `claude: the API key was refused (HTTP 401) at start; set a new key
+under Settings`, and the log has `ERROR processing held` with the same
+`reason`. There is no probe; saving the settings restarts Scanbutler, which
+checks again. A key or model from a container variable, or any refusal with
+`WEB_UI_ENABLED=false`, stops the container as before. A network problem only warns:
 files wait as during any outage. A request gives up after 10 seconds
 without progress; only a failed connection (refused, or the name not
 found) is tried once more, after 2 seconds. After a timeout or a failed
@@ -1008,8 +1020,8 @@ Claude, see the comparison under [Choosing a provider](#choosing-a-provider).
 
 ## OCR only, without an API key
 
-Sometimes all a document scanner needs is a searchable PDF under the name it
-gave the file. With `SCANNER_NAMING=off` the scanner input does just that:
+With `SCANNER_NAMING=off`, the scanner input only makes each file
+searchable and keeps the name the scanner gave it:
 
 ```
 scanner/inbox/Office/03102026104645.pdf
@@ -1243,7 +1255,7 @@ don't turn into new entries:
   `Müller`.
 
 A name that fits two correspondents this loosely, such as `Stadtwerke` next
-to `Stadtwerke Nord` and `Stadtwerke Süd`, is left out rather than guessed.
+to `Stadtwerke Nord` and `Stadtwerke Süd`, is left out.
 A name that matches nothing is left out for the kinds in
 `PAPERLESS_FILL_EXISTING_ONLY`, and created for the others, after the upload,
 with Paperless's automatic matching off. With
@@ -1546,7 +1558,9 @@ every other browser.
 Scanbutler believes these headers from every address unless
 `WEB_TRUSTED_PROXIES` names the proxy; set it when the port is also
 reachable directly, or a client could pretend to come from another address
-and dodge the lockout per address.
+and dodge the lockout per address. While it is `*`, the first request with an
+`X-Forwarded-For` header logs `INFO forwarded headers are believed from every
+address` once per start, as a reminder.
 
 **Status for other programs.** `GET /api/status` answers without a login,
 with counts only, like the [queue webhook](#queue-webhook-home-assistant):
@@ -1598,7 +1612,10 @@ key, or a second provider and the settings that pick one.
   or token comes from a container variable.
 - **Checked before saving.** The page checks the changes as the service
   would at its start, the API key check included, and saves nothing that
-  would stop the container: the error appears next to the form.
+  would stop the container: the error appears next to the form. A key or
+  model saved here that the provider refuses later (revoked, retired) doesn't
+  stop the container: that provider is held until a new value is saved, see
+  [API key check at start](#api-key-check-at-start).
 - **Saving restarts Scanbutler** inside the container, and the page reloads
   when it answers again. A stack in the middle of its run goes on where it
   stopped, as after `docker restart`: plans and OCR results are kept.
@@ -1713,9 +1730,9 @@ Finished jobs are removed after `API_RESULT_HOURS`.
 ```bash
 TOKEN=sb_...
 curl -H "Authorization: Bearer $TOKEN" --data-binary @recipe.jpg \
-     "http://NAS-IP:8080/api/v1/jobs?filename=recipe.jpg"
-curl -H "Authorization: Bearer $TOKEN" http://NAS-IP:8080/api/v1/jobs/ID
-curl -H "Authorization: Bearer $TOKEN" -o recipe.pdf http://NAS-IP:8080/api/v1/jobs/ID/result.pdf
+     "http://NAS-IP:8484/api/v1/jobs?filename=recipe.jpg"
+curl -H "Authorization: Bearer $TOKEN" http://NAS-IP:8484/api/v1/jobs/ID
+curl -H "Authorization: Bearer $TOKEN" -o recipe.pdf http://NAS-IP:8484/api/v1/jobs/ID/result.pdf
 ```
 
 The API speaks plain HTTP. Keep the port inside your network, or put a

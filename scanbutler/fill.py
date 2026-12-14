@@ -489,7 +489,14 @@ _CURRENCIES = frozenset(
     "EUR USD GBP CHF JPY CNY AUD CAD NZD SEK NOK DKK ISK PLN CZK HUF RON BGN TRY RUB UAH "
     "INR KRW SGD HKD TWD THB MXN BRL ARS ZAR ILS AED SAR".split()
 )
-_AMOUNT = re.compile(r"-?\d[\d.,' ]*")
+_AMOUNT = re.compile(r"\d[\d.,' ]*")
+# A minus (hyphen or U+2212) right before the digits or before the currency
+# ("-€12.50", "-EUR 12.50"), or right after an amount with two decimals
+# ("12,50-"). "12,-", "49,--" and "50-Euro" are whole positive amounts.
+# Parentheses are left alone: "(12.50)" is as often a note as a negative.
+_MINUS = "-\u2212"
+_MINUS_BEFORE = re.compile(rf"(?:(?<!\w)[{_MINUS}]([€$£¥]|[A-Z]{{3}})\s*|[{_MINUS}])$")
+_MINUS_AFTER = re.compile(rf"(?<=\d[.,]\d\d)[{_MINUS}](?![{_MINUS}\w])")
 # Paperless keeps integers in a 32-bit column.
 _MAX_INT = 2**31 - 1
 
@@ -510,6 +517,15 @@ def _number(text: str) -> float | None:
         return float(text)
     except ValueError:
         return None
+
+
+def _negative(text: str, amount: re.Match) -> bool:
+    """Whether a minus belongs to the amount: before it or its currency, or right after it."""
+    before = _MINUS_BEFORE.search(text[: amount.start()])
+    if before and before.group(1) in (None, *_CURRENCY_SIGNS, *_CURRENCIES):
+        return True
+    # "12,50-", but not "12,-", "12-15" (a range) or "12,50-15,00".
+    return bool(_MINUS_AFTER.match(text, amount.start() + len(amount.group(0).rstrip())))
 
 
 def custom_value(definition: dict, raw: Any) -> Any:
@@ -541,7 +557,11 @@ def custom_value(definition: dict, raw: Any) -> Any:
         currency = codes[0] if codes else next((c for s, c in _CURRENCY_SIGNS.items() if s in text), "")
         amount = _AMOUNT.search(text)
         number = _number(amount.group(0).strip()) if amount else None
-        return None if number is None else f"{currency}{number:.2f}"
+        if number is None:
+            return None
+        if number and _negative(text, amount):
+            number = -number
+        return f"{currency}{number:.2f}"
     if kind == "select":
         wanted = name_keys(text, "select")[1]
         return next((value for value, label in _options(definition) if name_keys(label, "select")[1] == wanted), None)
@@ -582,6 +602,8 @@ class Filler:
         else:
             self.client = input_client
             self._key = (profile.paperless.url, profile.paperless.token)
+        # Clients (by id) whose bulk_edit was refused: their tags go in by PATCH.
+        self._patch_tags: set[int] = set()
 
     @property
     def shares_client(self) -> bool:
@@ -759,7 +781,7 @@ class Filler:
         share = self._share_with(current)
         resolved = self.resolve(proposal, catalog, create=True, share_with=share) if proposal else Resolved()
         own = self._own_tags(catalog, own_names, share)
-        fields = dict(resolved.fields, tags=_union(current.get("tags"), resolved.tag_ids, own))
+        fields = dict(resolved.fields)
         if resolved.custom:
             values = {item["field"]: item.get("value") for item in current.get("custom_fields") or [] if "field" in item}
             values.update(resolved.custom)
@@ -767,7 +789,8 @@ class Filler:
         if content is not None:
             fields["content"] = content
         try:
-            self.client.update_document(document_id, fields)
+            if fields:
+                self.client.update_document(document_id, fields)
         except PaperlessError as exc:
             if "custom_fields" not in fields:
                 raise
@@ -775,12 +798,15 @@ class Filler:
             log.warning("paperless custom fields not accepted", extra={"document": document_id, "error": str(exc)[:300]})
             del fields["custom_fields"]
             resolved.custom.clear()
-            self.client.update_document(document_id, fields)
+            if fields:
+                self.client.update_document(document_id, fields)
+        # Tags after the fields: the marker only goes on once they are in.
+        self._add_tags(self.client, document_id, [*resolved.tag_ids, *own], current.get("tags"))
         log.info(
             "paperless fields filled" if proposal else "paperless document marked unfilled",
             extra={
                 "document": document_id,
-                "fields": sorted(k for k in fields if k not in ("tags", "content", "custom_fields")),
+                "fields": sorted(k for k in fields if k not in ("content", "custom_fields")),
                 "tags": len(resolved.tag_ids),
                 "custom_fields": len(resolved.custom),
                 "dropped": sum(len(names) for names in resolved.dropped.values()),
@@ -798,15 +824,37 @@ class Filler:
             except (PaperlessError, PaperlessUnavailable) as exc:
                 # The content still goes in, without the tags.
                 log.warning("paperless unfilled tag not available", extra={"document": document_id, "error": str(exc)[:300]})
-            fields: dict[str, Any] = {"tags": _union(current.get("tags"), [], own)}
             if content is not None:
-                fields["content"] = content
-            self.input_client.update_document(document_id, fields)
+                self.input_client.update_document(document_id, {"content": content})
+            self._add_tags(self.input_client, document_id, own, current.get("tags"))
         except (PaperlessError, PaperlessUnavailable) as exc:
             log.warning("paperless document not marked unfilled", extra={"document": document_id, "error": str(exc)[:300]})
             return False
         log.info("paperless document marked unfilled", extra={"document": document_id, "tags": len(own)})
         return content is not None
+
+    def _add_tags(self, client, document_id: int, add: list[int], present: Any) -> None:
+        """Add tags without sending the whole list, so tags set meanwhile (by a user or a workflow) stay.
+
+        `present`: the document's tags as read before. They need no request:
+        adding a tag the document has changes nothing.
+        """
+        have = set(_union(present, []))
+        add = [tag for tag in dict.fromkeys(add) if tag not in have]
+        if not add:
+            return
+        if id(client) not in self._patch_tags:
+            try:
+                client.modify_tags([document_id], add=add, remove=[])
+                return
+            except (PaperlessError, PaperlessForbidden) as exc:
+                # bulk_edit may be refused where a PATCH of the one document is
+                # allowed: then for the rest of this run, without asking again,
+                # read the tags as late as possible and write the whole list.
+                log.warning("paperless tags added by patch", extra={"document": document_id, "error": str(exc)[:300]})
+                self._patch_tags.add(id(client))
+        current = client.document(document_id)
+        client.update_document(document_id, {"tags": _union(current.get("tags"), add)})
 
 
 def own_tag_names(fill: PaperlessFill, filled: bool) -> list[str]:
@@ -869,10 +917,10 @@ def _title_is_file_name(document: dict) -> bool:
     return not title or title.casefold() == stem.strip().casefold()
 
 
-def _union(current: Any, chosen: list[int], own: list[int]) -> list[int]:
-    """The document's tags (PAPERLESS_TAGS, workflow tags) plus the chosen ones and Scanbutler's own."""
+def _union(current: Any, add: list[int]) -> list[int]:
+    """The document's tags (PAPERLESS_TAGS, workflow tags) plus `add`."""
     tags = [t for t in current if isinstance(t, int)] if isinstance(current, list) else []
-    return list(dict.fromkeys([*tags, *chosen, *own]))
+    return list(dict.fromkeys([*tags, *add]))
 
 
 # --- Dry run ---------------------------------------------------------------------
