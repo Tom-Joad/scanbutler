@@ -1465,8 +1465,9 @@ tag.
 
 - **Estimate** counts the documents and shows the batches, tokens and a
   rough cost.
-- **Preview** asks Claude about the first 10 documents and shows each as it
-  is now and as the run would leave it. Nothing is written.
+- **Preview** asks the input's chat model about the first 10 documents and
+  shows each as it is now and as the run would leave it, with the choice of
+  keeping or overwriting. Nothing is written.
 - **Start the run**, after an estimate and with your password, sends the
   documents in the background. The page shows the batch it is on and how
   many documents were filled; the run goes on when the page is closed.
@@ -1478,7 +1479,8 @@ tag.
 - **Swap the progress tag** does what `fill --retag` does.
 
 One run per input at a time: while one runs, from the page or from
-`docker exec`, another refuses to start.
+`docker exec`, another refuses to start. The page says when a run from
+`docker exec` is going on.
 
 **Updating from 2.2.** The HTTP server now runs while the web interface is
 on, so the container listens on `API_PORT` (8080) also without

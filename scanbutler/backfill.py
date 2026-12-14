@@ -237,6 +237,28 @@ def estimate(filler: Filler, catalog: Catalog, documents: list[dict], model: str
     return out
 
 
+@contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("another fill run of this input is going on") from None
+        yield
+
+
+def lock_held(path: Path) -> bool:
+    """Whether a run of the input with this state file is going on, in this process or another."""
+    try:
+        with _locked(path):
+            return False
+    except RuntimeError:
+        return True
+    except OSError:
+        return False  # no lock file can be made, so no run holds one
+
+
 def state_path(work_dir: Path, profile: str) -> Path:
     """Where a stopped run of this input keeps its batch."""
     return work_dir / f"fill-apply-{profile}.json"
@@ -257,17 +279,20 @@ class Run:
         self.chunk = 0
         self.batch = ""
         self._stop = threading.Event()
+        # The page reads the counts while the run adds to them.
+        self._counting = threading.Lock()
 
-    @contextmanager
-    def locked(self) -> Iterator[None]:
+    def count(self, what: str) -> None:
+        with self._counting:
+            self.counts[what] += 1
+
+    def counted(self) -> dict[str, int]:
+        with self._counting:
+            return dict(self.counts)
+
+    def locked(self):
         """One run per input at a time, from the command line and the web page alike."""
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.state_path.with_suffix(".lock"), "w") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise RuntimeError("another fill run of this input is going on") from None
-            yield
+        return _locked(self.state_path)
 
     def stop(self) -> None:
         """Cancel the batch in progress and start no other; what it answered is still written."""
@@ -371,13 +396,15 @@ class Run:
             progress_tag=state["progress_tag"],
         )
         self.batch = state["batch"]
+        if self._stop.is_set():
+            self.stop()
         job = self.claude.wait_batch(state["batch"], poll_seconds, max_wait_seconds)
         results = self.claude.batch_results(job, self.claude.llm_model)
         for document_id in state["documents"]:
             message = results.get(f"doc-{document_id}")
             if message is None:
                 # Errored, expired or cancelled: untouched, so a later run tries again.
-                self.counts["not answered"] += 1
+                self.count("not answered")
                 continue
             try:
                 proposal, reason = self.filler.interpret(message_json(message, "chat (paperless_fill)"))
@@ -397,9 +424,9 @@ class Run:
         except (PaperlessError, PaperlessUnavailable) as exc:
             # Untouched and without a tag: a later run tries it again.
             log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:300]})
-            self.counts["not written"] += 1
+            self.count("not written")
             return
-        self.counts["filled" if proposal is not None else "unfilled"] += 1
+        self.count("filled" if proposal is not None else "unfilled")
 
 
 def retag(filler: Filler, catalog: Catalog, old: str, new: str) -> int:
@@ -450,7 +477,7 @@ class Jobs:
                 "chunks": run.chunks if run else None,
                 "chunk": run.chunk if run else 0,
                 "batch": bool(run and run.batch),
-                "counts": dict(run.counts) if run else {},
+                "counts": run.counted() if run else {},
             }
         return {"running": running, "last": self.last}
 
@@ -489,7 +516,7 @@ class Jobs:
             log.warning("fill run failed", extra={"profile": profile.name, "error": str(exc)[:300]})
             last["error"] = str(exc)[:300]
             if self._run is not None:
-                last["counts"] = dict(self._run.counts)
+                last["counts"] = self._run.counted()
         last["finished"] = _now()
         self.last = last
 

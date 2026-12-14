@@ -1025,6 +1025,8 @@ function fillPage() {
     const profile = state.profiles.find((p) => p.name === $("#fill-profile").value) || state.profiles[0];
     const stopped = !state.running && profile && profile.stopped;
     $("#fill-stopped").hidden = !stopped;
+    const elsewhere = Boolean(profile && profile.running_elsewhere);
+    $("#fill-elsewhere").hidden = !elsewhere;
     if (stopped) {
       const how = stopped.only_empty ? "only empty fields" : "overwriting";
       $("#fill-stopped-text").textContent = `${profile.name}: a batch of ${plural(stopped.documents, "document")} was sent and not written yet (${how}, progress tag ${stopped.progress_tag}).`;
@@ -1038,7 +1040,7 @@ function fillPage() {
     $("#fill-retag-section").hidden = !on;
     renderRun();
     if (on) renderStopped();
-    $("#fill-start").disabled = Boolean(state.running);
+    $("#fill-start").disabled = Boolean(state.running) || !(estimated && estimated.mode);
     clearTimeout(timer);
     if (state.running) timer = setTimeout(load, FILL_POLL_MS);
   };
@@ -1095,6 +1097,8 @@ function fillPage() {
       } else {
         const estimate = await api("POST", "/api/fill/estimate", request);
         estimated = request;
+        $("#fill-start").disabled = Boolean(state.running) || !request.mode;
+        $("#fill-start-hint").hidden = Boolean(request.mode);
         const cells = [stat("Documents", estimate.documents), stat("Batches", estimate.batches)];
         cells.push(stat("Tokens in", estimate.input_tokens + estimate.cache_write_tokens + estimate.cache_read_tokens));
         if (estimate.cost_usd !== undefined) cells.push(stat("Cost, about", `$${estimate.cost_usd.toFixed(4)}`));

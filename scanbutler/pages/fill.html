@@ -15,6 +15,11 @@
   </div>
 </section>
 
+<section id="fill-elsewhere" hidden>
+  <h2>Run</h2>
+  <p>A run started with <code>docker exec</code> is going on for this input. Its progress is in the log; a run from this page waits until it is done.</p>
+</section>
+
 <section id="fill-stopped" hidden>
   <h2>Stopped batch</h2>
   <p id="fill-stopped-text"></p>
@@ -104,6 +109,7 @@
         <span class="label">Current password</span>
         <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
       </label>
+      <p class="hint" id="fill-start-hint" hidden>Choose above whether to keep or overwrite the values a document already has, then estimate again.</p>
       <button class="btn btn--secondary" type="submit" id="fill-start">Start the run</button>
     </form>
   </div>

@@ -541,7 +541,9 @@ class WebUI:
                 stopped = {"documents": len(pending["documents"]), "only_empty": bool(pending.get("only_empty")), "progress_tag": pending.get("progress_tag")}
             except (OSError, ValueError, KeyError, TypeError):
                 stopped = None
-            profiles.append({"name": profile.name, "stopped": stopped})
+            # A run from `docker exec` holds the lock: its batch is not a stopped one.
+            elsewhere = not self.fill_jobs.busy() and backfill.lock_held(path)
+            profiles.append({"name": profile.name, "stopped": None if elsewhere else stopped, "running_elsewhere": elsewhere})
         return {
             "enabled": self.settings.paperless_fill.enabled,
             "fields": list(self.settings.paperless_fill.fields),
@@ -736,6 +738,9 @@ class WebUI:
 
         @router.post("/api/fill/preview")
         def fill_preview(body: FillRequest, _: FillAdmin) -> dict:
+            if body.mode is None:
+                # What the run leaves depends on it: the preview shows one or the other.
+                raise HTTPException(400, "say whether to fill only empty fields or to overwrite")
             profile, selection, choice = self.fill_choices(body, apply=False)
             with self.filling(profile) as (filler, clients):
                 chat = pick(clients, profile.chat)

@@ -424,7 +424,7 @@ def wait_until_done(browser):
 def test_only_the_admin_fills(web):
     browser, _, _, _ = web
     state = browser.get("/api/fill").json()
-    assert state["enabled"] and state["profiles"] == [{"name": "paperless", "stopped": None}]
+    assert state["enabled"] and state["profiles"] == [{"name": "paperless", "stopped": None, "running_elsewhere": False}]
     assert state["progress_tag"] == PROGRESS and "title" in state["fields"]
     assert 'id="fill-form"' in browser.get("/fill").text
 
@@ -446,6 +446,8 @@ def test_the_page_estimates_and_previews_without_writing(web):
     assert preview["results"][1]["result"]["title"] == "Mein Titel"  # kept: only empty fields
     assert not paperless.patches and not fake.batches
 
+    # A preview needs the choice between keeping and overwriting.
+    assert browser.post("/api/fill/preview", json={"profile": "paperless", "ids": "1-3"}).status_code == 400
     # No selection, a bad one, an unknown input.
     assert browser.post("/api/fill/estimate", json={"profile": "paperless"}).status_code == 400
     assert browser.post("/api/fill/estimate", json={"profile": "paperless", "created_from": "13.12.2026"}).status_code == 400
@@ -487,3 +489,21 @@ def test_the_page_finishes_or_abandons_a_stopped_batch(web):
     stopped._submit([paperless.document(2)], filler.catalog())
     answer = browser.post("/api/fill/abandon", json={"profile": "paperless", "password": WEB_PASSWORD}).json()
     assert answer["abandoned"] is True and answer["profiles"][0]["stopped"] is None
+
+
+def test_a_run_from_the_command_line_is_not_a_stopped_batch(web):
+    browser, ui, paperless, fake = web
+    filler = Filler(ui.settings, ui.settings.profile("paperless"), paperless)
+    other = Run(filler, client(fake), RunChoice(only_empty=True, progress_tag=PROGRESS), backfill.state_path(ui.settings.work_dir, "paperless"))
+    with other.locked():
+        other._submit([paperless.document(1)], filler.catalog())
+        [profile] = browser.get("/api/fill").json()["profiles"]
+        assert profile == {"name": "paperless", "stopped": None, "running_elsewhere": True}
+    assert browser.get("/api/fill").json()["profiles"][0]["stopped"]["documents"] == 1
+
+
+def test_counts_are_read_while_the_run_adds_to_them(env):
+    run = make_run(env(), stock(), FakeClaude(), RunChoice(progress_tag=PROGRESS))
+    run.count("filled")
+    run.count("filled")
+    assert run.counted() == {"filled": 2}
