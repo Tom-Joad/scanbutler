@@ -169,17 +169,20 @@ const COUNTS = [
   ["duplicates", "Duplicates"],
 ];
 
+// A figure with its label in a stat band.
+function stat(label, value) {
+  const cell = element("div", "stat");
+  cell.append(element("dt", "", label), element("dd", "", typeof value === "number" ? value.toLocaleString() : String(value)));
+  return cell;
+}
+
 function renderInput(profile) {
   const block = element("article", "input");
   const head = element("div", "input-head");
   head.append(element("h3", "", profile.name));
   if (profile.paused) head.append(element("span", "state", "Paused"));
   const stats = element("dl", "stats");
-  for (const [key, label] of COUNTS) {
-    const cell = element("div", "stat");
-    cell.append(element("dt", "", label), element("dd", "", String(profile[key])));
-    stats.append(cell);
-  }
+  stats.append(...COUNTS.map(([key, label]) => stat(label, profile[key])));
   block.append(head, stats);
   return block;
 }
@@ -912,6 +915,276 @@ function logPage() {
   document.addEventListener("visibilitychange", load);
 }
 
-const pages = { login: loginPage, status: statusPage, account: accountPage, settings: loadSettings, log: logPage };
+// ---- Fill: documents already in Paperless, as `scanbutler fill` -----------
+
+const FILL_POLL_MS = 5000;
+const FILL_COUNTS = [
+  ["filled", "Filled"],
+  ["unfilled", "Unfilled"],
+  ["not written", "Not written"],
+  ["not answered", "Not answered"],
+];
+const SHOWN_FIELDS = [
+  ["title", "Title"],
+  ["created", "Date"],
+  ["correspondent", "Correspondent"],
+  ["document_type", "Type"],
+  ["tags", "Tags"],
+];
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function shownValue(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  return Array.isArray(value) ? value.join(", ") || "—" : String(value);
+}
+
+function renderPreviewEntry(entry) {
+  const item = element("li");
+  item.append(element("p", "file", `Document ${entry.document}`));
+  if (entry.error) {
+    item.append(element("p", "what", entry.error));
+    return item;
+  }
+  if (entry.unfilled) item.append(element("p", "meta", `Left unfilled: ${entry.unfilled}`));
+  const table = element("table", "usage");
+  const head = element("tr");
+  head.append(element("th", "fill-field", ""), element("th", "", "Now"), element("th", "", "After"));
+  table.append(head);
+  for (const [key, label] of SHOWN_FIELDS) {
+    const before = shownValue(entry.current && entry.current[key]);
+    const after = shownValue(entry.result && entry.result[key]);
+    const row = element("tr", before === after ? "" : "is-changed");
+    row.append(element("td", "fill-field", label), element("td", "", before), element("td", "", after));
+    table.append(row);
+  }
+  const wrap = element("div", "table-scroll");
+  wrap.append(table);
+  item.append(wrap);
+  return item;
+}
+
+function fillPage() {
+  const message = $("#fill-message");
+  const form = $("#fill-form");
+  const formMessage = $("#fill-form-message");
+  const estimateBox = $("#fill-estimate");
+  const previewBox = $("#fill-preview");
+  let state = null;
+  let estimated = null;
+  let timer = null;
+
+  const body = () => {
+    const data = new FormData(form);
+    const text = (name) => String(data.get(name) || "").trim();
+    const limit = text("limit");
+    const fields = [...form.querySelectorAll("#fill-fields input:checked")].map((input) => input.value);
+    return {
+      profile: text("profile"),
+      ids: text("ids"),
+      tag: text("tag"),
+      created_from: text("created_from"),
+      created_to: text("created_to"),
+      added_from: text("added_from"),
+      added_to: text("added_to"),
+      all: data.get("all") === "on",
+      limit: limit ? Number(limit) : null,
+      fields: fields.length === state.fields.length ? null : fields,
+      mode: data.get("mode") || null,
+      progress_tag: text("progress_tag"),
+    };
+  };
+
+  const renderRun = () => {
+    const run = state.running;
+    const last = state.last;
+    $("#fill-run").hidden = !run && !last;
+    const stats = $("#fill-run-stats");
+    const stop = $("#fill-stop");
+    stop.hidden = !run;
+    const counts = (run || last || {}).counts || {};
+    if (run || last) stats.replaceChildren(...FILL_COUNTS.map(([key, label]) => stat(label, counts[key] || 0)));
+    if (run) {
+      const part = run.chunks ? ` · batch ${Math.max(run.chunk, 1)} of ${run.chunks}` : "";
+      const what = run.documents === null ? "Selecting documents" : `${plural(run.documents, "document")}${part}`;
+      const waiting = run.batch ? " · waiting for Claude" : "";
+      $("#fill-run-text").textContent = `${run.stopping ? "Stopping" : "Running"} since ${when(run.started)} · ${run.profile} · ${what}${waiting}`;
+      stop.disabled = run.stopping;
+    } else if (last) {
+      const end = last.error ? `failed: ${last.error}` : last.stopped ? "stopped" : "done";
+      $("#fill-run-text").textContent = `Last run ${end} · ${last.profile} · ${when(last.started)} to ${when(last.finished)}`;
+    }
+  };
+
+  const renderStopped = () => {
+    const profile = state.profiles.find((p) => p.name === $("#fill-profile").value) || state.profiles[0];
+    const stopped = !state.running && profile && profile.stopped;
+    $("#fill-stopped").hidden = !stopped;
+    const elsewhere = Boolean(profile && profile.running_elsewhere);
+    $("#fill-elsewhere").hidden = !elsewhere;
+    if (stopped) {
+      const how = stopped.only_empty ? "only empty fields" : "overwriting";
+      $("#fill-stopped-text").textContent = `${profile.name}: a batch of ${plural(stopped.documents, "document")} was sent and not written yet (${how}, progress tag ${stopped.progress_tag}).`;
+    }
+  };
+
+  const render = () => {
+    const on = state.enabled && state.profiles.length > 0;
+    $("#fill-off").hidden = on;
+    $("#fill-form-section").hidden = !on;
+    $("#fill-retag-section").hidden = !on;
+    renderRun();
+    if (on) renderStopped();
+    $("#fill-start").disabled = Boolean(state.running) || !(estimated && estimated.mode);
+    poll();
+  };
+
+  // Only while a run goes on and the page is seen.
+  const poll = () => {
+    clearTimeout(timer);
+    if (state && state.running && !document.hidden) timer = setTimeout(load, FILL_POLL_MS);
+  };
+
+  const load = async () => {
+    try {
+      state = await api("GET", "/api/fill");
+      say(message, "");
+      render();
+    } catch (err) {
+      say(message, err.message);
+      poll();
+    }
+  };
+
+  const setUp = () => {
+    const select = $("#fill-profile");
+    select.replaceChildren(...state.profiles.map((p) => element("option", "", p.name)));
+    $("#fill-profile-field").hidden = state.profiles.length < 2;
+    select.addEventListener("change", renderStopped);
+    form.elements.progress_tag.value = state.progress_tag;
+    $("#fill-retag-form").elements.old.value = state.progress_tag;
+    $("#fill-fields").replaceChildren(
+      ...state.fields.map((name) => {
+        const { wrap, input } = switchElement(name.replace("_", " "), true);
+        input.value = name;
+        return wrap;
+      }),
+    );
+  };
+
+  // Any change to the selection makes the estimate stale.
+  form.addEventListener("input", () => {
+    estimated = null;
+    estimateBox.hidden = true;
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const action = event.submitter ? event.submitter.value : "estimate";
+    const buttons = form.querySelectorAll("button");
+    buttons.forEach((b) => (b.disabled = true));
+    say(formMessage, action === "preview" ? `Asking Claude about up to ${state.sample} documents…` : "Counting the documents…", false);
+    try {
+      const request = body();
+      if (action === "preview") {
+        const result = await api("POST", "/api/fill/preview", request);
+        $("#fill-preview-hint").textContent = result.results.length
+          ? "What the run would write, document by document; nothing is written yet. Changed lines are marked."
+          : "No document of the selection is left to fill.";
+        $("#fill-preview-list").replaceChildren(...result.results.map(renderPreviewEntry));
+        previewBox.hidden = false;
+      } else {
+        const estimate = await api("POST", "/api/fill/estimate", request);
+        estimated = request;
+        $("#fill-start").disabled = Boolean(state.running) || !request.mode;
+        $("#fill-start-hint").hidden = Boolean(request.mode);
+        const cells = [stat("Documents", estimate.documents), stat("Batches", estimate.batches)];
+        cells.push(stat("Tokens in", estimate.input_tokens + estimate.cache_write_tokens + estimate.cache_read_tokens));
+        if (estimate.cost_usd !== undefined) cells.push(stat("Cost, about", `$${estimate.cost_usd.toFixed(4)}`));
+        $("#fill-estimate-stats").replaceChildren(...cells);
+        estimateBox.hidden = estimate.documents === 0;
+        if (!estimate.documents) say(formMessage, "No document of the selection is left to fill.", false);
+      }
+      if (action === "preview" || estimateBox.hidden === false) say(formMessage, "");
+    } catch (err) {
+      say(formMessage, err.message);
+    } finally {
+      buttons.forEach((b) => (b.disabled = false));
+    }
+  });
+
+  $("#fill-start-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const password = event.target.elements.password;
+    if (!estimated) return;
+    try {
+      state = await api("POST", "/api/fill/start", { ...estimated, password: password.value });
+      estimateBox.hidden = true;
+      estimated = null;
+      say(formMessage, "Started. The run goes on when you leave this page.", false);
+      render();
+    } catch (err) {
+      say(formMessage, err.message);
+    } finally {
+      password.value = "";
+    }
+  });
+
+  $("#fill-stop").addEventListener("click", async () => {
+    try {
+      state = await api("POST", "/api/fill/stop");
+      render();
+    } catch (err) {
+      say(message, err.message);
+    }
+  });
+
+  $("#fill-stopped-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const password = event.target.elements.password;
+    const action = event.submitter ? event.submitter.value : "resume";
+    try {
+      state = await api("POST", `/api/fill/${action}`, { profile: $("#fill-profile").value, password: password.value });
+      say(message, "");
+      render();
+    } catch (err) {
+      say(message, err.message);
+    } finally {
+      password.value = "";
+    }
+  });
+
+  $("#fill-retag-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const fields = event.target.elements;
+    const retagMessage = $("#fill-retag-message");
+    try {
+      const result = await api("POST", "/api/fill/retag", {
+        profile: $("#fill-profile").value,
+        old: fields.old.value.trim(),
+        new: fields.new.value.trim(),
+        password: fields.password.value,
+      });
+      say(retagMessage, `Swapped on ${plural(result.documents, "document")}.`, false);
+    } catch (err) {
+      say(retagMessage, err.message);
+    } finally {
+      fields.password.value = "";
+    }
+  });
+
+  (async () => {
+    await load();
+    if (state) setUp();
+    if (state) render();
+  })();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state && state.running) load();
+  });
+}
+
+const pages = { login: loginPage, status: statusPage, account: accountPage, settings: loadSettings, log: logPage, fill: fillPage };
 const start = pages[document.body.dataset.page];
 if (start) start();

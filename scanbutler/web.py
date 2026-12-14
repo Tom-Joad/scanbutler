@@ -25,16 +25,18 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from string import Template
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import __version__, keycheck, logging_setup, passkeys, settings_file
+from . import __version__, backfill, fill, keycheck, logging_setup, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
 from .config import ConfigError, Profile, Settings
+from .paperless import PaperlessUnavailable
+from .provider import ApiError, pick
 from .notify import COUNTS, QueueReporter
 
 log = logging.getLogger(__name__)
@@ -70,6 +72,7 @@ SECURITY_HEADERS = {
 NAV = (
     ("status", "/", "Status", False),
     ("log", "/log", "Log", True),
+    ("fill", "/fill", "Fill", True),
     ("settings", "/settings", "Settings", False),
     ("account", "/account", "Account", False),
 )
@@ -205,6 +208,39 @@ class SettingsChange(PasswordConfirm):
     changes: dict[SettingName, SettingValue | None] = Field(max_length=len(settings_file.FIELDS))
 
 
+Short = Annotated[str, Field(max_length=200)]
+
+
+class FillRequest(BaseModel):
+    """The documents and changes of a fill run, as `scanbutler fill` takes them."""
+
+    profile: Short
+    ids: Short = ""
+    tag: Short = ""
+    created_from: Short = ""
+    created_to: Short = ""
+    added_from: Short = ""
+    added_to: Short = ""
+    all: bool = False
+    limit: Annotated[int, Field(ge=1, le=1_000_000)] | None = None
+    fields: list[Short] | None = Field(default=None, max_length=20)
+    mode: Literal["only_empty", "overwrite"] | None = None
+    progress_tag: Short = backfill.PROGRESS_TAG
+
+
+class FillStart(FillRequest, PasswordConfirm):
+    pass
+
+
+class FillProfile(PasswordConfirm):
+    profile: Short
+
+
+class FillRetag(FillProfile):
+    old: Short
+    new: Short
+
+
 # ---- pages ---------------------------------------------------------------
 
 
@@ -249,6 +285,7 @@ STATUS = Page("status", "Status · Scanbutler", "status.html")
 SETTINGS = Page("settings", "Settings · Scanbutler", "settings.html")
 ACCOUNT = Page("account", "Account · Scanbutler", "account.html")
 LOG = Page("log", "Log · Scanbutler", "log.html", admin_only=True)
+FILL = Page("fill", "Fill · Scanbutler", "fill.html", admin_only=True)
 
 
 class WebUI:
@@ -281,6 +318,7 @@ class WebUI:
         self.throttle = LoginThrottle()
         # Passkey login options per client address: they need no password.
         self.options_throttle = LoginThrottle(per_client=30)
+        self.fill_jobs = backfill.Jobs(settings)
 
     def warn_if_no_user(self) -> None:
         try:
@@ -441,6 +479,82 @@ class WebUI:
         log.info("settings_saved", extra={"user": user.name, "user_id": user.id, "settings": names})
         return names, restart
 
+    # The fill page.
+
+    def fill_profile(self, name: str) -> Profile:
+        if not self.settings.paperless_fill.enabled:
+            raise HTTPException(409, "PAPERLESS_FILL is empty, so there is nothing to fill")
+        profile = next((p for p in backfill.fill_profiles(self.settings) if p.name == name), None)
+        if profile is None:
+            raise HTTPException(400, f"no input named {name!r} sends documents to Paperless")
+        return profile
+
+    def fill_choices(self, body: FillRequest, apply: bool) -> tuple[Profile, backfill.Selection, fill.RunChoice]:
+        profile = self.fill_profile(body.profile)
+        try:
+            selection, choice = backfill.choices(
+                self.settings,
+                id_ranges=body.ids,
+                tag=body.tag,
+                created_from=body.created_from,
+                created_to=body.created_to,
+                added_from=body.added_from,
+                added_to=body.added_to,
+                all_documents=body.all,
+                limit=body.limit,
+                fields=body.fields,
+                only_empty=body.mode == "only_empty",
+                overwrite=body.mode == "overwrite",
+                progress_tag=body.progress_tag,
+                apply=apply,
+                need_documents=True,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return profile, selection, choice
+
+    @contextmanager
+    def filling(self, profile: Profile) -> Iterator[tuple[fill.Filler, object]]:
+        """The filler and provider clients for one request; errors as answers the page can show."""
+        try:
+            with backfill.opened(self.settings, profile, shared=True) as opened:
+                yield opened
+        except HTTPException:
+            raise
+        except (PaperlessUnavailable, ApiError) as exc:
+            # Before RuntimeError: an unreachable Paperless is one.
+            raise HTTPException(502, str(exc)[:300]) from None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    def fill_state(self) -> dict:
+        profiles = []
+        busy = self.fill_jobs.busy()
+        for profile in backfill.fill_profiles(self.settings):
+            path = backfill.state_path(self.settings.work_dir, profile.name)
+            # A run from `docker exec` holds the lock: its batch is not a stopped one.
+            elsewhere = not busy and backfill.lock_held(path)
+            state = None if busy or elsewhere else backfill.pending(path)
+            stopped = state and {"documents": len(state["documents"]), "only_empty": bool(state.get("only_empty")), "progress_tag": state.get("progress_tag")}
+            profiles.append({"name": profile.name, "stopped": stopped, "running_elsewhere": elsewhere})
+        return {
+            "enabled": self.settings.paperless_fill.enabled,
+            "fields": list(self.settings.paperless_fill.fields),
+            "progress_tag": backfill.PROGRESS_TAG,
+            "sample": backfill.SAMPLE,
+            "profiles": profiles,
+            **self.fill_jobs.status(),
+        }
+
+    def start_fill(self, profile: Profile, selection: "backfill.Selection | None", choice: fill.RunChoice) -> dict:
+        try:
+            self.fill_jobs.start(profile, selection, choice)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return self.fill_state()
+
     def restart_now(self) -> None:
         log.info("restarting for new settings")
         self.restart()
@@ -501,6 +615,10 @@ class WebUI:
         @router.get("/log", response_class=HTMLResponse)
         def log_page(request: Request):
             return page_for(request, LOG)
+
+        @router.get("/fill", response_class=HTMLResponse)
+        def fill_page(request: Request):
+            return page_for(request, FILL)
 
         @router.get("/login", response_class=HTMLResponse)
         def login_page(request: Request):
@@ -574,9 +692,10 @@ class WebUI:
             return self.details()
 
         def admin(user: CurrentUser) -> User:
-            # The log names files and documents: only the admin reads it.
+            # The log names files and documents, and a fill run overwrites
+            # documents and costs money: only the admin.
             if not user.admin:
-                raise HTTPException(403, "only the admin (the first user) reads the log")
+                raise HTTPException(403, "only the admin (the first user) may do this")
             return user
 
         Admin = Annotated[User, Depends(admin)]
@@ -594,6 +713,69 @@ class WebUI:
                 media_type="application/x-ndjson",
                 headers={"Content-Disposition": f'attachment; filename="scanbutler-{stamp}.log"'},
             )
+
+        # ---- filling in documents already in Paperless (backfill.py) ------
+
+        @router.get("/api/fill")
+        def fill_view(_: Admin) -> dict:
+            return self.fill_state()
+
+        @router.post("/api/fill/estimate")
+        def fill_estimate(body: FillRequest, _: Admin) -> dict:
+            profile, selection, choice = self.fill_choices(body, apply=False)
+            with self.filling(profile) as (filler, clients):
+                chat = backfill.claude_chat(clients, profile)
+                catalog = filler.catalog()
+                documents = backfill.select(filler, catalog, selection, choice)
+                return backfill.estimate(filler, catalog, documents, chat.llm_model)
+
+        @router.post("/api/fill/preview")
+        def fill_preview(body: FillRequest, _: Admin) -> dict:
+            if body.mode is None:
+                # What the run leaves depends on it: the preview shows one or the other.
+                raise HTTPException(400, "say whether to fill only empty fields or to overwrite")
+            profile, selection, choice = self.fill_choices(body, apply=False)
+            with self.filling(profile) as (filler, clients):
+                chat = pick(clients, profile.chat)
+                ids = backfill.sample(filler, filler.catalog(), selection, choice)
+                return {"results": list(fill.dry_run(filler, ids, chat, choice))}
+
+        @router.post("/api/fill/start")
+        def fill_start(body: FillStart, user: Admin, request: Request) -> dict:
+            profile, selection, choice = self.fill_choices(body, apply=True)
+            self.confirm_password(request, user, body.password)
+            log.info("fill_run_started", extra={"user_id": user.id, "profile": profile.name})
+            return self.start_fill(profile, selection, choice)
+
+        @router.post("/api/fill/resume")
+        def fill_resume(body: FillProfile, user: Admin, request: Request) -> dict:
+            profile = self.fill_profile(body.profile)
+            self.confirm_password(request, user, body.password)
+            # The stopped batch is written with the choice it was sent with.
+            return self.start_fill(profile, None, fill.RunChoice(progress_tag=backfill.PROGRESS_TAG))
+
+        @router.post("/api/fill/stop")
+        def fill_stop(user: Admin) -> dict:
+            self.fill_jobs.stop()
+            log.info("fill_run_stopped", extra={"user_id": user.id})
+            return self.fill_state()
+
+        @router.post("/api/fill/abandon")
+        def fill_abandon(body: FillProfile, user: Admin, request: Request) -> dict:
+            profile = self.fill_profile(body.profile)
+            self.confirm_password(request, user, body.password)
+            with self.filling(profile) as (filler, clients):
+                run = backfill.Run(filler, backfill.claude_chat(clients, profile), fill.RunChoice(), backfill.state_path(self.settings.work_dir, profile.name))
+                return {"abandoned": run.abandon(), **self.fill_state()}
+
+        @router.post("/api/fill/retag")
+        def fill_retag(body: FillRetag, user: Admin, request: Request) -> dict:
+            profile = self.fill_profile(body.profile)
+            self.confirm_password(request, user, body.password)
+            if self.fill_jobs.busy():
+                raise HTTPException(409, "a fill run is going on; swap the tag when it is done")
+            with self.filling(profile) as (filler, _clients):
+                return {"documents": backfill.retag(filler, filler.catalog(), body.old, body.new)}
 
         @router.get("/api/settings")
         def settings_view(user: CurrentUser) -> dict:

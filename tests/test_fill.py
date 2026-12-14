@@ -701,9 +701,9 @@ def test_dry_run_prints_current_and_proposed_and_writes_nothing(env, monkeypatch
     client = owner_paperless(document={"title": "scan", "content": TEXT, "tags": [11], "correspondent": 21, "created": "2026-01-01"})
     monkeypatch.setattr(fill, "make_client", lambda url, token: client)
     input_client = FillPaperless()
-    monkeypatch.setattr("scanbutler.__main__.client_for", lambda target: input_client)
+    monkeypatch.setattr("scanbutler.backfill.client_for", lambda target: input_client)
     backend = FillBackend([], answer=dict(ANSWER, correspondent="Ganz Neu AG", tags=["Strom", "Unbekannt"]))
-    monkeypatch.setattr("scanbutler.__main__.keycheck.clients", lambda settings: _Closing(backend))
+    monkeypatch.setattr("scanbutler.backfill.keycheck.clients", lambda settings: _Closing(backend))
 
     from scanbutler.__main__ import main
 
@@ -741,8 +741,8 @@ def test_dry_run_result_without_a_proposal_shows_the_unfilled_tag(env, monkeypat
     env(PAPERLESS_FILL_TOKEN="fill-token", PAPERLESS_FILL_MARKER_TAG="ai-processed")
     client = owner_paperless(document={"title": "scan", "content": "kurz", "tags": [12], "created": "2026-01-01"})
     monkeypatch.setattr(fill, "make_client", lambda url, token: client)
-    monkeypatch.setattr("scanbutler.__main__.client_for", lambda target: FillPaperless())
-    monkeypatch.setattr("scanbutler.__main__.keycheck.clients", lambda settings: _Closing(FillBackend([])))
+    monkeypatch.setattr("scanbutler.backfill.client_for", lambda target: FillPaperless())
+    monkeypatch.setattr("scanbutler.backfill.keycheck.clients", lambda settings: _Closing(FillBackend([])))
 
     from scanbutler.__main__ import main
 
@@ -922,9 +922,9 @@ def test_custom_fields_none_of_which_exist_ask_no_model(env):
 def test_dry_run_reports_an_unreachable_provider_as_an_error(env, monkeypatch, capsys):
     env()
     client = owner_paperless(document={"title": "scan", "content": TEXT, "tags": []})
-    monkeypatch.setattr("scanbutler.__main__.client_for", lambda target: client)
+    monkeypatch.setattr("scanbutler.backfill.client_for", lambda target: client)
     backend = FillBackend([], error=ApiUnavailable("mistral: HTTP 503"))
-    monkeypatch.setattr("scanbutler.__main__.keycheck.clients", lambda settings: _Closing(backend))
+    monkeypatch.setattr("scanbutler.backfill.keycheck.clients", lambda settings: _Closing(backend))
 
     from scanbutler.__main__ import main
 
