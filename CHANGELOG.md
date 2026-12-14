@@ -5,6 +5,17 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Added
+- A **Fill** page in the web interface, for the admin: fill in documents
+  already in Paperless as `scanbutler fill` does. Choose the documents and
+  the fields, see an estimate and a preview of the first ten, start the run
+  with your password, follow it batch by batch, stop it, finish or abandon a
+  batch a restart left, and swap the progress tag afterwards.
+- One fill run per input at a time: a second one, from the page or from
+  `docker exec`, refuses to start while another runs.
+
 ## [2.5.0] - 2026-12-14
 
 ### Added

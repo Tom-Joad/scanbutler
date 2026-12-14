@@ -12,23 +12,35 @@ Titles, names and the text stay out of the log: it gets ids and counts.
 
 from __future__ import annotations
 
+import dataclasses
+import fcntl
 import json
 import logging
 import math
+import threading
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .claude import ClaudeClient, Unusable, message_json
 from .fileio import write_json
+from . import fill, keycheck
+from .config import Profile, Settings
 from .fill import KINDS, Catalog, Filler, RunChoice, build_request, content_page
 from .metadata import document_text
-from .paperless import PaperlessError, PaperlessUnavailable
+from .paperless import PaperlessError, PaperlessUnavailable, client_for
+from .provider import Providers, pick
 
 log = logging.getLogger(__name__)
 
 CHUNK = 500
+PROGRESS_TAG = "scanbutler-backfill"
+# Documents a preview shows when the selection sets no smaller limit.
+SAMPLE = 10
 # A German or English text has roughly this many characters per token.
 CHARS_PER_TOKEN = 3.5
 OUTPUT_TOKENS = 150
@@ -68,6 +80,77 @@ class Selection:
 
 def _within(value: str, low: str, high: str) -> bool:
     return (not low or (value and value >= low)) and (not high or (value and value <= high))
+
+
+def choices(
+    settings: Settings,
+    *,
+    id_ranges: str = "",
+    tag: str = "",
+    created_from: str = "",
+    created_to: str = "",
+    added_from: str = "",
+    added_to: str = "",
+    all_documents: bool = False,
+    limit: int | None = None,
+    fields: list[str] | None = None,
+    only_empty: bool = False,
+    overwrite: bool = False,
+    progress_tag: str = PROGRESS_TAG,
+    apply: bool = False,
+) -> tuple[Selection, RunChoice]:
+    """The documents and changes asked for, by `fill` or the web page; ValueError names what's wrong."""
+    # As YYYY-MM-DD, the form they are compared in; ValueError names a bad date.
+    days = {
+        name: date.fromisoformat(value.strip()).isoformat() if value and value.strip() else ""
+        for name, value in (("created_from", created_from), ("created_to", created_to), ("added_from", added_from), ("added_to", added_to))
+    }
+    if limit is not None and limit < 1:
+        raise ValueError("the limit takes a number from 1")
+    selection = Selection(ids=parse_ids(id_ranges) if id_ranges.strip() else (), tag=tag.strip(), limit=limit or 0, **days)
+    chosen = None
+    if fields is not None:
+        chosen = frozenset(name.strip() for name in fields if name.strip())
+        if not chosen or not chosen <= set(settings.paperless_fill.fields):
+            raise ValueError(f"the fields are those of PAPERLESS_FILL: {', '.join(settings.paperless_fill.fields)}")
+    if only_empty and overwrite:
+        raise ValueError("only empty fields or overwrite, not both")
+    if apply:
+        if not (only_empty or overwrite):
+            raise ValueError("say whether to fill only empty fields or to overwrite")
+        if selection.empty and not all_documents:
+            raise ValueError("say which documents: ids, a tag, a date range or all")
+    if not progress_tag.strip():
+        raise ValueError("the progress tag can't be empty")
+    return selection, RunChoice(fields=chosen, only_empty=only_empty, progress_tag=progress_tag.strip())
+
+
+def sample(filler: Filler, catalog: Catalog, selection: Selection, choice: RunChoice) -> list[int]:
+    """The ids a preview shows: the first documents of the selection, SAMPLE unless its limit is smaller."""
+    picked = dataclasses.replace(selection, limit=selection.limit or SAMPLE)
+    return [doc["id"] for doc in select(filler, catalog, picked, choice)]
+
+
+def fill_profiles(settings: Settings) -> list[Profile]:
+    """The inputs whose documents go to Paperless, which `fill` can work on."""
+    return [profile for profile in settings.profiles if profile.upload]
+
+
+@contextmanager
+def opened(settings: Settings, profile: Profile, shared: bool = False) -> Iterator[tuple[Filler, Providers]]:
+    """The filler of `profile` and the provider clients, closed afterwards.
+
+    `shared`: inside the running service, whose fill clients stay open.
+    """
+    paperless = client_for(profile.paperless)
+    clients = keycheck.clients(settings)
+    try:
+        yield Filler(settings, profile, paperless), clients
+    finally:
+        clients.close()
+        paperless.close()
+        if not shared:
+            fill.close_clients()
 
 
 def parse_ids(text: str) -> tuple[tuple[int, int], ...]:
@@ -168,6 +251,32 @@ class Run:
         self.choice = choice
         self.state_path = state_path
         self.counts: Counter[str] = Counter()
+        # For the web page: how far the run is.
+        self.documents = 0
+        self.chunks = 0
+        self.chunk = 0
+        self.batch = ""
+        self._stop = threading.Event()
+
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """One run per input at a time, from the command line and the web page alike."""
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.state_path.with_suffix(".lock"), "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("another fill run of this input is going on") from None
+            yield
+
+    def stop(self) -> None:
+        """Cancel the batch in progress and start no other; what it answered is still written."""
+        self._stop.set()
+        if self.batch:
+            try:
+                self.claude.cancel_batch(self.batch)
+            except Exception as exc:  # noqa: BLE001 - it may have ended already
+                log.warning("fill batch not cancelled", extra={"job": self.batch, "error": str(exc)[:200]})
 
     # --- State -----------------------------------------------------------------
 
@@ -188,6 +297,10 @@ class Run:
 
     def abandon(self) -> bool:
         """Cancel the batch a stopped run left and forget it; True if there was one."""
+        with self.locked():
+            return self._abandon()
+
+    def _abandon(self) -> bool:
         state = self.pending()
         if state is None:
             return False
@@ -205,18 +318,23 @@ class Run:
 
     def run(self, documents: list[dict], poll_seconds: float, max_wait_seconds: float) -> Counter[str]:
         """Finish a stopped run's batch, then fill `documents` (from `select`) chunk by chunk."""
-        done: set[int] = set()
-        state = self.pending()
-        if state is not None:
-            log.info("fill batch resumed", extra={"job": state["batch"], "documents": len(state["documents"])})
-            self._finish(state, poll_seconds, max_wait_seconds)
-            done.update(state["documents"])
-        documents = [doc for doc in documents if doc["id"] not in done]
-        for start in range(0, len(documents), CHUNK):
-            state = self._submit(documents[start : start + CHUNK], self.filler.catalog())
+        with self.locked():
+            state = self.pending()
+            documents = [doc for doc in documents if state is None or doc["id"] not in state["documents"]]
+            self.chunks = math.ceil(len(documents) / CHUNK) + (state is not None)
+            self.documents = len(documents) + (len(state["documents"]) if state else 0)
             if state is not None:
+                log.info("fill batch resumed", extra={"job": state["batch"], "documents": len(state["documents"])})
+                self.chunk = 1
                 self._finish(state, poll_seconds, max_wait_seconds)
-        return self.counts
+            for start in range(0, len(documents), CHUNK):
+                if self._stop.is_set():
+                    break
+                self.chunk += 1
+                state = self._submit(documents[start : start + CHUNK], self.filler.catalog())
+                if state is not None:
+                    self._finish(state, poll_seconds, max_wait_seconds)
+            return self.counts
 
     def _submit(self, documents: list[dict], catalog: Catalog) -> dict | None:
         lines = []
@@ -238,6 +356,10 @@ class Run:
             "progress_tag": self.choice.progress_tag,
         }
         self._save(state)
+        self.batch = state["batch"]
+        if self._stop.is_set():
+            # Stopped while it was being sent.
+            self.stop()
         return state
 
     def _finish(self, state: dict, poll_seconds: float, max_wait_seconds: float) -> None:
@@ -248,6 +370,7 @@ class Run:
             only_empty=bool(state.get("only_empty")),
             progress_tag=state["progress_tag"],
         )
+        self.batch = state["batch"]
         job = self.claude.wait_batch(state["batch"], poll_seconds, max_wait_seconds)
         results = self.claude.batch_results(job, self.claude.llm_model)
         for document_id in state["documents"]:
@@ -263,6 +386,7 @@ class Run:
             self._write(document_id, proposal, reason, choice)
         self.claude.delete_files([state["batch"]])
         self.state_path.unlink(missing_ok=True)
+        self.batch = ""
         log.info("fill batch done", extra={"job": state["batch"], **self.counts})
 
     def _write(self, document_id: int, proposal, reason: str, choice: RunChoice) -> None:
@@ -294,3 +418,81 @@ def retag(filler: Filler, catalog: Catalog, old: str, new: str) -> int:
         filler.client.modify_tags(ids[start : start + CHUNK], add=[new_id], remove=[old_id])
     log.info("paperless tag replaced", extra={"documents": len(ids)})
     return len(ids)
+
+
+class Jobs:
+    """The fill run the web page started: one at a time, in a thread of the service.
+
+    A restart ends the thread; the batch it sent stays in the state file and
+    the page offers to finish it, as `fill --apply` would.
+    """
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._run: Run | None = None
+        self._stopping = threading.Event()
+        self._current: dict[str, Any] = {}
+        self.last: dict[str, Any] | None = None
+
+    def busy(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def status(self) -> dict[str, Any]:
+        running = None
+        if self.busy():
+            run = self._run
+            running = {
+                **self._current,
+                "stopping": self._stopping.is_set(),
+                "documents": run.documents if run else None,
+                "chunks": run.chunks if run else None,
+                "chunk": run.chunk if run else 0,
+                "batch": bool(run and run.batch),
+                "counts": dict(run.counts) if run else {},
+            }
+        return {"running": running, "last": self.last}
+
+    def start(self, profile: Profile, selection: Selection | None, choice: RunChoice) -> None:
+        """Fill the selection's documents in the background; None: only finish the stopped batch."""
+        with self._lock:
+            if self.busy():
+                raise RuntimeError("a fill run is going on")
+            self._run = None
+            self._stopping.clear()
+            self._current = {"profile": profile.name, "started": _now(), "resume": selection is None}
+            self._thread = threading.Thread(target=self._work, args=(profile, selection, choice), name="fill-run", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stopping.set()
+        if self._run is not None:
+            self._run.stop()
+
+    def _work(self, profile: Profile, selection: Selection | None, choice: RunChoice) -> None:
+        last: dict[str, Any] = {"profile": profile.name, "started": self._current["started"]}
+        try:
+            with opened(self.settings, profile, shared=True) as (filler, clients):
+                chat = pick(clients, profile.chat)
+                if not isinstance(chat, ClaudeClient):
+                    raise RuntimeError("this input's chat provider is not Claude, and runs go to Claude as batches")
+                run = Run(filler, chat, choice, state_path(self.settings.work_dir, profile.name))
+                self._run = run
+                if self._stopping.is_set():
+                    run.stop()
+                documents = [] if selection is None else select(filler, filler.catalog(), selection, choice)
+                log.info("fill run started", extra={"profile": profile.name, "documents": len(documents)})
+                counts = run.run(documents, self.settings.batch_poll_seconds, self.settings.batch_max_wait_hours * 3600)
+                last.update(counts=dict(counts), stopped=self._stopping.is_set())
+        except Exception as exc:  # noqa: BLE001 - shown on the page and logged; the service goes on
+            log.warning("fill run failed", extra={"profile": profile.name, "error": str(exc)[:300]})
+            last["error"] = str(exc)[:300]
+            if self._run is not None:
+                last["counts"] = dict(self._run.counts)
+        last["finished"] = _now()
+        self.last = last
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")

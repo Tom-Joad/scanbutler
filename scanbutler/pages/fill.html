@@ -1,0 +1,137 @@
+<section>
+  <p class="eyebrow">Scanbutler · $version</p>
+  <h1>Fill</h1>
+  <p class="hint lead">Fill in documents that are already in Paperless, as <code>scanbutler fill</code> does: Claude reads them in batches at half price, usually within minutes and at most a day. Each document it fills gets the progress tag, so a later run leaves it out. A restart stops the run; its batch waits here to be finished.</p>
+  <p class="message" id="fill-message" role="alert" hidden></p>
+  <p class="hint" id="fill-off" hidden>Filling is off: <code>PAPERLESS_FILL</code> is empty, or no input sends documents to Paperless.</p>
+</section>
+
+<section id="fill-run" hidden>
+  <h2>Run</h2>
+  <p class="meta" id="fill-run-text"></p>
+  <dl class="stats" id="fill-run-stats"></dl>
+  <div class="fill-actions">
+    <button class="btn btn--outline" id="fill-stop" type="button">Stop</button>
+  </div>
+</section>
+
+<section id="fill-stopped" hidden>
+  <h2>Stopped batch</h2>
+  <p id="fill-stopped-text"></p>
+  <p class="hint">Finish it to write what Claude answered, or abandon it: its documents stay as they are, and the next run takes them again.</p>
+  <form id="fill-stopped-form" class="stack form" autocomplete="off">
+    <label class="field">
+      <span class="label">Current password</span>
+      <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
+    </label>
+    <div class="fill-actions">
+      <button class="btn btn--secondary" type="submit" value="resume">Finish it</button>
+      <button class="btn btn--outline" type="submit" value="abandon">Abandon it</button>
+    </div>
+  </form>
+</section>
+
+<section id="fill-form-section" hidden>
+  <h2>Documents</h2>
+  <form id="fill-form" class="fill-form" autocomplete="off" novalidate>
+    <label class="field" id="fill-profile-field">
+      <span class="label">Input</span>
+      <select name="profile" id="fill-profile"></select>
+    </label>
+    <div class="fill-grid">
+      <label class="field">
+        <span class="label">Document ids</span>
+        <input name="ids" placeholder="1-500, 612" spellcheck="false">
+      </label>
+      <label class="field">
+        <span class="label">Tag</span>
+        <input name="tag" spellcheck="false">
+      </label>
+      <label class="field">
+        <span class="label">Created from</span>
+        <input name="created_from" type="date">
+      </label>
+      <label class="field">
+        <span class="label">Created until</span>
+        <input name="created_to" type="date">
+      </label>
+      <label class="field">
+        <span class="label">Added from</span>
+        <input name="added_from" type="date">
+      </label>
+      <label class="field">
+        <span class="label">Added until</span>
+        <input name="added_to" type="date">
+      </label>
+      <label class="field">
+        <span class="label">At most</span>
+        <input name="limit" type="number" min="1" step="1" inputmode="numeric" placeholder="all">
+      </label>
+      <label class="field">
+        <span class="label">Progress tag</span>
+        <input name="progress_tag" spellcheck="false" required>
+      </label>
+    </div>
+    <label class="switch">
+      <input name="all" type="checkbox" role="switch">
+      <span class="switch-track"></span>
+      <span class="switch-state">All documents</span>
+    </label>
+    <fieldset class="fill-fieldset">
+      <legend class="label">Fields</legend>
+      <div class="switches" id="fill-fields"></div>
+    </fieldset>
+    <fieldset class="fill-fieldset">
+      <legend class="label">Values a document already has</legend>
+      <div class="fill-modes">
+        <label><input type="radio" name="mode" value="only_empty"> Keep them, fill only what is empty</label>
+        <label><input type="radio" name="mode" value="overwrite"> Overwrite them</label>
+      </div>
+      <p class="hint">Tags are only ever added. Overwriting can't be undone here; Paperless keeps the old values in each document's history.</p>
+    </fieldset>
+    <div class="fill-actions">
+      <button class="btn btn--secondary" type="submit" value="estimate">Estimate</button>
+      <button class="btn btn--outline" type="submit" value="preview">Preview</button>
+    </div>
+    <p class="message" id="fill-form-message" role="status" hidden></p>
+  </form>
+
+  <div id="fill-estimate" hidden>
+    <h3>Estimate</h3>
+    <dl class="stats" id="fill-estimate-stats"></dl>
+    <form id="fill-start-form" class="stack form" autocomplete="off">
+      <label class="field">
+        <span class="label">Current password</span>
+        <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
+      </label>
+      <button class="btn btn--secondary" type="submit" id="fill-start">Start the run</button>
+    </form>
+  </div>
+
+  <div id="fill-preview" hidden>
+    <h3>Preview</h3>
+    <p class="hint" id="fill-preview-hint"></p>
+    <ol class="fill-preview" id="fill-preview-list"></ol>
+  </div>
+</section>
+
+<section id="fill-retag-section" hidden>
+  <h2>Swap the progress tag</h2>
+  <p class="hint">When the documents are done, replace the progress tag with your own, such as the marker tag. A later run then can't tell which documents it did: swap the tag only at the end.</p>
+  <form id="fill-retag-form" class="stack form" autocomplete="off">
+    <label class="field">
+      <span class="label">Replace the tag</span>
+      <input name="old" required spellcheck="false">
+    </label>
+    <label class="field">
+      <span class="label">With the tag</span>
+      <input name="new" required spellcheck="false">
+    </label>
+    <label class="field">
+      <span class="label">Current password</span>
+      <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
+    </label>
+    <button class="btn btn--outline" type="submit">Swap the tag</button>
+    <p class="message" id="fill-retag-message" role="status" hidden></p>
+  </form>
+</section>

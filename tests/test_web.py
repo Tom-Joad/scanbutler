@@ -376,13 +376,22 @@ def test_every_page_and_json_route_needs_a_login(client, web_settings):
         ("DELETE", "/api/account/passkeys/abc"),
         ("GET", "/api/log"),
         ("GET", "/api/log/download"),
+        ("GET", "/api/fill"),
+        ("POST", "/api/fill/estimate"),
+        ("POST", "/api/fill/preview"),
+        ("POST", "/api/fill/start"),
+        ("POST", "/api/fill/resume"),
+        ("POST", "/api/fill/stop"),
+        ("POST", "/api/fill/abandon"),
+        ("POST", "/api/fill/retag"),
     ):
         assert client.request(method, path, json={}).status_code == 401, path
     # Every route of the app is either listed here, public, or the API's.
     public = {"/login", "/api/status", "/api/login", "/api/session", "/api/session/passkey/options", "/api/session/passkey", "/health", "/static"}
     checked = {"/", "/settings", "/api/settings", "/account", "/api/status/details", "/api/account", "/api/account/password", "/api/account/password-login",
                "/api/account/passkeys/options", "/api/account/passkeys", "/api/account/passkeys/{passkey_id}",
-               "/log", "/api/log", "/api/log/download"}
+               "/log", "/api/log", "/api/log/download", "/fill", "/api/fill", "/api/fill/estimate", "/api/fill/preview",
+               "/api/fill/start", "/api/fill/resume", "/api/fill/stop", "/api/fill/abandon", "/api/fill/retag"}
     ui = web.WebUI(web_settings, Accounts(web_settings.work_dir / "web"), web.StatusSource())
     paths = {route.path for route in ui.router().routes} | {"/static", "/health"}
     assert paths <= public | checked, paths - public - checked

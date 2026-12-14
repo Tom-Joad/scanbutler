@@ -282,8 +282,8 @@ def test_retag_creates_the_new_tag_as_named(env):
 def cli(env, monkeypatch, paperless, fake, *args, **more):
     env(PAPERLESS_FILL_TOKEN="fill-token", **more)
     monkeypatch.setattr(fill, "make_client", lambda url, token: paperless)
-    monkeypatch.setattr("scanbutler.__main__.client_for", lambda target: StockPaperless([]))
-    monkeypatch.setattr("scanbutler.__main__.keycheck.clients", lambda settings: _Closing(client(fake)))
+    monkeypatch.setattr("scanbutler.backfill.client_for", lambda target: StockPaperless([]))
+    monkeypatch.setattr("scanbutler.backfill.keycheck.clients", lambda settings: _Closing(client(fake)))
     from scanbutler.__main__ import main
 
     return main(["fill", *args])
@@ -292,13 +292,13 @@ def cli(env, monkeypatch, paperless, fake, *args, **more):
 @pytest.mark.parametrize(
     "args, message",
     [
-        (["--apply", "--all"], "--only-empty or --overwrite"),
-        (["--apply", "--only-empty"], "needs documents"),
+        (["--apply", "--all"], "only empty fields or to overwrite"),
+        (["--apply", "--only-empty"], "which documents"),
         (["--apply", "--only-empty", "5"], "plain ids"),
-        (["--apply", "--overwrite", "--all", "--fields", "language"], "--fields"),
+        (["--apply", "--overwrite", "--all", "--fields", "language"], "PAPERLESS_FILL"),
         (["--apply", "--overwrite", "--created-from", "13.12.2026"], "13.12.2026"),
         (["--dry-run"], "needs documents"),
-        (["--apply", "--overwrite", "--all", "--limit", "0"], "--limit"),
+        (["--apply", "--overwrite", "--all", "--limit", "0"], "limit"),
     ],
 )
 def test_the_command_refuses_unclear_runs(env, monkeypatch, capsys, args, message):
@@ -351,3 +351,139 @@ def test_retag_command(env, monkeypatch, capsys):
 
     assert json.loads(capsys.readouterr().out) == {"documents": 1}
     assert paperless.docs[1]["tags"] == [13]
+
+
+# --- stopping and the lock ----------------------------------------------------
+
+
+def test_a_stopped_run_sends_no_batch(env):
+    settings = env()
+    paperless, fake = stock(), FakeClaude()
+    run = make_run(settings, paperless, fake, RunChoice(only_empty=True, progress_tag=PROGRESS))
+    run.stop()
+    assert run.run(backfill.select(run.filler, run.filler.catalog(), Selection(ids=((1, 10),)), run.choice), 0, 60) == {}
+    assert not fake.batches and not paperless.patches
+
+
+def test_one_run_per_input_at_a_time(env):
+    settings = env()
+    paperless, fake = stock(), FakeClaude()
+    first = make_run(settings, paperless, fake, RunChoice(only_empty=True, progress_tag=PROGRESS))
+    second = make_run(settings, paperless, fake, RunChoice(only_empty=True, progress_tag=PROGRESS))
+    with first.locked():
+        with pytest.raises(RuntimeError, match="another fill run"):
+            second.run([], 0, 60)
+        with pytest.raises(RuntimeError, match="another fill run"):
+            second.abandon()
+    assert second.run([], 0, 60) == {}
+
+
+# --- the web page ---------------------------------------------------------------
+
+WEB_PASSWORD = "correct horse battery"
+
+
+@pytest.fixture
+def web(env, monkeypatch):
+    """The web interface with a fill input, Claude and Paperless stood in for; anna is the admin."""
+    from fastapi.testclient import TestClient
+
+    from scanbutler import accounts as accounts_module
+    from scanbutler import api, web as web_module
+    from scanbutler.accounts import Accounts
+
+    monkeypatch.setattr(accounts_module, "_N", 2**8)
+    b64 = accounts_module._b64
+    monkeypatch.setattr(accounts_module, "_DUMMY_HASH", f"scrypt${2**8}$8$1${b64(bytes(16))}${b64(bytes(32))}")
+    settings = env(PAPERLESS_FILL_TOKEN="fill-token", WEB_UI_ENABLED="true", BATCH_POLL_SECONDS="1")
+    paperless, fake = stock(), FakeClaude()
+    fake.chat_answer = ANSWER
+    monkeypatch.setattr(fill, "make_client", lambda url, token: paperless)
+    monkeypatch.setattr("scanbutler.backfill.client_for", lambda target: StockPaperless([]))
+    monkeypatch.setattr("scanbutler.backfill.keycheck.clients", lambda settings: _Closing(client(fake)))
+    accounts = Accounts(settings.work_dir / "web")
+    ui = web_module.WebUI(settings, accounts, web_module.StatusSource())
+    browser = TestClient(api.create_app(settings, web=ui), headers={"X-Scanbutler": "1"})
+    accounts.add_user("anna", WEB_PASSWORD)
+    accounts.add_user("ben", WEB_PASSWORD)
+    browser.post("/api/session", json={"username": "anna", "password": WEB_PASSWORD})
+    return browser, ui, paperless, fake
+
+
+def wait_until_done(browser):
+    import time
+
+    for _ in range(100):
+        state = browser.get("/api/fill").json()
+        if state["running"] is None:
+            return state
+        time.sleep(0.05)
+    raise AssertionError("the run didn't end")
+
+
+def test_only_the_admin_fills(web):
+    browser, _, _, _ = web
+    state = browser.get("/api/fill").json()
+    assert state["enabled"] and state["profiles"] == [{"name": "paperless", "stopped": None}]
+    assert state["progress_tag"] == PROGRESS and "title" in state["fields"]
+    assert 'id="fill-form"' in browser.get("/fill").text
+
+    browser.delete("/api/session")
+    browser.post("/api/session", json={"username": "ben", "password": WEB_PASSWORD})
+    assert browser.get("/api/fill").status_code == 403
+    assert browser.post("/api/fill/estimate", json={"profile": "paperless", "all": True}).status_code == 403
+    assert browser.get("/fill", follow_redirects=False).status_code == 303
+    assert 'href="/fill"' not in browser.get("/").text
+
+
+def test_the_page_estimates_and_previews_without_writing(web):
+    browser, _, paperless, fake = web
+    estimate = browser.post("/api/fill/estimate", json={"profile": "paperless", "ids": "1-2"}).json()
+    assert estimate["documents"] == 2 and estimate["batches"] == 1
+
+    preview = browser.post("/api/fill/preview", json={"profile": "paperless", "ids": "1-3", "limit": 2, "mode": "only_empty"}).json()
+    assert [r["document"] for r in preview["results"]] == [1, 2]
+    assert preview["results"][1]["result"]["title"] == "Mein Titel"  # kept: only empty fields
+    assert not paperless.patches and not fake.batches
+
+    # No selection, a bad one, an unknown input.
+    assert browser.post("/api/fill/estimate", json={"profile": "paperless"}).status_code == 400
+    assert browser.post("/api/fill/estimate", json={"profile": "paperless", "created_from": "13.12.2026"}).status_code == 400
+    assert browser.post("/api/fill/estimate", json={"profile": "paperless", "ids": "5-1"}).status_code == 400
+    assert browser.post("/api/fill/estimate", json={"profile": "nope", "all": True}).status_code == 400
+
+
+def test_the_page_starts_a_run_after_the_password(web):
+    browser, _, paperless, fake = web
+    run = {"profile": "paperless", "ids": "1-2", "mode": "overwrite"}
+    assert browser.post("/api/fill/start", json={**run, "password": "wrong"}).status_code == 400
+    assert browser.post("/api/fill/start", json={"profile": "paperless", "ids": "1-2", "password": WEB_PASSWORD}).status_code == 400  # no mode
+    assert not fake.batches
+
+    started = browser.post("/api/fill/start", json={**run, "password": WEB_PASSWORD})
+    assert started.status_code == 200
+    state = wait_until_done(browser)
+    assert state["last"]["counts"] == {"filled": 2} and not state["last"].get("error")
+    assert {document for document, _ in paperless.patches} == {1, 2}
+
+    # Swap the progress tag afterwards.
+    swapped = browser.post("/api/fill/retag", json={"profile": "paperless", "old": PROGRESS, "new": "ai-processed", "password": WEB_PASSWORD})
+    assert swapped.json() == {"documents": 2}
+
+
+def test_the_page_finishes_or_abandons_a_stopped_batch(web):
+    browser, ui, paperless, fake = web
+    # A batch sent before a restart, not written yet.
+    filler = Filler(ui.settings, ui.settings.profile("paperless"), paperless)
+    stopped = Run(filler, client(fake), RunChoice(only_empty=True, progress_tag=PROGRESS), backfill.state_path(ui.settings.work_dir, "paperless"))
+    stopped._submit([paperless.document(1)], filler.catalog())
+    assert browser.get("/api/fill").json()["profiles"][0]["stopped"]["documents"] == 1
+
+    assert browser.post("/api/fill/resume", json={"profile": "paperless", "password": WEB_PASSWORD}).status_code == 200
+    state = wait_until_done(browser)
+    assert state["last"]["counts"] == {"filled": 1}
+    assert state["profiles"][0]["stopped"] is None
+
+    stopped._submit([paperless.document(2)], filler.catalog())
+    answer = browser.post("/api/fill/abandon", json={"profile": "paperless", "password": WEB_PASSWORD}).json()
+    assert answer["abandoned"] is True and answer["profiles"][0]["stopped"] is None

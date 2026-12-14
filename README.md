@@ -1386,7 +1386,8 @@ A document done gets the progress tag (`--progress-tag`, default
 by the next run, so stopping and starting again costs nothing twice; a run
 picks up its stopped batch first, with the choices it was started with. To
 retry the unfilled ones, select them with `--tag scanbutler-unfilled`.
-`fill --abandon` cancels a stopped run's batch instead.
+`fill --abandon` cancels a stopped run's batch instead. The admin can do
+all of this on the web interface's [Fill page](#web-interface) too.
 
 Try a run first: `--dry-run` with the same options shows the first 10
 documents of the selection (or `--limit`) as described above, with `result`
@@ -1455,6 +1456,29 @@ Filter by level, search, pause, or download the lines as a file. The
 container log keeps everything; the page shows nothing from before a
 restart, and nothing from commands run with `docker exec`. Other users
 don't see it: the log names files and documents.
+
+**Fill.** The admin also gets a page for [filling in existing
+documents](#filling-in-existing-documents), with the choices of
+`scanbutler fill`: which documents (ids, a tag, date ranges, all, at most
+how many), which fields, only empty fields or overwrite, and the progress
+tag.
+
+- **Estimate** counts the documents and shows the batches, tokens and a
+  rough cost.
+- **Preview** asks Claude about the first 10 documents and shows each as it
+  is now and as the run would leave it. Nothing is written.
+- **Start the run**, after an estimate and with your password, sends the
+  documents in the background. The page shows the batch it is on and how
+  many documents were filled; the run goes on when the page is closed.
+- **Stop** cancels the batch in progress. What Claude answered by then is
+  still written; the rest of the documents stay as they are.
+- A restart, such as one from the settings page, ends the run. Its batch
+  waits on the page, which offers to finish it (write what Claude
+  answered) or abandon it.
+- **Swap the progress tag** does what `fill --retag` does.
+
+One run per input at a time: while one runs, from the page or from
+`docker exec`, another refuses to start.
 
 **Updating from 2.2.** The HTTP server now runs while the web interface is
 on, so the container listens on `API_PORT` (8080) also without

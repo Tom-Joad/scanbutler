@@ -12,7 +12,6 @@ import sys
 import tempfile
 import threading
 import traceback
-from datetime import date
 from pathlib import Path, PurePosixPath
 
 from . import __version__, backfill, dns, fill, keycheck, languages, logging_setup, pdfops, settings_file, usage
@@ -97,8 +96,6 @@ def _process_one(args: argparse.Namespace, settings: Settings, client: Providers
         process_stack(args.pdf, PurePosixPath(args.folder), settings, client, profile)
 
 
-DRY_RUN_SAMPLE = 10
-
 
 def _fill(args: argparse.Namespace, settings: Settings) -> int:
     """`scanbutler fill`: existing Paperless documents, as JSON lines on stdout.
@@ -116,33 +113,9 @@ def _fill(args: argparse.Namespace, settings: Settings) -> int:
     except (ConfigError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    paperless = client_for(profile.paperless)
-    clients = keycheck.clients(settings)
     try:
-        filler = fill.Filler(settings, profile, paperless)
-        if args.retag:
-            print(json.dumps({"documents": backfill.retag(filler, filler.catalog(), *args.retag)}), flush=True)
-            return 0
-        chat = pick(clients, profile.chat)
-        if args.dry_run:
-            return _fill_dry_run(args, filler, chat, selection, choice)
-        if not isinstance(chat, ClaudeClient):
-            print("error: --apply sends the documents to Claude as batches; this input's chat provider is not Claude", file=sys.stderr)
-            return 2
-        run = backfill.Run(filler, chat, choice, backfill.state_path(settings.work_dir, profile.name))
-        if args.abandon:
-            print(json.dumps({"abandoned": run.abandon()}), flush=True)
-            return 0
-        catalog = filler.catalog()
-        pending = run.pending()
-        documents = backfill.select(filler, catalog, selection, choice)
-        print(json.dumps({"estimate": backfill.estimate(filler, catalog, documents, chat.llm_model), "pending_batch": pending and pending["batch"]}), flush=True)
-        if not args.yes:
-            print("nothing written; add --yes to start", file=sys.stderr)
-            return 0
-        counts = run.run(documents, settings.batch_poll_seconds, settings.batch_max_wait_hours * 3600)
-        print(json.dumps(dict(counts)), flush=True)
-        return 0
+        with backfill.opened(settings, profile) as (filler, clients):
+            return _fill_with(args, settings, profile, filler, clients, selection, choice)
     except (ValueError, RuntimeError) as exc:
         # Such as a tag named in --tag or --retag that doesn't exist, or no key for the chat provider.
         print(f"error: {exc}", file=sys.stderr)
@@ -152,52 +125,67 @@ def _fill(args: argparse.Namespace, settings: Settings) -> int:
         # documents done so far stand, and a stopped batch is picked up again.
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    finally:
-        clients.close()
-        paperless.close()
-        fill.close_clients()
+
+
+def _fill_with(args, settings, profile, filler, clients, selection, choice) -> int:
+    if args.retag:
+        print(json.dumps({"documents": backfill.retag(filler, filler.catalog(), *args.retag)}), flush=True)
+        return 0
+    chat = pick(clients, profile.chat)
+    if args.dry_run:
+        return _fill_dry_run(args, filler, chat, selection, choice)
+    if not isinstance(chat, ClaudeClient):
+        print("error: --apply sends the documents to Claude as batches; this input's chat provider is not Claude", file=sys.stderr)
+        return 2
+    run = backfill.Run(filler, chat, choice, backfill.state_path(settings.work_dir, profile.name))
+    if args.abandon:
+        print(json.dumps({"abandoned": run.abandon()}), flush=True)
+        return 0
+    catalog = filler.catalog()
+    pending = run.pending()
+    documents = backfill.select(filler, catalog, selection, choice)
+    print(json.dumps({"estimate": backfill.estimate(filler, catalog, documents, chat.llm_model), "pending_batch": pending and pending["batch"]}), flush=True)
+    if not args.yes:
+        print("nothing written; add --yes to start", file=sys.stderr)
+        return 0
+    counts = run.run(documents, settings.batch_poll_seconds, settings.batch_max_wait_hours * 3600)
+    print(json.dumps(dict(counts)), flush=True)
+    return 0
 
 
 def _fill_choices(args: argparse.Namespace, settings: Settings) -> tuple[backfill.Selection, fill.RunChoice]:
     """The documents and the changes `fill` was asked for; ValueError for a contradiction."""
-    # As YYYY-MM-DD, the form they are compared in; ValueError names a bad date.
-    days = {name: date.fromisoformat(value).isoformat() if (value := getattr(args, name)) else "" for name in ("created_from", "created_to", "added_from", "added_to")}
-    if args.limit is not None and args.limit < 1:
-        raise ValueError("--limit takes a number from 1")
-    selection = backfill.Selection(
-        ids=backfill.parse_ids(args.id_ranges) if args.id_ranges else (),
-        tag=args.tag or "",
-        limit=args.limit or 0,
-        **days,
-    )
-    fields = None
-    if args.fields:
-        fields = frozenset(name.strip() for name in args.fields.split(",") if name.strip())
-        if not fields or not fields <= set(settings.paperless_fill.fields):
-            raise ValueError(f"--fields takes fields of PAPERLESS_FILL: {', '.join(settings.paperless_fill.fields)}")
     if args.ids and not args.dry_run:
         raise ValueError("plain ids are for --dry-run; --apply takes --ids")
-    if args.apply:
-        if not (args.only_empty or args.overwrite):
-            raise ValueError("--apply needs --only-empty or --overwrite")
-        if selection.empty and not args.all:
-            raise ValueError("--apply needs documents: --ids, --tag, a date range or --all")
+    selection, choice = backfill.choices(
+        settings,
+        id_ranges=args.id_ranges or "",
+        tag=args.tag or "",
+        created_from=args.created_from or "",
+        created_to=args.created_to or "",
+        added_from=args.added_from or "",
+        added_to=args.added_to or "",
+        all_documents=args.all,
+        limit=args.limit,
+        fields=args.fields.split(",") if args.fields else None,
+        only_empty=args.only_empty,
+        overwrite=args.overwrite,
+        progress_tag=args.progress_tag,
+        apply=bool(args.apply),
+    )
     if args.dry_run and not args.ids and selection.empty:
         raise ValueError("--dry-run needs documents: ids, --ids, --tag or a date range")
-    if not args.progress_tag.strip():
-        raise ValueError("--progress-tag can't be empty")
     # A selection previews what --apply would do: done documents are left out
     # and get the progress tag; plain ids compare with the marker as before.
-    progress_tag = args.progress_tag.strip() if args.apply or args.abandon or not selection.empty else ""
-    return selection, fill.RunChoice(fields=fields, only_empty=args.only_empty, progress_tag=progress_tag)
+    if not (args.apply or args.abandon or not selection.empty):
+        choice = dataclasses.replace(choice, progress_tag="")
+    return selection, choice
 
 
 def _fill_dry_run(args: argparse.Namespace, filler: fill.Filler, chat, selection: backfill.Selection, choice: fill.RunChoice) -> int:
     ids = list(args.ids)
     if not selection.empty:
-        # A sample: the first documents of the selection, DRY_RUN_SAMPLE unless --limit says otherwise.
-        sample = dataclasses.replace(selection, limit=selection.limit or DRY_RUN_SAMPLE)
-        ids = list(dict.fromkeys([*ids, *(doc["id"] for doc in backfill.select(filler, filler.catalog(), sample, choice))]))
+        ids = list(dict.fromkeys([*ids, *backfill.sample(filler, filler.catalog(), selection, choice)]))
     results = []
     for result in fill.dry_run(filler, ids, chat, choice):
         print(json.dumps(result, ensure_ascii=False), flush=True)
