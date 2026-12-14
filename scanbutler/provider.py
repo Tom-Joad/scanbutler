@@ -54,11 +54,17 @@ NAMES = {"mistral": "Mistral", "claude": "Claude", "openai": "OpenAI"}
 class ApiError(RuntimeError):
     """Raised when the API returns an unusable answer after all retries."""
 
-    def __init__(self, message: str, provider: str = "mistral", status: int | None = None) -> None:
+    def __init__(
+        self, message: str, provider: str = "mistral", status: int | None = None, maybe_processed: bool = True
+    ) -> None:
         super().__init__(message)
         self.provider = provider
         # The HTTP status of a refused request, if there was one.
         self.status = status
+        # False only when the request surely did nothing on the server: never
+        # sent, or turned away (a 4xx, the rate limit, overload, a spending
+        # limit). Whoever sent a job creation can then forget about it.
+        self.maybe_processed = maybe_processed
 
 
 class ApiUnavailable(ApiError):
@@ -136,8 +142,10 @@ class ApiClient:
         if total:
             usage.record(self.provider, model if isinstance(model, str) else "", mode, **total)
 
-    def _error(self, kind: type[ApiError], message: str, status: int | None = None) -> ApiError:
-        return kind(message, self.provider, status)
+    def _error(
+        self, kind: type[ApiError], message: str, status: int | None = None, maybe_processed: bool = True
+    ) -> ApiError:
+        return kind(message, self.provider, status, maybe_processed)
 
     def _wait_for_cooldown(self) -> None:
         while True:
@@ -208,35 +216,48 @@ class ApiClient:
     def _request(self, method: str, path: str, *, repeatable: bool = True, **kwargs: Any) -> httpx.Response:
         """Send with retries. `repeatable=False` (uploads, job creation) is not
         repeated after a transport error or an HTTP status that may have
-        followed the server acting on it."""
+        followed the server acting on it: such a request ends in
+        ApiUnavailable, so the file waits and is sent again as a whole later."""
         retry_status = _RETRY_STATUS if repeatable else _NOT_PROCESSED_STATUS
         for attempt in range(1, self.max_attempts + 1):
             self._wait_for_cooldown()
             try:
                 response = self._http.request(method, path, **kwargs)
             except httpx.TransportError as exc:
-                if attempt == self.max_attempts or not (repeatable or isinstance(exc, _NOT_SENT)):
-                    raise self._error(ApiUnavailable, f"{path}: transport error: {exc}") from exc
+                not_sent = isinstance(exc, _NOT_SENT)
+                if attempt == self.max_attempts or not (repeatable or not_sent):
+                    raise self._error(
+                        ApiUnavailable, f"{path}: transport error: {exc}", maybe_processed=not not_sent
+                    ) from exc
                 self._back_off(attempt, None, path, type(exc).__name__)
                 continue
 
-            if response.status_code < 400:
+            code = response.status_code
+            if code < 400:
                 return response
+            # A 5xx may have come after the server acted; Anthropic's 529
+            # (overloaded) and every 4xx turned the request away.
+            processed = code >= 500 and code not in _NOT_PROCESSED_STATUS
 
             if self.is_limit_response(response):
-                raise self._error(ApiLimitError, f"{path}: HTTP {response.status_code}: {response.text[:300]}")
+                raise self._error(ApiLimitError, f"{path}: HTTP {code}: {response.text[:300]}", maybe_processed=False)
 
-            if response.status_code in retry_status and attempt < self.max_attempts:
-                self._back_off(attempt, response.headers.get("retry-after"), path, response.status_code)
+            if code in retry_status and attempt < self.max_attempts:
+                self._back_off(attempt, response.headers.get("retry-after"), path, code)
                 continue
 
-            if response.status_code in _OUTAGE_STATUS:
+            # Not repeated only because it may have been acted on: the
+            # provider may be having a bad moment, so the file waits.
+            if code in _OUTAGE_STATUS or (not repeatable and code in _RETRY_STATUS):
                 raise self._error(
-                    ApiUnavailable, f"{path}: HTTP {response.status_code} after {attempt} attempts: {response.text[:300]}"
+                    ApiUnavailable,
+                    f"{path}: HTTP {code} after {attempt} attempts: {response.text[:300]}",
+                    code,
+                    maybe_processed=processed,
                 )
             # The error body describes the request problem; it never contains
             # document text, so it is safe to surface.
-            raise self._error(ApiError, f"{path}: HTTP {response.status_code}: {response.text[:500]}", response.status_code)
+            raise self._error(ApiError, f"{path}: HTTP {code}: {response.text[:500]}", code, maybe_processed=processed)
 
         raise self._error(ApiUnavailable, f"{path}: giving up after {self.max_attempts} attempts")
 

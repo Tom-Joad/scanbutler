@@ -314,18 +314,62 @@ def test_a_run_that_ended_while_sending_is_reported_by_the_next(env, monkeypatch
     assert not run.state_path.exists()
 
 
-def test_a_batch_anthropic_refused_leaves_nothing_behind(env, monkeypatch):
+def _batch_creation_answers(run, fake, monkeypatch, answer):
+    """Batch creation answers with `answer` (a response, or an exception to raise) every time."""
+    monkeypatch.setattr("scanbutler.provider.ApiClient._back_off", lambda *a, **k: None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if f"{request.method} {request.url.path}" == "POST /v1/messages/batches":
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return fake(request)
+
+    run.claude._http = httpx.Client(base_url="https://api.test/v1", transport=httpx.MockTransport(handler))
+
+
+def _error(code: int, kind: str = "api_error", message: str = "upstream") -> httpx.Response:
+    return httpx.Response(code, json={"type": "error", "error": {"type": kind, "message": message}})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _error(400, "invalid_request_error", "bad request"),
+        _error(400, "invalid_request_error", "Your credit balance is too low"),  # spending limit
+        _error(429, "rate_limit_error"),  # still limited after every attempt
+        _error(529, "overloaded_error"),
+        httpx.ConnectError("refused"),  # never sent
+    ],
+    ids=["400", "limit", "429", "529", "connect"],
+)
+def test_a_batch_anthropic_turned_away_leaves_nothing_behind(env, monkeypatch, answer):
     settings = env()
-    paperless = stock()
-    run = make_run(settings, paperless, FakeClaude(), RunChoice(progress_tag=PROGRESS))
+    paperless, fake = stock(), FakeClaude()
+    run = make_run(settings, paperless, fake, RunChoice(progress_tag=PROGRESS))
+    _batch_creation_answers(run, fake, monkeypatch, answer)
 
-    def refused(*args, **kwargs):
-        raise ApiError("HTTP 400: bad request", "claude", 400)
-
-    monkeypatch.setattr(run.claude, "submit_batch", refused)
     with pytest.raises(ApiError):
         run._submit([paperless.document(1)], run.filler.catalog())
     assert not run.state_path.exists()
+    assert not fake.batches
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_error(500), _error(502), _error(503), _error(504), httpx.ReadTimeout("no answer")],
+    ids=["500", "502", "503", "504", "read-timeout"],
+)
+def test_a_batch_that_may_have_been_made_keeps_its_marker(env, monkeypatch, answer):
+    settings = env()
+    paperless, fake = stock(), FakeClaude()
+    run = make_run(settings, paperless, fake, RunChoice(progress_tag=PROGRESS))
+    _batch_creation_answers(run, fake, monkeypatch, answer)
+
+    with pytest.raises(ApiUnavailable):
+        run._submit([paperless.document(1)], run.filler.catalog())
+    # A gateway may have answered after Anthropic made the batch: the next run says so.
+    assert "submitting" in json.loads(run.state_path.read_text())
 
 
 def test_selection_by_tag_dates_and_limit(env):
@@ -690,15 +734,18 @@ def test_the_page_doesnt_fill_with_a_provider_held_at_start(web):
     ui.status.reporter = QueueReporter("", (), gate=gates)
     run = {"profile": "paperless", "ids": "1-2", "mode": "overwrite"}
     for path, body in (
-        ("/api/fill/estimate", run),
         ("/api/fill/preview", run),
         ("/api/fill/start", {**run, "password": WEB_PASSWORD}),
         ("/api/fill/resume", {"profile": "paperless", "password": WEB_PASSWORD}),
-        ("/api/fill/abandon", {"profile": "paperless", "password": WEB_PASSWORD}),
     ):
         answer = browser.post(path, json=body)
         assert answer.status_code == 409 and reason in answer.json()["detail"], path
     assert not fake.batches and not paperless.patches and browser.get("/api/fill").json()["running"] is None
+    # The estimate only counts what Paperless has; abandoning needs no new answers.
+    estimate = browser.post("/api/fill/estimate", json=run)
+    assert estimate.status_code == 200 and estimate.json()["documents"] == 2
+    abandoned = browser.post("/api/fill/abandon", json={"profile": "paperless", "password": WEB_PASSWORD})
+    assert abandoned.status_code == 200 and abandoned.json()["abandoned"] is False
     # Swapping a tag asks only Paperless (this one fails there: no document has the tag).
     swapped = browser.post("/api/fill/retag", json={"profile": "paperless", "old": PROGRESS, "new": "ai-processed", "password": WEB_PASSWORD})
     assert reason not in swapped.text

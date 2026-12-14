@@ -67,8 +67,8 @@ LINES = [("chunk-00000", {"model": "ocr-model", "max_tokens": 10, "system": [{"t
 # --- Creating a batch is repeated only when it was turned away -------------------------
 
 
-@pytest.mark.parametrize("code, error", [(502, ApiUnavailable), (504, ApiUnavailable), (503, ApiUnavailable), (500, ApiError)])
-def test_a_gateway_error_on_batch_creation_is_not_repeated(code, error):
+@pytest.mark.parametrize("code", [500, 502, 503, 504, 409, 425])
+def test_a_gateway_error_on_batch_creation_is_not_repeated(code):
     fake = FakeClaude()
     handler = Scripted(fake, "POST /v1/messages/batches", status(code), status(code), status(code))
 
@@ -77,7 +77,37 @@ def test_a_gateway_error_on_batch_creation_is_not_repeated(code, error):
 
     # The batch may exist already: a second one would be paid twice and never deleted.
     assert handler.hits == 1
-    assert type(raised.value) is error
+    # Not a bad file: it waits in the inbox and is sent again later as a whole.
+    assert type(raised.value) is ApiUnavailable
+    assert raised.value.status == code
+    # Only a 5xx can have followed a created batch; a 409 or 425 turned it away.
+    assert raised.value.maybe_processed is (code >= 500)
+
+
+def test_a_500_on_a_repeatable_request_is_repeated_and_then_fails_the_file():
+    fake = FakeClaude()
+    handler = Scripted(fake, "POST /v1/messages", status(500), status(500), status(500))
+
+    with pytest.raises(ApiError) as raised:
+        claude(handler).chat_json("system", "text", {"type": "object"}, "chat")
+
+    assert handler.hits == 3
+    assert type(raised.value) is ApiError and raised.value.status == 500
+
+
+@pytest.mark.parametrize(
+    "error, maybe_processed",
+    [(httpx.ConnectError("refused"), False), (httpx.ConnectTimeout("slow"), False), (httpx.ReadTimeout("late"), True)],
+)
+def test_a_transport_error_on_batch_creation_says_whether_it_was_sent(error, maybe_processed):
+    def handler(request):
+        if f"{request.method} {request.url.path}" == "POST /v1/messages/batches":
+            raise error
+        return FakeClaude()(request)
+
+    with pytest.raises(ApiUnavailable) as raised:
+        claude(handler).submit_batch("/v1/messages", "ocr-model", LINES)
+    assert raised.value.maybe_processed is maybe_processed
 
 
 @pytest.mark.parametrize("code", [429, 529])
@@ -112,11 +142,12 @@ def test_a_gateway_error_on_a_status_poll_is_still_repeated():
     assert handler.hits == 2
 
 
-def test_a_504_on_batch_creation_keeps_the_file_waiting(tmp_path):
+@pytest.mark.parametrize("code", [504, 500])
+def test_a_gateway_error_on_batch_creation_keeps_the_file_waiting(tmp_path, code):
     src = tmp_path / "stack.pdf"
     make_pdf(src, 3)
     fake = FakeClaude(["a", "b", "c"])
-    handler = Scripted(fake, "POST /v1/messages/batches", status(504), status(504), status(504))
+    handler = Scripted(fake, "POST /v1/messages/batches", status(code), status(code), status(code))
 
     with pytest.raises(ApiError) as raised:
         run_ocr(src, tmp_path / "ocr", claude(handler), chunk_pages=50, concurrency=1,

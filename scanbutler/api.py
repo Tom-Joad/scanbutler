@@ -21,6 +21,7 @@ import socket
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import formatdate
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote, urlsplit
@@ -300,6 +301,30 @@ class CallbackRefused(ValueError):
     pass
 
 
+_RANGE = re.compile(r"bytes=(\d*)-(\d*)")
+
+
+def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """The one byte range a Range header asks for, as (first, last); None for the whole file.
+
+    Several ranges or a malformed header get the whole file, as RFC 9110
+    allows; a range that starts past the end is a 416.
+    """
+    match = _RANGE.fullmatch(header.strip()) if header else None
+    if not match or match.groups() == ("", ""):
+        return None
+    first, last = match.groups()
+    if first and last and int(last) < int(first):
+        return None
+    if first:
+        start, end = int(first), min(int(last), size - 1) if last else size - 1
+    else:  # "bytes=-N": the last N bytes
+        start, end = max(0, size - int(last)), size - 1
+    if start >= size or end < start:
+        raise HTTPException(416, "range not satisfiable", headers={"Content-Range": f"bytes */{size}"})
+    return start, end
+
+
 def check_callback(url: str, own_port: int | None = None, resolve=None) -> None:
     """CallbackRefused unless `url` is an http(s) URL Scanbutler may post to.
 
@@ -313,7 +338,10 @@ def check_callback(url: str, own_port: int | None = None, resolve=None) -> None:
     try:
         parts = urlsplit(url)
         port = parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError:  # a bad port or a broken [IPv6] host
+        # What httpx refuses to send to (control characters, say) would
+        # only fail later, in the callback thread.
+        httpx.URL(url)
+    except (ValueError, httpx.InvalidURL):  # a bad port or a broken [IPv6] host
         raise CallbackRefused("callback_url must be an http or https URL") from None
     host = parts.hostname
     if parts.scheme not in ("http", "https") or not host or any(c.isspace() for c in url):
@@ -326,6 +354,10 @@ def check_callback(url: str, own_port: int | None = None, resolve=None) -> None:
         except (OSError, UnicodeError):
             return
         addresses = [ipaddress.ip_address(info[4][0].partition("%")[0]) for info in found]
+    # Not proof against DNS rebinding: httpx resolves the name again when it
+    # sends, and a name may answer differently then. Accepted for now: the
+    # body is fixed JSON and the answer never reaches the caller; closing it
+    # means pinning the checked address inside httpx with the right SNI/Host.
     for address in addresses:
         if getattr(address, "ipv4_mapped", None):
             address = address.ipv4_mapped
@@ -366,6 +398,10 @@ def notify(job: dict, post=httpx.post, sleep=time.sleep, own_port: int | None = 
             reason = f"HTTP {response.status_code}"
         except httpx.HTTPError as exc:
             reason = type(exc).__name__
+        except httpx.InvalidURL:
+            # Not an error of the moment: no later attempt would send it.
+            log.warning("callback failed", extra={"job": job["id"], "reason": "InvalidURL", "attempts": attempt})
+            return
         if delay is None:
             log.warning("callback failed", extra={"job": job["id"], "reason": reason, "attempts": attempt})
             return
@@ -628,7 +664,7 @@ def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore
             raise HTTPException(409, f"the job is {job['status']}")
         return job
 
-    def send_file(path: Path, media_type: str, filename: str | None = None) -> StreamingResponse:
+    def send_file(path: Path, media_type: str, request: Request, filename: str | None = None) -> StreamingResponse:
         # Opened here, not when the body goes out (as FileResponse does): a job
         # deleted by the cleanup or its program meanwhile is a 404, not a 500,
         # and one deleted while sending still arrives whole.
@@ -636,30 +672,46 @@ def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore
             handle = path.open("rb")
         except FileNotFoundError:
             raise HTTPException(404, "no such job") from None
+        stat = os.fstat(handle.fileno())
+        try:
+            wanted = byte_range(request.headers.get("range"), stat.st_size)
+        except HTTPException:
+            handle.close()
+            raise
+        start, end = wanted or (0, stat.st_size - 1)
 
         def chunks():
             with handle:
-                while chunk := handle.read(64 * 1024):
+                handle.seek(start)
+                left = end - start + 1
+                while left > 0 and (chunk := handle.read(min(64 * 1024, left))):
+                    left -= len(chunk)
                     yield chunk
 
-        headers = {"Content-Length": str(os.fstat(handle.fileno()).st_size)}
+        headers = {
+            "Content-Length": str(end - start + 1),
+            "Accept-Ranges": "bytes",
+            "Last-Modified": formatdate(stat.st_mtime, usegmt=True),
+        }
+        if wanted:
+            headers["Content-Range"] = f"bytes {start}-{end}/{stat.st_size}"
         if filename is not None:
             quoted = quote(filename)  # as FileResponse names it
             headers["Content-Disposition"] = (
                 f"attachment; filename*=utf-8''{quoted}" if quoted != filename else f'attachment; filename="{filename}"'
             )
-        return StreamingResponse(chunks(), media_type=media_type, headers=headers)
+        return StreamingResponse(chunks(), 206 if wanted else 200, headers, media_type)
 
     @app.get("/api/v1/jobs/{job_id}/result.pdf")
-    def result_pdf(job_id: str, name: Caller):
+    def result_pdf(job_id: str, name: Caller, request: Request):
         job = result(job_id, name)
         stem = Path(job["filename"]).stem or "result"
-        return send_file(jobs.folder(job_id) / "result.pdf", "application/pdf", f"{stem}.pdf")
+        return send_file(jobs.folder(job_id) / "result.pdf", "application/pdf", request, f"{stem}.pdf")
 
     @app.get("/api/v1/jobs/{job_id}/result.json")
-    def result_json(job_id: str, name: Caller):
+    def result_json(job_id: str, name: Caller, request: Request):
         result(job_id, name)
-        return send_file(jobs.folder(job_id) / "result.json", "application/json")
+        return send_file(jobs.folder(job_id) / "result.json", "application/json", request)
 
     @app.delete("/api/v1/jobs/{job_id}", status_code=204)
     def delete(job_id: str, name: Caller):

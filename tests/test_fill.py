@@ -1000,6 +1000,18 @@ def test_tags_go_in_by_patch_where_bulk_edit_is_refused(env, caplog):
         ("Net - EUR 12.50", "EUR12.50"),
         ("Re-VAT 12.50 EUR", "EUR12.50"),
         ("-0,00 EUR", "EUR0.00"),
+        # Whole amounts written with a dash for the cents stay positive.
+        ("12,-", "12.00"),
+        ("49,--", "49.00"),
+        ("CHF 12.-", "CHF12.00"),
+        ("120,- €", "EUR120.00"),
+        ("1.234,-- EUR", "EUR1234.00"),
+        ("50-Euro", "50.00"),
+        ("12,50-15,00 EUR", "EUR12.50"),
+        ("12,50--", "12.50"),
+        ("12,- € - 15,- €", "EUR12.00"),
+        ("10-12 €", "EUR10.00"),
+        ("-12,- €", "EUR-12.00"),
     ],
 )
 def test_a_minus_before_the_currency_or_after_the_amount_counts(raw, expected):

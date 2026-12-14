@@ -526,12 +526,15 @@ class WebUI:
         return profile, selection, choice
 
     @contextmanager
-    def filling(self, profile: Profile, provider: bool = True) -> Iterator[tuple[fill.Filler, object]]:
+    def filling(self, profile: Profile, check_hold: bool = True) -> Iterator[tuple[fill.Filler, object]]:
         """The filler and provider clients for one request; errors as answers the page can show.
 
-        `provider`: the request asks the chat provider (all but swapping a tag).
+        `check_hold`: refused while the chat provider is held at start. Off for
+        what works without it: the estimate (Paperless only), swapping a tag,
+        and abandoning a batch (its failures are logged, and a retired
+        model's key still cancels and deletes).
         """
-        if provider:
+        if check_hold:
             self.not_held(profile)
         try:
             with backfill.opened(self.settings, profile, shared=True) as opened:
@@ -741,7 +744,7 @@ class WebUI:
         @router.post("/api/fill/estimate")
         def fill_estimate(body: FillRequest, _: Admin) -> dict:
             profile, selection, choice = self.fill_choices(body, apply=False)
-            with self.filling(profile) as (filler, clients):
+            with self.filling(profile, check_hold=False) as (filler, clients):
                 chat = backfill.claude_chat(clients, profile)
                 catalog = filler.catalog()
                 documents = backfill.select(filler, catalog, selection, choice)
@@ -782,7 +785,7 @@ class WebUI:
         def fill_abandon(body: FillProfile, user: Admin, request: Request) -> dict:
             profile = self.fill_profile(body.profile)
             self.confirm_password(request, user, body.password)
-            with self.filling(profile) as (filler, clients):
+            with self.filling(profile, check_hold=False) as (filler, clients):
                 run = backfill.Run(filler, backfill.claude_chat(clients, profile), fill.RunChoice(), backfill.state_path(self.settings.work_dir, profile.name))
                 return {"abandoned": run.abandon(), **self.fill_state()}
 
@@ -792,7 +795,7 @@ class WebUI:
             self.confirm_password(request, user, body.password)
             if self.fill_jobs.busy():
                 raise HTTPException(409, "a fill run is going on; swap the tag when it is done")
-            with self.filling(profile, provider=False) as (filler, _clients):
+            with self.filling(profile, check_hold=False) as (filler, _clients):
                 return {"documents": backfill.retag(filler, filler.catalog(), body.old, body.new)}
 
         @router.get("/api/settings")

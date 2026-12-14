@@ -35,7 +35,7 @@ layout, a changed webhook payload) only comes with a new major version.
   start, which left no way to fix it but editing `settings.json` by hand.
   With the web interface on, Scanbutler starts and holds that provider:
   nothing is sent to it, its files wait in their inboxes, API jobs for it
-  fail at once, the Fill page doesn't start, and the status page says what to
+  fail at once, the Fill page starts no run, and the status page says what to
   set. Saving the settings checks again. A key or a model from a container
   variable still stops the container, as before.
 - After a provider pause, processing no longer stays paused until a restart
@@ -49,10 +49,10 @@ layout, a changed webhook payload) only comes with a new major version.
 - With `OCRMYPDF_ENABLED=false`, a crash or a full disk while copying the
   scan no longer leaves a truncated searchable PDF that every retry reuses.
 - Creating a Claude batch, a Mistral upload or a Mistral batch job is no
-  longer sent again after a gateway error (500, 502, 503, 504), which could
-  create and bill a second batch that was never collected or deleted. Only a
-  rate limit or an overload answer is retried; a file whose batch could not
-  be created waits in the inbox.
+  longer sent again at once after a gateway error (500, 502, 503, 504), which
+  could create and bill a second batch that was never collected or deleted.
+  Only a rate limit or an overload answer is retried; after anything else
+  the file waits in the inbox and is tried again later.
 - An HTML page or another answer that isn't JSON, from a proxy or a captive
   portal in front of the API, no longer moves files to `failed/`: the file
   waits in the inbox and is tried again later.
@@ -71,7 +71,7 @@ layout, a changed webhook payload) only comes with a new major version.
   added while the document was being filled: tags are added instead of the
   whole list being replaced.
 - Monetary custom fields keep the minus of amounts such as `-€12.50`,
-  `-EUR 12.50` or `12,50-`.
+  `-EUR 12.50` or `12,50-`; whole amounts such as `12,-` stay positive.
 - `PAPERLESS_URL`, `PAPERLESS_2_URL`, `QUEUE_WEBHOOK_URL`, `TESSDATA_URL` and
   the `*_API_BASE` settings without `http://` or `https://`, or without a
   host, are named in a warning at start, and the settings page refuses to

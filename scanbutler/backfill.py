@@ -510,8 +510,8 @@ class Run:
         try:
             job = self.claude.submit_batch("/v1/messages", self.claude.llm_model, lines)
         except Exception as exc:
-            if getattr(exc, "status", None) is not None:
-                # Refused by Anthropic: no batch was made.
+            if getattr(exc, "maybe_processed", True) is False:
+                # Never sent, or turned away by Anthropic: no batch was made.
                 self.state_path.unlink(missing_ok=True)
             raise
         state["batch"] = job["job"]

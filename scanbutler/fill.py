@@ -491,10 +491,12 @@ _CURRENCIES = frozenset(
 )
 _AMOUNT = re.compile(r"\d[\d.,' ]*")
 # A minus (hyphen or U+2212) right before the digits or before the currency
-# ("-€12.50", "-EUR 12.50"), or right after the digits ("12,50-").
+# ("-€12.50", "-EUR 12.50"), or right after an amount with two decimals
+# ("12,50-"). "12,-", "49,--" and "50-Euro" are whole positive amounts.
 # Parentheses are left alone: "(12.50)" is as often a note as a negative.
 _MINUS = "-\u2212"
 _MINUS_BEFORE = re.compile(rf"(?:(?<!\w)[{_MINUS}]([€$£¥]|[A-Z]{{3}})\s*|[{_MINUS}])$")
+_MINUS_AFTER = re.compile(rf"(?<=\d[.,]\d\d)[{_MINUS}](?![{_MINUS}\w])")
 # Paperless keeps integers in a 32-bit column.
 _MAX_INT = 2**31 - 1
 
@@ -522,9 +524,8 @@ def _negative(text: str, amount: re.Match) -> bool:
     before = _MINUS_BEFORE.search(text[: amount.start()])
     if before and before.group(1) in (None, *_CURRENCY_SIGNS, *_CURRENCIES):
         return True
-    end = amount.start() + len(amount.group(0).rstrip())
-    # "12,50-", but not "12-15" (a range).
-    return text[end : end + 1] in tuple(_MINUS) and not text[end + 1 : end + 2].isdigit()
+    # "12,50-", but not "12,-", "12-15" (a range) or "12,50-15,00".
+    return bool(_MINUS_AFTER.match(text, amount.start() + len(amount.group(0).rstrip())))
 
 
 def custom_value(definition: dict, raw: Any) -> Any:

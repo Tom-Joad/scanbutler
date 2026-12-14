@@ -639,7 +639,12 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
     task = task_id = None
     lost = False  # uploaded before, but Paperless has no record of that upload
     if state.exists():
-        task_id = _stored_task(state)
+        stored = _stored_task(state)
+        if stored is None:
+            log.warning("paperless task file unreadable, uploading again", extra={"source": source})
+            lost = True
+        else:
+            task_id, lost = stored
         if task_id is not None:
             log.info("paperless upload resumed", extra={"source": source, "task": task_id})
             try:
@@ -648,13 +653,13 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
                 # A restored or reset Paperless database: waiting would never end.
                 log.warning("paperless task unknown, uploading again", extra={"source": source, "task": task_id})
                 task_id = None
-        else:
-            log.warning("paperless task file unreadable, uploading again", extra={"source": source})
+                lost = True
         if task_id is None:
             # The same bytes again: if the first upload did become a document,
             # Paperless rejects this one as a duplicate of it (see below).
-            state.unlink(missing_ok=True)
-            lost = True
+            # Kept on disk until the outcome is known: a try that ends before
+            # it must still treat a duplicate as the lost upload's document.
+            write_json(state, {"lost": True})
     if task_id is None:
         upload = searchable
         if blank:
@@ -664,7 +669,7 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
             if not (lost and upload.exists()):
                 pdfops.drop_pages(searchable, blank, upload)
         task_id = client.upload(upload, src.name, list(profile.paperless.tags))
-        write_json(state, {"task_id": task_id})
+        write_json(state, {"task_id": task_id, "lost": True} if lost else {"task_id": task_id})
         log.info("paperless uploaded", extra={"source": source, "task": task_id})
         task = client.wait(task_id, 5, wait_seconds)
 
@@ -673,8 +678,12 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
         # resumes waiting for the same task.
         raise PaperlessUnavailable(f"consumption of task {task_id} not finished yet")
     if task_status(task) != "SUCCESS":
-        # A later retry (e.g. after deleting a duplicate) must upload again.
-        state.unlink(missing_ok=True)
+        # A later retry (e.g. after deleting a duplicate) must upload again,
+        # still knowing that an earlier upload may have become a document.
+        if lost:
+            write_json(state, {"lost": True})
+        else:
+            state.unlink(missing_ok=True)
         message = task_message(task)
         existing = duplicate_of(message)
         if existing is not False:
@@ -718,13 +727,22 @@ def _record_upload(ledger: Path, digest: str, document: int | None, source: str)
         write_json(ledger, uploaded, ensure_ascii=False, indent=1)
 
 
-def _stored_task(state: Path) -> str | None:
-    """The task id saved after an upload, or None if the file can't be read or holds none."""
+def _stored_task(state: Path) -> tuple[str | None, bool] | None:
+    """The task id saved after an upload and whether an earlier upload was lost; None if unreadable.
+
+    `{"lost": true}` alone: Paperless had forgotten an upload, and the one
+    sent again has no task yet. Files of older versions hold only "task_id".
+    """
     try:
-        task_id = json.loads(state.read_text(encoding="utf-8"))["task_id"]
-    except (OSError, ValueError, TypeError, KeyError):
+        stored = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
-    return task_id if isinstance(task_id, str) and task_id else None
+    if not isinstance(stored, dict):
+        return None
+    task_id, lost = stored.get("task_id"), stored.get("lost") is True
+    if isinstance(task_id, str) and task_id:
+        return task_id, lost
+    return (None, True) if lost else None
 
 
 def _copy(src: Path, dst: Path) -> None:

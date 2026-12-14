@@ -7,6 +7,7 @@ import socket
 import threading
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -447,6 +448,8 @@ def test_callback_urls_in_the_lan_are_taken(setup, url):
         "http:///hook",
         "ftp://recipe-app.lan/",
         "http://recipe app.lan/",
+        "http://recipe-app.lan/hook\x7f",  # taken by urlsplit, refused by httpx
+        "http://recipe-app.lan/\x00",
     ],
 )
 def test_callback_urls_scanbutler_must_not_post_to_are_refused(setup, url):
@@ -475,6 +478,21 @@ def test_callback_is_checked_again_when_sending(caplog):
     assert any(r.getMessage() == "callback refused" for r in caplog.records)
 
 
+def test_a_callback_url_httpx_refuses_gives_up_at_once(caplog):
+    posts = []
+
+    def post(url, json, timeout):
+        posts.append(url)
+        raise httpx.InvalidURL("Invalid non-printable ASCII character in URL")
+
+    job = {"id": "a" * 32, "status": "done", "error": None, "callback_url": "https://recipe-app.lan/h"}
+    with caplog.at_level(logging.WARNING):
+        api.notify(job, post=post, sleep=lambda s: None, resolve=fake_dns)
+    assert len(posts) == 1
+    record = next(r for r in caplog.records if r.getMessage() == "callback failed")
+    assert record.reason == "InvalidURL"
+
+
 @pytest.mark.parametrize("which", ["result.pdf", "result.json"])
 def test_results_of_a_job_removed_meanwhile_are_404(setup, monkeypatch, which):
     _, jobs, tokens, client = setup
@@ -489,6 +507,43 @@ def test_results_of_a_job_removed_meanwhile_are_404(setup, monkeypatch, which):
 
     monkeypatch.setattr(api.Jobs, "read", removed_after_the_check)
     assert client.get(f"/api/v1/jobs/{job_id}/{which}", headers=auth(token)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "asked, first, last",
+    [("bytes=5-", 5, len(PDF) - 1), ("bytes=2-9", 2, 9), ("bytes=-6", len(PDF) - 6, len(PDF) - 1), ("bytes=3-999", 3, len(PDF) - 1)],
+)
+def test_result_pdf_sends_one_byte_range(setup, asked, first, last):
+    _, jobs, tokens, client = setup
+    token, job_id = finished_job(client, jobs, tokens)
+    jobs.update(job_id, status="done")
+    part = client.get(f"/api/v1/jobs/{job_id}/result.pdf", headers={**auth(token), "Range": asked})
+    assert part.status_code == 206
+    assert part.content == PDF[first : last + 1]
+    assert part.headers["content-range"] == f"bytes {first}-{last}/{len(PDF)}"
+    assert part.headers["content-length"] == str(last - first + 1)
+    assert part.headers["accept-ranges"] == "bytes"
+
+
+@pytest.mark.parametrize("asked", [f"bytes={len(PDF)}-", "bytes=-0"])
+def test_a_range_past_the_end_is_416(setup, asked):
+    _, jobs, tokens, client = setup
+    token, job_id = finished_job(client, jobs, tokens)
+    jobs.update(job_id, status="done")
+    answer = client.get(f"/api/v1/jobs/{job_id}/result.pdf", headers={**auth(token), "Range": asked})
+    assert answer.status_code == 416
+    assert answer.headers["content-range"] == f"bytes */{len(PDF)}"
+
+
+@pytest.mark.parametrize("asked", ["bytes=0-1,5-6", "bytes=9-2", "items=0-1", "bytes=x-"])
+def test_several_or_malformed_ranges_get_the_whole_file(setup, asked):
+    _, jobs, tokens, client = setup
+    token, job_id = finished_job(client, jobs, tokens)
+    jobs.update(job_id, status="done")
+    whole = client.get(f"/api/v1/jobs/{job_id}/result.pdf", headers={**auth(token), "Range": asked})
+    assert whole.status_code == 200 and whole.content == PDF
+    assert "content-range" not in whole.headers
+    assert whole.headers["last-modified"].endswith(" GMT")
 
 
 def test_result_pdf_keeps_its_name_and_length(setup):
