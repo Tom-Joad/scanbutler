@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from scanbutler.paperless import PaperlessClient
+from .test_paperless import client_with
 
 
 def paged_client(total: int):
@@ -19,9 +19,7 @@ def paged_client(total: int):
         more = page * size < total
         return httpx.Response(200, json={"count": total, "next": "more" if more else None, "results": [{"id": i} for i in ids]})
 
-    client = PaperlessClient("http://paperless.test:8000", "token")
-    client._http = httpx.Client(base_url="http://paperless.test:8000", transport=httpx.MockTransport(handler))
-    return client, asked
+    return client_with(handler), asked
 
 
 def test_documents_iter_reads_every_page_with_the_filter():

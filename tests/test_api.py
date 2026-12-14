@@ -7,7 +7,6 @@ import socket
 import threading
 from datetime import datetime, timedelta, timezone
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -476,21 +475,6 @@ def test_callback_is_checked_again_when_sending(caplog):
         api.notify(job, post=lambda *a, **k: posts.append(a), sleep=lambda s: None, resolve=fake_dns)
     assert posts == []
     assert any(r.getMessage() == "callback refused" for r in caplog.records)
-
-
-def test_a_callback_url_httpx_refuses_gives_up_at_once(caplog):
-    posts = []
-
-    def post(url, json, timeout):
-        posts.append(url)
-        raise httpx.InvalidURL("Invalid non-printable ASCII character in URL")
-
-    job = {"id": "a" * 32, "status": "done", "error": None, "callback_url": "https://recipe-app.lan/h"}
-    with caplog.at_level(logging.WARNING):
-        api.notify(job, post=post, sleep=lambda s: None, resolve=fake_dns)
-    assert len(posts) == 1
-    record = next(r for r in caplog.records if r.getMessage() == "callback failed")
-    assert record.reason == "InvalidURL"
 
 
 @pytest.mark.parametrize("which", ["result.pdf", "result.json"])

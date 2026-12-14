@@ -681,9 +681,9 @@ class Settings:
         # The second input uploads with its own token, so its documents
         # belong to another Paperless user; by default on the same instance.
         second_token = _env().get("PAPERLESS_2_TOKEN", "").strip()
-        second_url = _http_url("PAPERLESS_2_URL", _env().get("PAPERLESS_2_URL", "").strip(), "http://paperless:8000", address_problems)
-        second_url = second_url or paperless_url
-        if _env().get("PAPERLESS_2_URL", "").strip() and not second_token:
+        second_raw = _env().get("PAPERLESS_2_URL", "").strip()
+        second_url = _http_url("PAPERLESS_2_URL", second_raw, "http://paperless:8000", address_problems) or paperless_url
+        if second_raw and not second_token:
             raise ConfigError("PAPERLESS_2_URL is set but PAPERLESS_2_TOKEN is not")
         if second_token and not second_url:
             raise ConfigError("PAPERLESS_2_TOKEN needs PAPERLESS_URL or PAPERLESS_2_URL")
@@ -766,11 +766,21 @@ class Settings:
         if geo not in INFERENCE_GEOS:
             raise ConfigError(f"ANTHROPIC_INFERENCE_GEO must be global or us, got {geo!r}")
         llm_model = _str("MISTRAL_LLM_MODEL", "mistral-large-4-0")
+        work_dir = _str("WORK_DIR", "")
+        mistral_base = _http_url(
+            "MISTRAL_API_BASE", _str("MISTRAL_API_BASE", "https://api.mistral.ai/v1").rstrip("/"), "https://api.mistral.ai/v1", address_problems
+        )
+        tessdata_url = _http_url("TESSDATA_URL", _str("TESSDATA_URL", TESSDATA_DEFAULT_URL), TESSDATA_DEFAULT_URL, address_problems)
+        webhook_url = _http_url(
+            "QUEUE_WEBHOOK_URL", _env().get("QUEUE_WEBHOOK_URL", "").strip(), "http://homeassistant:8123/api/webhook/<id>", address_problems
+        )
+        anthropic_base = _http_url(
+            "ANTHROPIC_API_BASE", _str("ANTHROPIC_API_BASE", "https://api.anthropic.com/v1").rstrip("/"), "https://api.anthropic.com/v1",
+            address_problems,
+        )
         return cls(
             api_key=api_key,
-            api_base=_http_url(
-                "MISTRAL_API_BASE", _str("MISTRAL_API_BASE", "https://api.mistral.ai/v1").rstrip("/"), "https://api.mistral.ai/v1", address_problems
-            ),
+            api_base=mistral_base,
             ocr_model=_str("MISTRAL_OCR_MODEL", "mistral-ocr-latest"),
             llm_model=llm_model,
             # Large 4 always reasons, and low is enough here; Large 3 and most
@@ -779,7 +789,7 @@ class Settings:
             request_timeout=_float("MISTRAL_TIMEOUT", 300.0, above=0),
             max_rps=_float("MISTRAL_MAX_RPS", 1.0, minimum=0),
             profiles=tuple(profiles),
-            work_dir=Path(_str("WORK_DIR", "")) if _str("WORK_DIR", "") else default_work_dir(data),
+            work_dir=Path(work_dir) if work_dir else default_work_dir(data),
             poll_interval=_int("POLL_INTERVAL", 30, minimum=1),
             stable_seconds=_int("STABLE_SECONDS", 60, minimum=0),
             ocr_chunk_pages=_int("OCR_CHUNK_PAGES", 50, minimum=1),
@@ -802,7 +812,7 @@ class Settings:
             no_date_label=_str("NO_DATE_LABEL", "undated"),
             ocrmypdf_enabled=_bool("OCRMYPDF_ENABLED", True),
             ocrmypdf_languages=languages,
-            tessdata_url=_http_url("TESSDATA_URL", _str("TESSDATA_URL", TESSDATA_DEFAULT_URL), TESSDATA_DEFAULT_URL, address_problems),
+            tessdata_url=tessdata_url,
             ocrmypdf_jobs=(
                 auto_jobs(memory_limit_bytes(), available_cpus())
                 if _str("OCRMYPDF_JOBS", "auto").lower() == "auto"
@@ -827,18 +837,13 @@ class Settings:
                 name.strip() for name in _env().get("PAPERLESS_SHARE_TAGS_READONLY", "").split(",") if name.strip()
             ),
             paperless_share_tags_minutes=share_minutes,
-            queue_webhook_url=_http_url(
-                "QUEUE_WEBHOOK_URL", _env().get("QUEUE_WEBHOOK_URL", "").strip(), "http://homeassistant:8123/api/webhook/<id>", address_problems
-            ),
+            queue_webhook_url=webhook_url,
             queue_webhook_check_seconds=_int("QUEUE_WEBHOOK_CHECK_SECONDS", 10, minimum=1),
             queue_webhook_heartbeat_seconds=_int("QUEUE_WEBHOOK_HEARTBEAT_SECONDS", 300, minimum=10),
             work_retention_days=_retention_days(notes),
             log_level=log_level,
             anthropic_api_key=anthropic_key,
-            anthropic_api_base=_http_url(
-                "ANTHROPIC_API_BASE", _str("ANTHROPIC_API_BASE", "https://api.anthropic.com/v1").rstrip("/"), "https://api.anthropic.com/v1",
-                address_problems,
-            ),
+            anthropic_api_base=anthropic_base,
             anthropic_ocr_model=_str("ANTHROPIC_OCR_MODEL", "claude-haiku-5-5"),
             anthropic_llm_model=_str("ANTHROPIC_LLM_MODEL", "claude-haiku-5-5"),
             anthropic_effort=effort,
@@ -866,7 +871,6 @@ class Settings:
             web_session_days=_int("WEB_SESSION_DAYS", 90, minimum=1, maximum=3650),
             web_trusted_proxies=_trusted_proxies(notes),
             paperless_fill=fill,
-            # After every _http_url above: keyword arguments are evaluated in order.
             address_problems=tuple(address_problems),
             notes=(*notes, *(text for _, text in address_problems)),
         )

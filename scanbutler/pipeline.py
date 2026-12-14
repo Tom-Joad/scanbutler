@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import boundaries, fill, metadata, pdfops, priority, retention
+from . import boundaries, fileio, fill, metadata, pdfops, priority, retention
 from .config import Profile, Settings
 from .fileio import write_json
 from .naming import build_stem, sanitize, unique_path
@@ -403,7 +403,7 @@ def _process_stack(
                 chunk_pages=0 if profile.priority else CHUNK_PAGES,
             )
         else:
-            _copy(src, searchable)
+            fileio.copy(src, searchable)
 
     pages = read_text(src, work, settings, backend, profile.text_source)
     if pdfops.page_count(searchable) != len(pages):
@@ -588,7 +588,7 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
                 chunk_pages=0 if profile.priority else CHUNK_PAGES,
             )
         else:
-            _copy(src, searchable)
+            fileio.copy(src, searchable)
 
     # Blank pages go by their ink alone: there is no text rule to fall back
     # on, so BLANK_MAX_INK_PERCENT=0 leaves every page in. Checked before
@@ -639,12 +639,7 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
     task = task_id = None
     lost = False  # uploaded before, but Paperless has no record of that upload
     if state.exists():
-        stored = _stored_task(state)
-        if stored is None:
-            log.warning("paperless task file unreadable, uploading again", extra={"source": source})
-            lost = True
-        else:
-            task_id, lost = stored
+        task_id, lost = _stored_task(state, source)
         if task_id is not None:
             log.info("paperless upload resumed", extra={"source": source, "task": task_id})
             try:
@@ -669,7 +664,7 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
             if not (lost and upload.exists()):
                 pdfops.drop_pages(searchable, blank, upload)
         task_id = client.upload(upload, src.name, list(profile.paperless.tags))
-        write_json(state, {"task_id": task_id, "lost": True} if lost else {"task_id": task_id})
+        write_json(state, {"task_id": task_id, "lost": lost})
         log.info("paperless uploaded", extra={"source": source, "task": task_id})
         task = client.wait(task_id, 5, wait_seconds)
 
@@ -727,34 +722,25 @@ def _record_upload(ledger: Path, digest: str, document: int | None, source: str)
         write_json(ledger, uploaded, ensure_ascii=False, indent=1)
 
 
-def _stored_task(state: Path) -> tuple[str | None, bool] | None:
-    """The task id saved after an upload and whether an earlier upload was lost; None if unreadable.
+def _stored_task(state: Path, source: str) -> tuple[str | None, bool]:
+    """The task id saved after an upload and whether an earlier upload was lost.
 
     `{"lost": true}` alone: Paperless had forgotten an upload, and the one
     sent again has no task yet. Files of older versions hold only "task_id".
+    An unreadable file counts as a lost upload without a task: sent again.
     """
     try:
         stored = json.loads(state.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    if not isinstance(stored, dict):
-        return None
-    task_id, lost = stored.get("task_id"), stored.get("lost") is True
-    if isinstance(task_id, str) and task_id:
-        return task_id, lost
-    return (None, True) if lost else None
-
-
-def _copy(src: Path, dst: Path) -> None:
-    """Copy through a temporary name: a crash or full disk mid-copy must not
-    leave a truncated `dst`, which every retry would take as finished."""
-    tmp = dst.with_name(dst.name + ".tmp")
-    try:
-        shutil.copyfile(src, tmp)
-        tmp.replace(dst)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+        stored = None
+    if isinstance(stored, dict):
+        task_id, lost = stored.get("task_id"), stored.get("lost") is True
+        if isinstance(task_id, str) and task_id:
+            return task_id, lost
+        if lost:
+            return None, True
+    log.warning("paperless task file unreadable, uploading again", extra={"source": source})
+    return None, True
 
 
 def _replace_content(client, document: int, content: str) -> None:

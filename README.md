@@ -165,7 +165,7 @@ All inputs share that budget, and scanner and Paperless files go first:
 - The scanner and Paperless inputs work on several files at once.
 
 Beyond a certain point, more memory no longer helps: the CPUs become the
-limit. Full speed needs about **1 GB + 0.75 GB × CPU cores**, so 5.5 GB for 6
+limit. Full speed needs about 1 GB + 0.75 GB × CPU cores, so 5.5 GB for 6
 cores, or 7 GB for 8. The startup log shows the outcome:
 `"memory_gb":6.0,"cpus":6,"ocr_jobs_total":6`.
 
@@ -824,14 +824,14 @@ earlier comparison of 238 pages it was at least as accurate as Mistral OCR;
 unlike Mistral OCR, it also read the text of pages that are mostly a
 picture, such as copies, and it returned nothing for empty
 pages. Handwriting: see [HTTP API](#http-api). One household's documents,
-German only, little handwriting: treat these numbers as a hint, not a
-benchmark.
+German only, little handwriting: treat these numbers only as a rough
+hint.
 
 ### OpenAI and compatible servers (not tested by the maintainer)
 
 Scanbutler speaks OpenAI's Chat Completions protocol
 (`POST <OPENAI_API_BASE>/chat/completions` with a Bearer key). That covers
-OpenAI itself and every server that offers the same protocol: OpenRouter,
+OpenAI itself and every server that uses the same protocol: OpenRouter,
 Gemini's OpenAI compatibility, IONOS, LM Studio, Ollama, vLLM, LiteLLM and
 others. It can read the page text (`STACKS_TEXT_SOURCE=openai`,
 `SCANNER_TEXT_SOURCE=openai`, `PAPERLESS_TEXT_SOURCE=openai`), split and
@@ -1020,8 +1020,8 @@ Claude, see the comparison under [Choosing a provider](#choosing-a-provider).
 
 ## OCR only, without an API key
 
-Sometimes all a document scanner needs is a searchable PDF under the name it
-gave the file. With `SCANNER_NAMING=off` the scanner input does just that:
+With `SCANNER_NAMING=off`, the scanner input only makes each file
+searchable and keeps the name the scanner gave it:
 
 ```
 scanner/inbox/Office/03102026104645.pdf
@@ -1255,7 +1255,7 @@ don't turn into new entries:
   `Müller`.
 
 A name that fits two correspondents this loosely, such as `Stadtwerke` next
-to `Stadtwerke Nord` and `Stadtwerke Süd`, is left out rather than guessed.
+to `Stadtwerke Nord` and `Stadtwerke Süd`, is left out.
 A name that matches nothing is left out for the kinds in
 `PAPERLESS_FILL_EXISTING_ONLY`, and created for the others, after the upload,
 with Paperless's automatic matching off. With

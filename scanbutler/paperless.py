@@ -169,16 +169,19 @@ class PaperlessClient:
         items = result.get("results", []) if isinstance(result, dict) else result
         return items[0] if items else None
 
-    def _all(self, path: str, params: dict | None = None) -> list[dict]:
-        """Every item of a paginated list endpoint."""
-        items: list[dict] = []
+    def _pages(self, path: str, params: dict | None = None) -> Iterator[dict]:
+        """The items of a paginated list endpoint, a page at a time: a caller that stops early fetches no further pages."""
         page = 1
         while True:
             result = self._request("GET", path, params={**(params or {}), "page": page, "page_size": 100}).json()
-            items += result.get("results", [])
+            yield from result.get("results", [])
             if not result.get("next"):
-                return items
+                return
             page += 1
+
+    def _all(self, path: str, params: dict | None = None) -> list[dict]:
+        """Every item of a paginated list endpoint."""
+        return list(self._pages(path, params))
 
     def documents(self, params: dict | None = None) -> list[dict]:
         """Every document the token may see that matches the filter `params`."""
@@ -186,13 +189,7 @@ class PaperlessClient:
 
     def documents_iter(self, params: dict | None = None) -> Iterator[dict]:
         """documents(), a page at a time: a caller that stops early fetches no further pages."""
-        page = 1
-        while True:
-            result = self._request("GET", "/api/documents/", params={**(params or {}), "page": page, "page_size": 100}).json()
-            yield from result.get("results", [])
-            if not result.get("next"):
-                return
-            page += 1
+        return self._pages("/api/documents/", params)
 
     def modify_tags(self, document_ids: list[int], add: list[int], remove: list[int]) -> None:
         """Add and remove tags on many documents in one request; their other tags stay."""

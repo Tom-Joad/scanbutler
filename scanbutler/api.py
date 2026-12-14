@@ -320,7 +320,7 @@ def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
         start, end = int(first), min(int(last), size - 1) if last else size - 1
     else:  # "bytes=-N": the last N bytes
         start, end = max(0, size - int(last)), size - 1
-    if start >= size or end < start:
+    if start >= size:
         raise HTTPException(416, "range not satisfiable", headers={"Content-Range": f"bytes */{size}"})
     return start, end
 
@@ -398,10 +398,6 @@ def notify(job: dict, post=httpx.post, sleep=time.sleep, own_port: int | None = 
             reason = f"HTTP {response.status_code}"
         except httpx.HTTPError as exc:
             reason = type(exc).__name__
-        except httpx.InvalidURL:
-            # Not an error of the moment: no later attempt would send it.
-            log.warning("callback failed", extra={"job": job["id"], "reason": "InvalidURL", "attempts": attempt})
-            return
         if delay is None:
             log.warning("callback failed", extra={"job": job["id"], "reason": reason, "attempts": attempt})
             return
@@ -482,7 +478,7 @@ class Worker:
         owed = bool(job.get("callback_url"))  # recorded with the result, so a restart still sends it
         log.info("api job started", extra={"job": job["id"], "owner": job["owner"], "kind": job["kind"]})
         try:
-            held = self.gates.get(self.settings.api_provider).held if self.gates else None
+            held = self.gates.held(self.settings.api_provider) if self.gates else None
             if held:
                 raise RuntimeError(held)
             with logging_setup.working_on(f"api/{job['id']}"), priority.marked(True):

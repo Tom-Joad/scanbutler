@@ -188,11 +188,9 @@ class InboxWatcher:
                     process_stack(path, folder, self.settings, self.backend, self.profile)
         except AlreadyInProgress:
             # Next round it is either a known duplicate or, if the other upload failed, uploaded.
-            self._skip_probe()  # no provider was asked
             log.info("identical file in progress, trying later", extra={"source": (folder / path.name).as_posix()})
             return
         except UploadRecovered as exc:
-            self._skip_probe()
             self._archive(path, folder, exc.digest)
             log.info(
                 "upload found from before a restart, archived",
@@ -200,9 +198,7 @@ class InboxWatcher:
             )
         except DuplicateFile as exc:
             # Nothing to fix and nothing to read: no error file, no traceback.
-            if exc.checked_before_upload:
-                self._skip_probe()  # no provider was asked
-            else:
+            if not exc.checked_before_upload:  # else no provider was asked
                 self._done()
             self._move(path, self.profile.duplicates, folder)
             log.info(
@@ -216,7 +212,6 @@ class InboxWatcher:
             )
         except PaperlessUnavailable as exc:
             # Not this file's fault: keep it in the inbox and try again later.
-            self._skip_probe()
             self._retry_after = time.monotonic() + PAPERLESS_RETRY_SECONDS
             log.warning(
                 "paperless unavailable, retrying later",
@@ -229,14 +224,10 @@ class InboxWatcher:
                 # sending more until the account accepts work again.
                 refused = self.all_gates.get(limit.provider)
                 refused.pause(str(limit))
-                for gate in self.gates:
-                    if gate is not refused:
-                        gate.skip_probe()
                 return
             if outage := unavailable_error_in(exc):
                 # The provider or the network is down: not this file's fault.
                 # Keep it in the inbox, like for an unreachable Paperless.
-                self._skip_probe()
                 self._retry_after = time.monotonic() + PROVIDER_RETRY_SECONDS
                 log.warning(
                     f"{outage.provider} unavailable, retrying later",
@@ -246,20 +237,17 @@ class InboxWatcher:
             if self.stop.is_set():
                 # The service is stopping and may have closed the provider
                 # clients under this file: whatever failed, it is not broken.
-                self._skip_probe()
                 log.info("interrupted by shutdown, file stays in the inbox", extra={"profile": self.profile.name, "source": (folder / path.name).as_posix()})
                 return
             if self._signature(path) != before:
                 # Still being written when it was picked up: not a broken file.
-                self._skip_probe()
                 log.warning(
                     "file changed while processing, trying again later",
                     extra={"profile": self.profile.name, "source": (folder / path.name).as_posix(), "error": str(exc)[:300]},
                 )
                 return
-            if isinstance(exc, EmptyFile):
-                self._skip_probe()  # no provider was asked
-            else:  # a plain Paperless upload has no gates: it says nothing about an account
+            if not isinstance(exc, EmptyFile):  # an empty file asked no provider
+                # (a plain Paperless upload has no gates: it says nothing about an account)
                 self._done()
             log.exception("stack failed", extra={"profile": self.profile.name, "source": (folder / path.name).as_posix()})
             target = self._move(path, self.profile.failed, folder)
@@ -270,6 +258,11 @@ class InboxWatcher:
             self._done()
             self._archive(path, folder, None)
         finally:
+            # Whatever the outcome, this file's probe (if it was one) is over.
+            # done() and pause() above already said what it showed; for every
+            # other outcome the file said nothing about the accounts, so let
+            # another file probe.
+            self._skip_probe()
             self._seen.pop(path, None)
             if self.reporter:
                 self.reporter.set_processing(self.profile.name, False)

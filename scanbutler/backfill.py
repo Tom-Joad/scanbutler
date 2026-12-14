@@ -300,14 +300,16 @@ def lock_held(path: Path) -> bool:
         return False  # no lock file can be made, so no run holds one
 
 
-def pending(path: Path) -> dict | None:
-    """The batch a stopped run left in the state file `path`, if any."""
+def _is_batch(state: dict) -> bool:
+    return isinstance(state.get("batch"), str) and isinstance(state.get("documents"), list)
+
+
+def _read_state(path: Path) -> dict | None:
+    """The state file `path` as written: a batch, or the marker of one being sent (see Run._submit)."""
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(state, dict) and isinstance(state.get("batch"), str) and isinstance(state.get("documents"), list):
+        if isinstance(state, dict) and (_is_batch(state) or "submitting" in state):
             return state
-        if isinstance(state, dict) and "submitting" in state:
-            return None  # a batch being sent, or one whose id was lost (Run._check_unrecorded)
         raise ValueError("not a fill batch state")
     except FileNotFoundError:
         return None
@@ -315,6 +317,13 @@ def pending(path: Path) -> dict | None:
         # Its documents were never written: the next selection takes them again.
         log.warning("fill batch state unreadable, ignored", extra={"error": str(exc)[:200]})
         return None
+
+
+def pending(path: Path) -> dict | None:
+    """The batch a stopped run left in the state file `path`, if any."""
+    state = _read_state(path)
+    # Else a batch being sent, or one whose id was lost (Run.pending).
+    return state if state is not None and _is_batch(state) else None
 
 
 def claude_chat(clients: Providers, profile: Profile) -> ClaudeClient:
@@ -381,8 +390,21 @@ class Run:
     # --- State -----------------------------------------------------------------
 
     def pending(self) -> dict | None:
-        """The batch a stopped run left, if any."""
-        return pending(self.state_path)
+        """The batch a stopped run left, if any. Only under the lock: it
+        forgets a batch whose id was never kept, which a run going on keeps
+        so while it sends one."""
+        state = _read_state(self.state_path)
+        if state is None or _is_batch(state):
+            return state
+        if state.get("batch") is None:
+            # Sent, perhaps, but its id is unknown: it can't be fetched,
+            # cancelled or deleted from here.
+            log.warning(
+                "fill batch may have been sent without its id being kept; its documents are sent again",
+                extra={"documents": len(state.get("documents") or []), "since": state["submitting"]},
+            )
+            self.state_path.unlink(missing_ok=True)
+        return None
 
     def _save(self, state: dict) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -394,7 +416,6 @@ class Run:
             return self._abandon()
 
     def _abandon(self) -> bool:
-        self._check_unrecorded()
         state = self.pending()
         if state is None:
             self._retry_deletes()
@@ -413,7 +434,12 @@ class Run:
     # --- Deleting at Anthropic ---------------------------------------------------
 
     def _deleted(self, batch_id: str) -> bool:
-        """Delete the batch at Anthropic; True once it is gone there."""
+        """Delete the batch at Anthropic; True once it is gone there.
+
+        delete_batch() handles what the API answers (ApiUnavailable included);
+        this catches what it lets through, such as a rate file that can't be
+        written or a malformed response: tried again later either way.
+        """
         try:
             return self.claude.delete_batch(batch_id)
         except Exception as exc:  # noqa: BLE001 - tried again later
@@ -447,28 +473,13 @@ class Run:
         else:
             path.unlink(missing_ok=True)
 
-    def _check_unrecorded(self) -> None:
-        """Say so if a run stopped after sending a batch but before keeping its id."""
-        try:
-            state = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if isinstance(state, dict) and state.get("batch") is None and "submitting" in state:
-            # Its id is unknown: it can't be fetched, cancelled or deleted from here.
-            log.warning(
-                "fill batch may have been sent without its id being kept; its documents are sent again",
-                extra={"documents": len(state.get("documents") or []), "since": state["submitting"]},
-            )
-            self.state_path.unlink(missing_ok=True)
-
     # --- Running ---------------------------------------------------------------
 
     def run(self, documents: list[dict], poll_seconds: float, max_wait_seconds: float) -> Counter[str]:
         """Finish a stopped run's batch, then fill `documents` (from `select`) chunk by chunk."""
         with self.locked():
-            self._check_unrecorded()
-            self._retry_deletes()
             state = self.pending()
+            self._retry_deletes()
             documents = [doc for doc in documents if state is None or doc["id"] not in state["documents"]]
             self.chunks = math.ceil(len(documents) / CHUNK) + (state is not None)
             self.documents = len(documents) + (len(state["documents"]) if state else 0)

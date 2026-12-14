@@ -138,7 +138,7 @@ def _fill_with(args, settings, profile, filler, clients, selection, choice) -> i
         print(json.dumps({"abandoned": run.abandon()}), flush=True)
         return 0
     catalog = filler.catalog()
-    pending = run.pending()
+    pending = backfill.pending(run.state_path)  # outside the lock: only looks
     documents = backfill.select(filler, catalog, selection, choice)
     print(json.dumps({"estimate": backfill.estimate(filler, catalog, documents, chat.llm_model), "pending_batch": pending and pending["batch"]}), flush=True)
     if not args.yes:
@@ -411,16 +411,15 @@ def _main(argv: list[str] | None) -> int:
     # stops the container) instead of moving file after file aside. Set on
     # the settings page, though, it can only be fixed there: the service
     # starts and holds that provider (keycheck.held).
-    held: dict[str, str] = {}
+    held: dict[str, str] | None = {}
     if command == "run":
         clients = keycheck.clients(settings)
         try:
-            verdict = keycheck.at_start(settings, clients)
+            held = keycheck.at_start(settings, clients)
         finally:
             clients.close()
-        if verdict is None:
+        if held is None:
             return 2
-        held = verdict
     prepare_tmpdir(settings.work_dir)
     if command == "fill":
         return _fill(args, settings)

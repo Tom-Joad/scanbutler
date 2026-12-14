@@ -21,6 +21,11 @@ from .provider import NAMES, ApiLimitError, ApiUnavailable
 log = logging.getLogger(__name__)
 
 
+def _now_utc() -> str:
+    """The time now in UTC, to the second, with Z."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 def _find(exc: BaseException, kind: type) -> BaseException | None:
     seen = set()
     while exc is not None and id(exc) not in seen:
@@ -88,7 +93,7 @@ class PauseGate:
         with self._lock:
             self._held = True
             self._reason = reason[:300]
-            self._since = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+            self._since = _now_utc()
         log.error(f"processing held: {self.name} refused at start", extra={"reason": reason[:300]})
 
     def pause(self, reason: str) -> None:
@@ -98,7 +103,7 @@ class PauseGate:
             first = self._reason is None
             self._reason = reason[:300]
             if first:
-                self._since = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                self._since = _now_utc()
             self._next_probe = self._clock() + self.retry_seconds
             self._probing = False
         log.error(
@@ -143,6 +148,10 @@ class PauseGates:
 
     def get(self, provider: str) -> PauseGate:
         return self._gates.get(provider) or next(iter(self._gates.values()))
+
+    def held(self, provider: str) -> str | None:
+        """Why `provider` is held since the start (see PauseGate.hold()), else None."""
+        return self.get(provider).held
 
     def status(self) -> dict:
         """As PauseGate.status, over all providers: paused if any one is."""

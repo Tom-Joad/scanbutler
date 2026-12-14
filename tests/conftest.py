@@ -24,6 +24,13 @@ def make_pdf(path, pages: int) -> None:
     pdf.save(path)
 
 
+def broken_copy(src, dst, **_):
+    """A shutil.copyfile that dies halfway, like on a full disk."""
+    with open(src, "rb") as source, open(dst, "wb") as target:
+        target.write(source.read(100))
+    raise OSError(28, "No space left on device")
+
+
 def make_scan(path, *written: bool) -> None:
     """A scanned PDF, one image per page: lines of text where `written`, empty paper otherwise."""
     images = []

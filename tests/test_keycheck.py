@@ -38,9 +38,9 @@ def mistral_settings(monkeypatch, tmp_path, **env) -> Settings:
     return make_settings(monkeypatch, tmp_path, "mistral", **env)
 
 
-def clients(settings, handler):
-    """The service's own clients, talking to `handler` instead of the network."""
-    built = keycheck.clients(settings)
+def clients(settings, handler, build=None):
+    """The service's own clients (from `build`, keycheck.clients by default), talking to `handler` instead of the network."""
+    built = (build or keycheck.clients)(settings)
     for client in built.values():
         http = client._http
         client._http = httpx.Client(base_url=http.base_url, headers=http.headers, transport=httpx.MockTransport(handler))
@@ -351,21 +351,12 @@ def start(monkeypatch, tmp_path, handler, stored: dict, **env) -> tuple[int | No
     (tmp_path / "work" / "settings.json").write_text(json.dumps({"version": 1, "settings": stored}))
     real = keycheck.clients
     monkeypatch.setattr(cli, "keycheck", keycheck)
-    monkeypatch.setattr(keycheck, "clients", lambda settings: clients_of(real, settings, handler))
+    monkeypatch.setattr(keycheck, "clients", lambda settings: clients(settings, handler, real))
     monkeypatch.setattr(cli.logging_setup, "configure", lambda *a: None)
     monkeypatch.setattr(cli, "prepare_languages", lambda settings: settings)
     handed = {}
     monkeypatch.setattr(cli, "run_all", lambda settings, backend, held=None: handed.update(held=held))
     return cli.main(["run"]), handed
-
-
-def clients_of(real, settings, handler):
-    built = real(settings)
-    for client in built.values():
-        http = client._http
-        client._http = httpx.Client(base_url=http.base_url, headers=http.headers, transport=httpx.MockTransport(handler))
-        http.close()
-    return built
 
 
 def refuse_key(request):
@@ -431,5 +422,5 @@ def test_after_a_restart_with_a_good_key_nothing_is_held(monkeypatch, tmp_path):
 def test_verify_still_hands_the_page_the_texts(monkeypatch, tmp_path):
     settings = claude_settings(monkeypatch, tmp_path)
     real = keycheck.clients
-    monkeypatch.setattr(keycheck, "clients", lambda settings: clients_of(real, settings, refuse_key))
+    monkeypatch.setattr(keycheck, "clients", lambda settings: clients(settings, refuse_key, real))
     assert keycheck.verify(settings) == ["claude: the API key was refused (HTTP 401)"]

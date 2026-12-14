@@ -6,7 +6,6 @@ import logging
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import threading
@@ -19,7 +18,7 @@ import pikepdf
 import pypdfium2 as pdfium
 from PIL import ImageFilter
 
-from . import images
+from . import fileio, images
 
 log = logging.getLogger(__name__)
 
@@ -395,13 +394,7 @@ def make_searchable(
         # are born digital and normally carry their text already; Paperless
         # also leaves them as they are and uses their own text.
         log.info("text layer skipped", extra={"file": src.name, "reason": "digitally signed", "has_text": has_text})
-        tmp = dst.with_name(dst.name + ".tmp.pdf")
-        try:
-            shutil.copyfile(src, tmp)
-            tmp.replace(dst)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        fileio.copy(src, dst)
         return
     # Tagged PDFs only get the quick plain mode, and a piece would lose the tags.
     if chunk_pages and pages > chunk_pages and not tagged:

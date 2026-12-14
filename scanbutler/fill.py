@@ -602,6 +602,8 @@ class Filler:
         else:
             self.client = input_client
             self._key = (profile.paperless.url, profile.paperless.token)
+        # Clients (by id) whose bulk_edit was refused: their tags go in by PATCH.
+        self._patch_tags: set[int] = set()
 
     @property
     def shares_client(self) -> bool:
@@ -799,12 +801,12 @@ class Filler:
             if fields:
                 self.client.update_document(document_id, fields)
         # Tags after the fields: the marker only goes on once they are in.
-        _add_tags(self.client, document_id, [*resolved.tag_ids, *own])
+        self._add_tags(self.client, document_id, [*resolved.tag_ids, *own], current.get("tags"))
         log.info(
             "paperless fields filled" if proposal else "paperless document marked unfilled",
             extra={
                 "document": document_id,
-                "fields": sorted(k for k in fields if k not in ("tags", "content", "custom_fields")),
+                "fields": sorted(k for k in fields if k not in ("content", "custom_fields")),
                 "tags": len(resolved.tag_ids),
                 "custom_fields": len(resolved.custom),
                 "dropped": sum(len(names) for names in resolved.dropped.values()),
@@ -824,12 +826,35 @@ class Filler:
                 log.warning("paperless unfilled tag not available", extra={"document": document_id, "error": str(exc)[:300]})
             if content is not None:
                 self.input_client.update_document(document_id, {"content": content})
-            _add_tags(self.input_client, document_id, own)
+            self._add_tags(self.input_client, document_id, own, current.get("tags"))
         except (PaperlessError, PaperlessUnavailable) as exc:
             log.warning("paperless document not marked unfilled", extra={"document": document_id, "error": str(exc)[:300]})
             return False
         log.info("paperless document marked unfilled", extra={"document": document_id, "tags": len(own)})
         return content is not None
+
+    def _add_tags(self, client, document_id: int, add: list[int], present: Any) -> None:
+        """Add tags without sending the whole list, so tags set meanwhile (by a user or a workflow) stay.
+
+        `present`: the document's tags as read before. They need no request:
+        adding a tag the document has changes nothing.
+        """
+        have = set(_union(present, []))
+        add = [tag for tag in dict.fromkeys(add) if tag not in have]
+        if not add:
+            return
+        if id(client) not in self._patch_tags:
+            try:
+                client.modify_tags([document_id], add=add, remove=[])
+                return
+            except (PaperlessError, PaperlessForbidden) as exc:
+                # bulk_edit may be refused where a PATCH of the one document is
+                # allowed: then for the rest of this run, without asking again,
+                # read the tags as late as possible and write the whole list.
+                log.warning("paperless tags added by patch", extra={"document": document_id, "error": str(exc)[:300]})
+                self._patch_tags.add(id(client))
+        current = client.document(document_id)
+        client.update_document(document_id, {"tags": _union(current.get("tags"), add)})
 
 
 def own_tag_names(fill: PaperlessFill, filled: bool) -> list[str]:
@@ -892,26 +917,10 @@ def _title_is_file_name(document: dict) -> bool:
     return not title or title.casefold() == stem.strip().casefold()
 
 
-def _union(current: Any, chosen: list[int], own: list[int]) -> list[int]:
-    """The document's tags (PAPERLESS_TAGS, workflow tags) plus the chosen ones and Scanbutler's own."""
+def _union(current: Any, add: list[int]) -> list[int]:
+    """The document's tags (PAPERLESS_TAGS, workflow tags) plus `add`."""
     tags = [t for t in current if isinstance(t, int)] if isinstance(current, list) else []
-    return list(dict.fromkeys([*tags, *chosen, *own]))
-
-
-def _add_tags(client, document_id: int, add: list[int]) -> None:
-    """Add tags without sending the whole list, so tags set meanwhile (by a user or a workflow) stay."""
-    add = list(dict.fromkeys(add))
-    if not add:
-        return
-    try:
-        client.modify_tags([document_id], add=add, remove=[])
-        return
-    except (PaperlessError, PaperlessForbidden) as exc:
-        # bulk_edit may be refused where a PATCH of the one document is allowed:
-        # then read the tags as late as possible and write the whole list.
-        log.warning("paperless tags added by patch", extra={"document": document_id, "error": str(exc)[:300]})
-    current = client.document(document_id)
-    client.update_document(document_id, {"tags": _union(current.get("tags"), [], add)})
+    return list(dict.fromkeys([*tags, *add]))
 
 
 # --- Dry run ---------------------------------------------------------------------

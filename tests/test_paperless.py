@@ -14,7 +14,7 @@ from scanbutler.pdfops import page_count
 from scanbutler.pipeline import LEDGER, UPLOAD
 from scanbutler.watcher import InboxWatcher
 
-from .conftest import FakeBackend, make_pdf, make_scan
+from .conftest import FakeBackend, broken_copy, make_pdf, make_scan
 from .test_text_layer import sign
 
 
@@ -697,12 +697,10 @@ def test_crash_between_ledger_and_archive_archives_instead_of_duplicate(paperles
 
 
 def test_interrupted_copy_leaves_no_searchable_pdf(paperless_settings, monkeypatch):
-    from .test_pipeline import broken_copy
-
     client = FakePaperless()
     watcher, profile, _ = watcher_for(paperless_settings, client)
     make_pdf(profile.inbox / "a.pdf", 1)
-    monkeypatch.setattr("scanbutler.pipeline.shutil.copyfile", broken_copy)
+    monkeypatch.setattr("shutil.copyfile", broken_copy)
 
     watcher.poll_once()
 
