@@ -21,7 +21,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -159,7 +159,10 @@ def parse_ids(text: str) -> tuple[tuple[int, int], ...]:
         part = part.strip()
         if not part:
             continue
-        low, _, high = part.partition("-")
+        # An en dash, as typed by some keyboards and word processors, is a hyphen too.
+        low, dash, high = part.replace("–", "-").partition("-")
+        if not low.strip().isdecimal() or (dash and not high.strip().isdecimal()):
+            raise ValueError(f"not an id range: {part}")
         first, last = int(low), int(high or low)
         # Paperless counts from 1; "0-200" still means the first 200.
         first = max(first, 1)
@@ -198,12 +201,53 @@ def select(filler: Filler, catalog: Catalog, selection: Selection, choice: RunCh
     if skip:
         # Paperless leaves them out already; checked here as well.
         params["tags__id__none"] = ",".join(str(t) for t in sorted(skip))
-    documents = [
-        doc
-        for doc in filler.client.documents(params)
-        if selection.matches(doc) and not skip.intersection(doc.get("tags") or [])
-    ]
-    return documents[: selection.limit] if selection.limit else documents
+    params.update(_date_filters(selection))
+    documents: list[dict] = []
+    for doc in _listed(filler.client, params, selection):
+        # The server filters narrow the listing; this check decides.
+        if selection.matches(doc) and not skip.intersection(doc.get("tags") or []):
+            documents.append(doc)
+            if selection.limit and len(documents) >= selection.limit:
+                break  # no further pages fetched
+    return documents
+
+
+# Up to this many ids in all go to Paperless as id__in lists (100 per request);
+# Paperless has no id range filter, so a wider range pages through from the start.
+ID_LIST_MAX = 5000
+
+
+def _date_filters(selection: Selection) -> dict[str, str]:
+    """Paperless filters for the date bounds, never narrower than Selection.matches.
+
+    `created` is a date in Paperless 2.16 and later, a time before: created__gte
+    and created__lt the day after match both alike. `added` is a time, compared
+    by its day in Paperless's time zone, as the API prints it.
+    """
+    params = {}
+    if selection.created_from:
+        params["created__gte"] = selection.created_from
+    if selection.created_to and selection.created_to < date.max.isoformat():
+        params["created__lt"] = (date.fromisoformat(selection.created_to) + timedelta(days=1)).isoformat()
+    if selection.added_from:
+        params["added__date__gte"] = selection.added_from
+    if selection.added_to:
+        params["added__date__lte"] = selection.added_to
+    return params
+
+
+def _listed(client, params: dict[str, Any], selection: Selection) -> Iterator[dict]:
+    """The documents Paperless lists for `params` and the id ranges, oldest id first, a page at a time."""
+    if selection.ids and sum(high - low + 1 for low, high in selection.ids) <= ID_LIST_MAX:
+        ids = sorted({i for low, high in selection.ids for i in range(low, high + 1)})
+        for start in range(0, len(ids), 100):
+            yield from client.documents_iter({**params, "id__in": ",".join(map(str, ids[start : start + 100]))})
+        return
+    last = max((high for _, high in selection.ids), default=None)
+    for doc in client.documents_iter(params):
+        if last is not None and doc["id"] > last:
+            return  # ordered by id: none of the rest is in a range
+        yield doc
 
 
 
@@ -262,6 +306,8 @@ def pending(path: Path) -> dict | None:
         state = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(state, dict) and isinstance(state.get("batch"), str) and isinstance(state.get("documents"), list):
             return state
+        if isinstance(state, dict) and "submitting" in state:
+            return None  # a batch being sent, or one whose id was lost (Run._check_unrecorded)
         raise ValueError("not a fill batch state")
     except FileNotFoundError:
         return None
@@ -282,6 +328,15 @@ def claude_chat(clients: Providers, profile: Profile) -> ClaudeClient:
 def state_path(work_dir: Path, profile: str) -> Path:
     """Where a stopped run of this input keeps its batch."""
     return work_dir / f"fill-apply-{profile}.json"
+
+
+def delete_path(state_path: Path) -> Path:
+    """Where the ids of an input's batches that still have to be deleted at Anthropic are kept."""
+    return state_path.with_name(f"{state_path.stem}-delete.json")
+
+
+# Anthropic drops a batch 29 days after it was made; one not deleted by then is gone anyway.
+DELETE_DAYS = 30
 
 
 class Run:
@@ -339,24 +394,80 @@ class Run:
             return self._abandon()
 
     def _abandon(self) -> bool:
+        self._check_unrecorded()
         state = self.pending()
         if state is None:
+            self._retry_deletes()
             return False
         try:
             self.claude.cancel_batch(state["batch"])
         except Exception as exc:  # noqa: BLE001 - it may have ended already; forget it either way
             log.warning("fill batch not cancelled", extra={"job": state["batch"], "error": str(exc)[:200]})
-        # Its requests hold the documents' text; deleting fails while it is still cancelling.
-        self.claude.delete_files([state["batch"]])
+        # Its requests hold the documents' text; deleting fails while it is still
+        # cancelling, so it is kept and tried again later.
+        self._delete(state["batch"])
         self.state_path.unlink(missing_ok=True)
         log.info("fill batch abandoned", extra={"job": state["batch"], "documents": len(state["documents"])})
         return True
+
+    # --- Deleting at Anthropic ---------------------------------------------------
+
+    def _deleted(self, batch_id: str) -> bool:
+        """Delete the batch at Anthropic; True once it is gone there."""
+        try:
+            return self.claude.delete_batch(batch_id)
+        except Exception as exc:  # noqa: BLE001 - tried again later
+            log.warning("could not delete batch at Anthropic", extra={"job": batch_id, "error": str(exc)[:200]})
+            return False
+
+    def _delete(self, batch_id: str) -> None:
+        """Delete the batch; one that can't be deleted yet is kept to try again."""
+        if self._deleted(batch_id):
+            return
+        path = delete_path(self.state_path)
+        waiting = _read_deletes(path)
+        waiting.setdefault(batch_id, _now())
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, waiting)
+
+    def _retry_deletes(self) -> None:
+        """Try again to delete the batches kept by _delete."""
+        path = delete_path(self.state_path)
+        waiting = _read_deletes(path)
+        if not waiting:
+            return
+        left = {}
+        for batch_id, since in waiting.items():
+            if self._deleted(batch_id):
+                log.info("fill batch deleted at Anthropic", extra={"job": batch_id})
+            elif _days_since(since) < DELETE_DAYS:
+                left[batch_id] = since
+        if left:
+            write_json(path, left)
+        else:
+            path.unlink(missing_ok=True)
+
+    def _check_unrecorded(self) -> None:
+        """Say so if a run stopped after sending a batch but before keeping its id."""
+        try:
+            state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(state, dict) and state.get("batch") is None and "submitting" in state:
+            # Its id is unknown: it can't be fetched, cancelled or deleted from here.
+            log.warning(
+                "fill batch may have been sent without its id being kept; its documents are sent again",
+                extra={"documents": len(state.get("documents") or []), "since": state["submitting"]},
+            )
+            self.state_path.unlink(missing_ok=True)
 
     # --- Running ---------------------------------------------------------------
 
     def run(self, documents: list[dict], poll_seconds: float, max_wait_seconds: float) -> Counter[str]:
         """Finish a stopped run's batch, then fill `documents` (from `select`) chunk by chunk."""
         with self.locked():
+            self._check_unrecorded()
+            self._retry_deletes()
             state = self.pending()
             documents = [doc for doc in documents if state is None or doc["id"] not in state["documents"]]
             self.chunks = math.ceil(len(documents) / CHUNK) + (state is not None)
@@ -385,20 +496,53 @@ class Run:
             lines.append((f"doc-{document['id']}", self.claude.chat_params(system, text, schema)))
         if not lines:
             return None
-        job = self.claude.submit_batch("/v1/messages", self.claude.llm_model, lines)
-        state = {
-            "batch": job["job"],
+        state: dict[str, Any] = {
+            "batch": None,
             "documents": [int(cid.removeprefix("doc-")) for cid, _ in lines],
             "fields": sorted(self.choice.fields) if self.choice.fields is not None else None,
             "only_empty": self.choice.only_empty,
             "progress_tag": self.choice.progress_tag,
         }
-        self._save(state)
+        # Kept before sending: a run that ends between sending and keeping
+        # the id leaves this behind, and the next run says so. A full disk
+        # fails here, before anything is paid for.
+        self._save({**state, "submitting": _now()})
+        try:
+            job = self.claude.submit_batch("/v1/messages", self.claude.llm_model, lines)
+        except Exception as exc:
+            if getattr(exc, "status", None) is not None:
+                # Refused by Anthropic: no batch was made.
+                self.state_path.unlink(missing_ok=True)
+            raise
+        state["batch"] = job["job"]
+        try:
+            self._save(state)
+        except BaseException:
+            # An id that isn't kept would be a paid batch nobody fetches.
+            self._drop(state["batch"])
+            raise
         self.batch = state["batch"]
         if self._stop.is_set():
             # Stopped while it was being sent.
             self.stop()
         return state
+
+    def _drop(self, batch_id: str) -> None:
+        """Cancel and delete a batch whose id couldn't be kept; its documents go again next run."""
+        log.warning("fill batch id not kept, cancelling it", extra={"job": batch_id})
+        # Best effort each: the error that got here is the one to raise.
+        try:
+            self.claude.cancel_batch(batch_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("fill batch not cancelled", extra={"job": batch_id, "error": str(exc)[:200]})
+        try:
+            self._delete(batch_id)
+        except Exception as exc:  # noqa: BLE001 - a full disk can't keep it either; the log has the id
+            log.warning("fill batch not kept for deleting", extra={"job": batch_id, "error": str(exc)[:200]})
+        try:
+            self.state_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _finish(self, state: dict, poll_seconds: float, max_wait_seconds: float) -> None:
         # Written with the choice the batch was sent with, whatever this run was started with.
@@ -424,7 +568,7 @@ class Run:
             except Unusable as exc:
                 proposal, reason = None, str(exc)[:200]
             self._write(document_id, proposal, reason, choice)
-        self.claude.delete_files([state["batch"]])
+        self._delete(state["batch"])
         self.state_path.unlink(missing_ok=True)
         self.batch = ""
         log.info("fill batch done", extra={"job": state["batch"], **self.counts})
@@ -530,6 +674,28 @@ class Jobs:
         last["finished"] = _now()
         self.last = last
         self._run = None  # its filler and lists aren't needed any more
+
+
+def _read_deletes(path: Path) -> dict[str, str]:
+    """Batch id -> when it was first kept, from delete_path; empty if none or unreadable."""
+    try:
+        waiting = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        log.warning("fill batches to delete unreadable, ignored", extra={"error": str(exc)[:200]})
+        return {}
+    return {str(k): str(v) for k, v in waiting.items()} if isinstance(waiting, dict) else {}
+
+
+def _days_since(stamp: str) -> float:
+    try:
+        then = datetime.fromisoformat(stamp)
+    except ValueError:
+        return 0.0  # kept, as if new
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - then).total_seconds() / 86400
 
 
 def _now() -> str:

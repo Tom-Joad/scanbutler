@@ -25,7 +25,16 @@ from .naming import build_stem, sanitize, unique_path
 from .llm_cache import CachedChat
 from .ocr import BatchOptions, Page, run_ocr
 from .pdfops import Ink
-from .paperless import DuplicateFile, PaperlessError, PaperlessUnavailable, duplicate_of, task_document_id, task_message, task_status
+from .paperless import (
+    DuplicateFile,
+    PaperlessError,
+    PaperlessUnavailable,
+    TaskUnknown,
+    duplicate_of,
+    task_document_id,
+    task_message,
+    task_status,
+)
 from .plan import Plan, PlannedDocument, format_pages, parse_pages
 from .provider import pick
 
@@ -394,7 +403,7 @@ def _process_stack(
                 chunk_pages=0 if profile.priority else CHUNK_PAGES,
             )
         else:
-            shutil.copyfile(src, searchable)
+            _copy(src, searchable)
 
     pages = read_text(src, work, settings, backend, profile.text_source)
     if pdfops.page_count(searchable) != len(pages):
@@ -579,7 +588,7 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
                 chunk_pages=0 if profile.priority else CHUNK_PAGES,
             )
         else:
-            shutil.copyfile(src, searchable)
+            _copy(src, searchable)
 
     # Blank pages go by their ink alone: there is no text rule to fall back
     # on, so BLANK_MAX_INK_PERCENT=0 leaves every page in. Checked before
@@ -626,19 +635,39 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
             log.info("paperless fields left unfilled", extra={"source": source, "reason": reason})
 
     state = work / UPLOAD
+    wait_seconds = settings.paperless_max_wait_minutes * 60
+    task = task_id = None
+    lost = False  # uploaded before, but Paperless has no record of that upload
     if state.exists():
-        task_id = json.loads(state.read_text(encoding="utf-8"))["task_id"]
-        log.info("paperless upload resumed", extra={"source": source, "task": task_id})
-    else:
+        task_id = _stored_task(state)
+        if task_id is not None:
+            log.info("paperless upload resumed", extra={"source": source, "task": task_id})
+            try:
+                task = client.wait(task_id, 5, wait_seconds)
+            except TaskUnknown:
+                # A restored or reset Paperless database: waiting would never end.
+                log.warning("paperless task unknown, uploading again", extra={"source": source, "task": task_id})
+                task_id = None
+        else:
+            log.warning("paperless task file unreadable, uploading again", extra={"source": source})
+        if task_id is None:
+            # The same bytes again: if the first upload did become a document,
+            # Paperless rejects this one as a duplicate of it (see below).
+            state.unlink(missing_ok=True)
+            lost = True
+    if task_id is None:
         upload = searchable
         if blank:
             upload = work / TRIMMED
-            pdfops.drop_pages(searchable, blank, upload)
+            # Trimmed again, the file would differ from the first upload and
+            # slip past Paperless's duplicate check.
+            if not (lost and upload.exists()):
+                pdfops.drop_pages(searchable, blank, upload)
         task_id = client.upload(upload, src.name, list(profile.paperless.tags))
         write_json(state, {"task_id": task_id})
         log.info("paperless uploaded", extra={"source": source, "task": task_id})
+        task = client.wait(task_id, 5, wait_seconds)
 
-    task = client.wait(task_id, 5, settings.paperless_max_wait_minutes * 60)
     if task is None:
         # Still queued in Paperless. Leave everything in place; the next try
         # resumes waiting for the same task.
@@ -649,6 +678,13 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
         message = task_message(task)
         existing = duplicate_of(message)
         if existing is not False:
+            if lost:
+                # The first upload's document: it was consumed before
+                # Paperless forgot the task. Archived like an upload recovered
+                # after a restart; its content and fields stay as they are.
+                _record_upload(ledger, digest, existing, source)
+                shutil.rmtree(work, ignore_errors=True)
+                raise UploadRecovered(digest, existing)
             raise DuplicateFile(
                 "Paperless rejected it as a duplicate", document=existing, checked_before_upload=False
             )
@@ -667,15 +703,40 @@ def _upload(src, folder, settings, client, profile, backend, digest: str, ledger
             elif merged:
                 # The fields failed and took the content with them: on its own, then.
                 _replace_content(client, document, content)
+    _record_upload(ledger, digest, document, source)
+    # Nothing left to review: the work copy would only duplicate the document.
+    shutil.rmtree(work, ignore_errors=True)
+    return document
+
+
+def _record_upload(ledger: Path, digest: str, document: int | None, source: str) -> None:
     with _LEDGER_LOCK:  # re-read: other uploads may have finished meanwhile
         uploaded = _read_ledger(ledger)
         # pending_archive: until the watcher has moved the original to
         # archive/, this entry is not yet a "duplicate" (see mark_archived).
         uploaded[digest] = {"document": document, "file": source, "date": date.today().isoformat(), "pending_archive": True}
         write_json(ledger, uploaded, ensure_ascii=False, indent=1)
-    # Nothing left to review: the work copy would only duplicate the document.
-    shutil.rmtree(work, ignore_errors=True)
-    return document
+
+
+def _stored_task(state: Path) -> str | None:
+    """The task id saved after an upload, or None if the file can't be read or holds none."""
+    try:
+        task_id = json.loads(state.read_text(encoding="utf-8"))["task_id"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return task_id if isinstance(task_id, str) and task_id else None
+
+
+def _copy(src: Path, dst: Path) -> None:
+    """Copy through a temporary name: a crash or full disk mid-copy must not
+    leave a truncated `dst`, which every retry would take as finished."""
+    tmp = dst.with_name(dst.name + ".tmp")
+    try:
+        shutil.copyfile(src, tmp)
+        tmp.replace(dst)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _replace_content(client, document: int, content: str) -> None:

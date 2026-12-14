@@ -5,7 +5,9 @@
 # API key was rejected or the model doesn't exist (checked at start, after the
 # `starting` line), or a setting the init step's check let through. Restarting
 # would only repeat the same error every second, so the container stops, as
-# after a failed init step.
+# after a failed init step. A refused key or model that was set on the
+# settings page doesn't end up here: with the web interface on, the service
+# starts and holds that provider, so the page can fix it.
 # Any other code, 0 included, starts the service again: 0 is also how it
 # stops itself after a save on the settings page, to read the new settings.
 if [[ ${1} == 2 ]]; then

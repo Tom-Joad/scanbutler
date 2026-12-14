@@ -101,7 +101,7 @@ class MistralClient(ApiClient):
     @staticmethod
     def ocr_pages(result: dict[str, Any]) -> list[dict[str, Any]]:
         pages = result.get("pages")
-        if not isinstance(pages, list):
+        if not isinstance(pages, list) or not all(isinstance(page, dict) for page in pages):
             raise ApiError("/ocr: response has no pages list", "mistral")
         return sorted(pages, key=lambda p: p.get("index", 0))
 
@@ -127,13 +127,17 @@ class MistralClient(ApiClient):
         leave a second upload or job behind.
         """
         payload = "".join(json.dumps({"custom_id": cid, "body": body}) + "\n" for cid, body in lines).encode("utf-8")
-        uploaded = self._request(
-            "POST",
+        uploaded = self._object(
+            self._request(
+                "POST",
+                "/files",
+                repeatable=False,
+                files={"file": ("requests.jsonl", payload, "application/jsonl")},
+                data={"purpose": "batch"},
+            ).text,
             "/files",
-            repeatable=False,
-            files={"file": ("requests.jsonl", payload, "application/jsonl")},
-            data={"purpose": "batch"},
-        ).json()
+            require="id",
+        )
         if on_uploaded:
             on_uploaded(uploaded["id"])
         try:
@@ -141,6 +145,7 @@ class MistralClient(ApiClient):
                 "/batch/jobs",
                 {"input_files": [uploaded["id"]], "model": model, "endpoint": endpoint, "metadata": {"tool": "scanbutler"}},
                 repeatable=False,
+                require="id",
             )
         except Exception:
             self.delete_files([uploaded["id"]])
@@ -153,7 +158,8 @@ class MistralClient(ApiClient):
         deadline = time.monotonic() + max_wait_seconds
         last_logged = None
         while True:
-            job = self._request("GET", f"/batch/jobs/{job_id}").json()
+            path = f"/batch/jobs/{job_id}"
+            job = self._object(self._request("GET", path).text, path)
             status = job.get("status")
             if status not in ("QUEUED", "RUNNING", "CANCELLATION_REQUESTED"):
                 log.info(
@@ -175,13 +181,19 @@ class MistralClient(ApiClient):
         results: dict[str, dict[str, Any]] = {}
         if not job.get("output_file"):
             return results
-        content = self._request("GET", f"/files/{job['output_file']}/content").content.decode("utf-8")
+        path = f"/files/{job['output_file']}/content"
+        content = self._request("GET", path).content.decode("utf-8", "replace")
         for line in content.splitlines():
             if not line.strip():
                 continue
-            record = json.loads(line)
-            response = record.get("response") or {}
-            if response.get("status_code") == 200 and isinstance(response.get("body"), dict):
+            record = self._object(line, path)
+            response = record.get("response")
+            if (
+                isinstance(record.get("custom_id"), str)
+                and isinstance(response, dict)
+                and response.get("status_code") == 200
+                and isinstance(response.get("body"), dict)
+            ):
                 results[record["custom_id"]] = response["body"]
         # One model per batch job: the one it was created with (only OCR runs as a batch).
         self.count(list(results.values()), job.get("model") or self.ocr_model, "batch")

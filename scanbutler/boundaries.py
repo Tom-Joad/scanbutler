@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -148,13 +149,41 @@ def _ask_window(backend: ChatBackend, pages: list[Page]) -> dict[int, Decision]:
     answer = backend.chat_json(SYSTEM_PROMPT, json.dumps(payload, ensure_ascii=False), SCHEMA, "page_boundaries")
     by_number = {p.number: p.index for p in pages}
     decisions: dict[int, Decision] = {}
-    for item in answer.get("pages", []):
-        index = by_number.get(item.get("page"))
-        if index is None:
+    # A server without strict JSON schemas may answer anything: what doesn't
+    # fit leaves its page undecided (another window, or flagged for review)
+    # instead of failing the stack after all OCR was paid for.
+    items = answer.get("pages") if isinstance(answer, dict) else None
+    if not isinstance(items, list):
+        log.warning("boundary answer unusable", extra={"pages": len(pages)})
+        return decisions
+    skipped = unsure = 0
+    for item in items:
+        page = item.get("page") if isinstance(item, dict) else None
+        index = by_number.get(page) if isinstance(page, int) and not isinstance(page, bool) else None
+        starts_new = item.get("starts_new_document") if index is not None else None
+        if not isinstance(starts_new, bool):
+            skipped += 1
             continue
-        confidence = max(0.0, min(1.0, float(item.get("confidence", 0.0))))
-        decisions[index] = Decision(index, bool(item.get("starts_new_document")), confidence, str(item.get("reason", ""))[:200])
+        confidence = _confidence(item.get("confidence"))
+        if confidence is None:
+            # A verdict without a usable certainty is kept, but goes to review.
+            unsure += 1
+            confidence = 0.0
+        decisions[index] = Decision(index, starts_new, confidence, str(item.get("reason", ""))[:200])
+    if skipped or unsure:
+        log.warning("boundary answer partly unusable", extra={"pages": len(pages), "skipped": skipped, "no_confidence": unsure})
     return decisions
+
+
+def _confidence(value: object) -> float | None:
+    """The model's certainty clamped to 0..1; None if it isn't a number ("high", null)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return max(0.0, min(1.0, number)) if math.isfinite(number) else None
 
 
 def _apply_markers(pages: list[Page], decisions: list[Decision]) -> list[Decision]:

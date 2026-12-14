@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
+
 from .languages import DEFAULT_URL as TESSDATA_DEFAULT_URL
 from .languages import LanguageError, parse
 from .pdfops import OcrLimits
@@ -139,9 +141,13 @@ def _public_url() -> str:
     raw = _env().get("WEB_PUBLIC_URL", "").strip().rstrip("/")
     if not raw:
         return ""
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+    except ValueError:  # such as an unclosed [ of an IPv6 address
+        parts = None
     if (
-        parts.scheme not in ("http", "https")
+        parts is None
+        or parts.scheme not in ("http", "https")
         or not parts.hostname
         or parts.path
         or parts.query
@@ -165,6 +171,60 @@ def _public_url() -> str:
     # As the browser writes the origin: host name in lower case, no default port.
     default = 443 if parts.scheme == "https" else 80
     return f"{parts.scheme}://{parts.hostname}" + (f":{port}" if port and port != default else "")
+
+
+def _http_url(name: str, value: str, example: str, problems: list[tuple[str, str]]) -> str:
+    """An address the HTTP client (httpx) can send to, checked as leniently as httpx does.
+
+    A malformed one is passed on as it is and noted in `problems` as (name,
+    text): until the next major version, an update mustn't stop a container
+    whose other inputs work; the settings page refuses to save one. The
+    value is never shown: a webhook's address holds its id, and any address
+    may hold a password.
+    """
+    if not value:
+        return value
+    try:
+        url = httpx.URL(value)
+    except httpx.InvalidURL:
+        problem = "is not a valid address"
+    else:
+        if url.scheme not in ("http", "https"):
+            problem = "must start with http:// or https://"
+        elif not url.host:
+            problem = "has no host name"
+        else:
+            return value
+    problems.append((name, f"{name} {problem}; it should look like {example}"))
+    return value
+
+
+def _trusted_proxies(notes: list[str]) -> str:
+    """WEB_TRUSTED_PROXIES, passed to uvicorn's forwarded_allow_ips as it is.
+
+    uvicorn takes anything but * or addresses and networks as a literal it
+    compares with the client's address; over TCP that is always an IP
+    address, so such an entry (a host name, a network with host bits set)
+    silently trusts nobody. Until the next major version it is only warned
+    about, so that an update doesn't stop a container that started before;
+    `notes` gets what to warn about.
+    """
+    raw = _str("WEB_TRUSTED_PROXIES", "*")
+    if raw == "*":
+        return raw
+    for entry in (part.strip() for part in raw.split(",")):
+        if not entry:
+            continue  # a stray comma; uvicorn ignores it as well
+        try:
+            if "/" in entry:
+                ipaddress.ip_network(entry)
+            else:
+                ipaddress.ip_address(entry)
+        except ValueError:
+            notes.append(
+                f"WEB_TRUSTED_PROXIES entry {entry!r} trusts nobody: use an IP address or network, such as 172.17.0.1 or 10.0.0.0/8"
+            )
+    return raw
 
 
 def _openai_effort(base: str) -> str:
@@ -505,6 +565,9 @@ class Settings:
     paperless_fill: PaperlessFill = field(default_factory=PaperlessFill)
     # Things to warn about once logging is set up (loading the settings runs before).
     notes: tuple[str, ...] = field(default=(), repr=False)
+    # Addresses httpx can't send to, as (setting, text); their texts are in
+    # `notes` too. The settings page refuses to save one.
+    address_problems: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     @classmethod
     def from_env(cls, require_api_key: bool = True, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -520,7 +583,11 @@ class Settings:
         api_key = _env().get("MISTRAL_API_KEY", "").strip()
         anthropic_key = _env().get("ANTHROPIC_API_KEY", "").strip()
         openai_key = _env().get("OPENAI_API_KEY", "").strip()
-        openai_base = _str("OPENAI_API_BASE", OPENAI_DEFAULT_BASE).rstrip("/")
+        # Addresses httpx can't send to: (name, text), see _http_url.
+        address_problems: list[tuple[str, str]] = []
+        openai_base = _http_url(
+            "OPENAI_API_BASE", _str("OPENAI_API_BASE", OPENAI_DEFAULT_BASE).rstrip("/"), "http://ollama:11434/v1", address_problems
+        )
         # How each provider is set up: by its key; OpenAI also by another
         # OPENAI_API_BASE, a compatible server that may need no key (a local one).
         set_up = {
@@ -607,14 +674,15 @@ class Settings:
             )
             for name, split, default_source, naming in enabled
         ]
-        paperless_url = _env().get("PAPERLESS_URL", "").strip()
+        paperless_url = _http_url("PAPERLESS_URL", _env().get("PAPERLESS_URL", "").strip(), "http://paperless:8000", address_problems)
         paperless_token = _env().get("PAPERLESS_TOKEN", "").strip()
         if paperless_url and not paperless_token:
             raise ConfigError("PAPERLESS_URL is set but PAPERLESS_TOKEN is not")
         # The second input uploads with its own token, so its documents
         # belong to another Paperless user; by default on the same instance.
         second_token = _env().get("PAPERLESS_2_TOKEN", "").strip()
-        second_url = _str("PAPERLESS_2_URL", paperless_url)
+        second_url = _http_url("PAPERLESS_2_URL", _env().get("PAPERLESS_2_URL", "").strip(), "http://paperless:8000", address_problems)
+        second_url = second_url or paperless_url
         if _env().get("PAPERLESS_2_URL", "").strip() and not second_token:
             raise ConfigError("PAPERLESS_2_URL is set but PAPERLESS_2_TOKEN is not")
         if second_token and not second_url:
@@ -700,7 +768,9 @@ class Settings:
         llm_model = _str("MISTRAL_LLM_MODEL", "mistral-large-4-0")
         return cls(
             api_key=api_key,
-            api_base=_str("MISTRAL_API_BASE", "https://api.mistral.ai/v1").rstrip("/"),
+            api_base=_http_url(
+                "MISTRAL_API_BASE", _str("MISTRAL_API_BASE", "https://api.mistral.ai/v1").rstrip("/"), "https://api.mistral.ai/v1", address_problems
+            ),
             ocr_model=_str("MISTRAL_OCR_MODEL", "mistral-ocr-latest"),
             llm_model=llm_model,
             # Large 4 always reasons, and low is enough here; Large 3 and most
@@ -709,7 +779,7 @@ class Settings:
             request_timeout=_float("MISTRAL_TIMEOUT", 300.0, above=0),
             max_rps=_float("MISTRAL_MAX_RPS", 1.0, minimum=0),
             profiles=tuple(profiles),
-            work_dir=Path(_env()["WORK_DIR"]) if _env().get("WORK_DIR", "").strip() else default_work_dir(data),
+            work_dir=Path(_str("WORK_DIR", "")) if _str("WORK_DIR", "") else default_work_dir(data),
             poll_interval=_int("POLL_INTERVAL", 30, minimum=1),
             stable_seconds=_int("STABLE_SECONDS", 60, minimum=0),
             ocr_chunk_pages=_int("OCR_CHUNK_PAGES", 50, minimum=1),
@@ -732,7 +802,7 @@ class Settings:
             no_date_label=_str("NO_DATE_LABEL", "undated"),
             ocrmypdf_enabled=_bool("OCRMYPDF_ENABLED", True),
             ocrmypdf_languages=languages,
-            tessdata_url=_str("TESSDATA_URL", TESSDATA_DEFAULT_URL),
+            tessdata_url=_http_url("TESSDATA_URL", _str("TESSDATA_URL", TESSDATA_DEFAULT_URL), TESSDATA_DEFAULT_URL, address_problems),
             ocrmypdf_jobs=(
                 auto_jobs(memory_limit_bytes(), available_cpus())
                 if _str("OCRMYPDF_JOBS", "auto").lower() == "auto"
@@ -757,13 +827,18 @@ class Settings:
                 name.strip() for name in _env().get("PAPERLESS_SHARE_TAGS_READONLY", "").split(",") if name.strip()
             ),
             paperless_share_tags_minutes=share_minutes,
-            queue_webhook_url=_env().get("QUEUE_WEBHOOK_URL", "").strip(),
+            queue_webhook_url=_http_url(
+                "QUEUE_WEBHOOK_URL", _env().get("QUEUE_WEBHOOK_URL", "").strip(), "http://homeassistant:8123/api/webhook/<id>", address_problems
+            ),
             queue_webhook_check_seconds=_int("QUEUE_WEBHOOK_CHECK_SECONDS", 10, minimum=1),
             queue_webhook_heartbeat_seconds=_int("QUEUE_WEBHOOK_HEARTBEAT_SECONDS", 300, minimum=10),
             work_retention_days=_retention_days(notes),
             log_level=log_level,
             anthropic_api_key=anthropic_key,
-            anthropic_api_base=_str("ANTHROPIC_API_BASE", "https://api.anthropic.com/v1").rstrip("/"),
+            anthropic_api_base=_http_url(
+                "ANTHROPIC_API_BASE", _str("ANTHROPIC_API_BASE", "https://api.anthropic.com/v1").rstrip("/"), "https://api.anthropic.com/v1",
+                address_problems,
+            ),
             anthropic_ocr_model=_str("ANTHROPIC_OCR_MODEL", "claude-haiku-5-5"),
             anthropic_llm_model=_str("ANTHROPIC_LLM_MODEL", "claude-haiku-5-5"),
             anthropic_effort=effort,
@@ -789,9 +864,11 @@ class Settings:
             web_ui_enabled=_bool("WEB_UI_ENABLED", True),
             web_public_url=_public_url(),
             web_session_days=_int("WEB_SESSION_DAYS", 90, minimum=1, maximum=3650),
-            web_trusted_proxies=_str("WEB_TRUSTED_PROXIES", "*"),
+            web_trusted_proxies=_trusted_proxies(notes),
             paperless_fill=fill,
-            notes=tuple(notes),
+            # After every _http_url above: keyword arguments are evaluated in order.
+            address_problems=tuple(address_problems),
+            notes=(*notes, *(text for _, text in address_problems)),
         )
 
     @property
@@ -825,6 +902,11 @@ class Settings:
     def http_enabled(self) -> bool:
         """Whether the HTTP server runs: for the API, the web interface or both."""
         return self.api_enabled or self.web_ui_enabled
+
+    @property
+    def web_trusts_every_proxy(self) -> bool:
+        """Whether X-Forwarded-For/-Proto are believed from every client (WEB_TRUSTED_PROXIES=*, the default)."""
+        return self.web_trusted_proxies == "*"
 
     @property
     def passkey_rp_id(self) -> str:

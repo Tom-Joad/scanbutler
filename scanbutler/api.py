@@ -9,21 +9,25 @@ restart. The text layer comes from Tesseract, corrected by Mistral OCR,
 Claude or OpenAI (see hybrid.py), with the provider's direct API: a caller is waiting.
 """
 
+import functools
+import ipaddress
 import json
 import logging
 import os
 import re
 import secrets
 import shutil
+import socket
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__, images, keycheck, logging_setup, pdfops, priority
@@ -193,7 +197,7 @@ def _size(path: Path) -> int:
 
 
 def public(job: dict) -> dict:
-    """What the caller sees of a job: no owner, no callback URL."""
+    """What the caller sees of a job: no owner, no callback URL or its state."""
     view = {k: job.get(k) for k in ("id", "status", "filename", "created_at", "started_at", "finished_at", "pages", "error")}
     base = f"/api/v1/jobs/{job['id']}"
     view["links"] = {"self": base}
@@ -292,7 +296,49 @@ def process(job: dict, folder: Path, settings: Settings) -> int:
     return len(data["pages"])
 
 
-def notify(job: dict, post=httpx.post, sleep=time.sleep) -> None:
+class CallbackRefused(ValueError):
+    pass
+
+
+def check_callback(url: str, own_port: int | None = None, resolve=None) -> None:
+    """CallbackRefused unless `url` is an http(s) URL Scanbutler may post to.
+
+    Hosts in the LAN are the point (a program on the same NAS, by IP or by
+    Docker service name). Refused: link-local (the cloud metadata address),
+    unspecified and multicast addresses, and Scanbutler's own port on
+    loopback. Other loopback ports stay allowed: with host networking,
+    localhost is the host. A name that doesn't resolve yet passes; it is
+    checked again before each attempt to send. Blocks on DNS: call it in a thread.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:  # a bad port or a broken [IPv6] host
+        raise CallbackRefused("callback_url must be an http or https URL") from None
+    host = parts.hostname
+    if parts.scheme not in ("http", "https") or not host or any(c.isspace() for c in url):
+        raise CallbackRefused("callback_url must be an http or https URL")
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            found = (resolve or socket.getaddrinfo)(host, port, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            return
+        addresses = [ipaddress.ip_address(info[4][0].partition("%")[0]) for info in found]
+    for address in addresses:
+        if getattr(address, "ipv4_mapped", None):
+            address = address.ipv4_mapped
+        if (
+            address.is_link_local
+            or address.is_unspecified
+            or address.is_multicast
+            or (address.is_loopback and port == own_port)
+        ):
+            raise CallbackRefused(f"callback_url may not point to {address}")
+
+
+def notify(job: dict, post=httpx.post, sleep=time.sleep, own_port: int | None = None, resolve=None) -> None:
     """Tell the caller's callback URL that the job finished; never fails the job."""
     url = job.get("callback_url")
     if not url:
@@ -305,6 +351,14 @@ def notify(job: dict, post=httpx.post, sleep=time.sleep) -> None:
     }
     for attempt, delay in enumerate((*CALLBACK_DELAYS, None), start=1):
         try:
+            # Again here: the name may point elsewhere than at submission.
+            check_callback(url, own_port, resolve)
+        except CallbackRefused as exc:
+            log.warning("callback refused", extra={"job": job["id"], "reason": str(exc)})
+            return
+        try:
+            # httpx doesn't follow redirects unless told to, so a refused
+            # address can't be reached through one either.
             response = post(url, json=body, timeout=10)
             if response.status_code < 400:
                 log.info("callback sent", extra={"job": job["id"], "http": response.status_code})
@@ -318,15 +372,20 @@ def notify(job: dict, post=httpx.post, sleep=time.sleep) -> None:
         sleep(delay)
 
 
+_notify = notify  # the Worker's parameter of the same name hides it
+
+
 class Worker:
     """Runs queued jobs one after the other, and removes old ones."""
 
-    def __init__(self, jobs: Jobs, settings: Settings, stop: threading.Event, run=process, notify=notify) -> None:
+    def __init__(self, jobs: Jobs, settings: Settings, stop: threading.Event, run=process, notify=None, gates=None) -> None:
         self.jobs = jobs
         self.settings = settings
         self.stop = stop
+        # The watcher's PauseGates: a provider held at start fails jobs without being asked.
+        self.gates = gates
         self._run = run
-        self._notify = notify
+        self._notify = notify or functools.partial(_notify, own_port=settings.api_port)
 
     def recover(self) -> None:
         """A job that was running when the container stopped starts again."""
@@ -334,6 +393,28 @@ class Worker:
             if job["status"] == "running":
                 self.jobs.update(job["id"], status="queued", started_at=None)
                 log.info("api job requeued", extra={"job": job["id"]})
+
+    def resend(self) -> None:
+        """Callbacks a restart cut off (still owed in job.json) are sent now."""
+        for job in self.jobs.all():
+            if job.get("callback_owed") and job["status"] in ("done", "failed"):
+                log.info("api callback resent", extra={"job": job["id"]})
+                self._callback(job)
+
+    def _callback(self, job: dict) -> None:
+        # A slow or dead callback URL must not hold up the next job.
+        threading.Thread(target=self._send, args=(job,), name="api-callback", daemon=True).start()
+
+    def _send(self, job: dict) -> None:
+        try:
+            self._notify(job)
+        finally:
+            # Sent, or given up after its attempts: not owed any more. A
+            # restart in between kills this thread first, and it stays owed.
+            try:
+                self.jobs.update(job["id"], callback_owed=False)
+            except (KeyError, OSError):  # deleted by its program or the cleanup meanwhile
+                pass
 
     def clean(self, now: datetime | None = None) -> None:
         keep = timedelta(hours=self.settings.api_result_hours)
@@ -362,8 +443,12 @@ class Worker:
         if job is None:  # deleted by its program just now
             return True
         started = time.monotonic()
+        owed = bool(job.get("callback_url"))  # recorded with the result, so a restart still sends it
         log.info("api job started", extra={"job": job["id"], "owner": job["owner"], "kind": job["kind"]})
         try:
+            held = self.gates.get(self.settings.api_provider).held if self.gates else None
+            if held:
+                raise RuntimeError(held)
             with logging_setup.working_on(f"api/{job['id']}"), priority.marked(True):
                 pages = self._run(job, self.jobs.folder(job["id"]), self.settings)
         except Exception as exc:  # noqa: BLE001 - the job fails, the worker goes on
@@ -373,20 +458,23 @@ class Worker:
                 # running, and recover() queues it again after the restart.
                 log.info("api job interrupted", extra={"job": job["id"], "reason": "service stopping"})
                 return True
-            job = self.jobs.update(job["id"], status="failed", finished_at=_now(), error=str(exc)[:1000])
+            job = self.jobs.update(
+                job["id"], status="failed", finished_at=_now(), error=str(exc)[:1000], callback_owed=owed
+            )
             log.exception("api job failed", extra={"job": job["id"]})
         else:
-            job = self.jobs.update(job["id"], status="done", finished_at=_now(), pages=pages)
+            job = self.jobs.update(job["id"], status="done", finished_at=_now(), pages=pages, callback_owed=owed)
             log.info(
                 "api job done",
                 extra={"job": job["id"], "pages": pages, "seconds": round(time.monotonic() - started, 1)},
             )
-        # A slow or dead callback URL must not hold up the next job.
-        threading.Thread(target=self._notify, args=(job,), name="api-callback", daemon=True).start()
+        if owed:
+            self._callback(job)
         return True
 
     def run(self) -> None:
         self.recover()
+        self.resend()
         next_clean = 0.0
         while not self.stop.is_set():
             if time.monotonic() >= next_clean:
@@ -410,8 +498,20 @@ def create_app(
     """The server's app: the API with `jobs` and `tokens`, the web interface with `web`."""
     app = FastAPI(title="Scanbutler", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
+    # Logged once: WEB_TRUSTED_PROXIES=* fits most reverse proxies, but lets a
+    # client that reaches the port directly pick its own address.
+    hinted = not settings.web_trusts_every_proxy
+
     @app.middleware("http")
     async def headers(request: Request, call_next):
+        nonlocal hinted
+        if not hinted and "x-forwarded-for" in request.headers:
+            hinted = True
+            # Never the header's value or the client's address.
+            log.info(
+                "forwarded headers are believed from every address",
+                extra={"hint": "set WEB_TRUSTED_PROXIES to the reverse proxy's address if the port is also reachable directly"},
+            )
         response = await call_next(request)
         for key, value in SECURITY_HEADERS.items():
             response.headers.setdefault(key, value)
@@ -464,8 +564,11 @@ def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore
         # The file is the raw body, read only after the token was checked
         # (the dependency above), and cut off at the limit while streaming.
         callback_url = callback_url.strip()
-        if callback_url and not re.match(r"^https?://[^\s/]+\S*$", callback_url):
-            raise HTTPException(422, "callback_url must be an http or https URL")
+        if callback_url:
+            try:
+                await run_in_threadpool(check_callback, callback_url, settings.api_port)
+            except CallbackRefused as exc:
+                raise HTTPException(422, str(exc)) from None
         declared = request.headers.get("content-length")
         if declared is not None:
             if not declared.isdigit():
@@ -525,16 +628,38 @@ def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore
             raise HTTPException(409, f"the job is {job['status']}")
         return job
 
+    def send_file(path: Path, media_type: str, filename: str | None = None) -> StreamingResponse:
+        # Opened here, not when the body goes out (as FileResponse does): a job
+        # deleted by the cleanup or its program meanwhile is a 404, not a 500,
+        # and one deleted while sending still arrives whole.
+        try:
+            handle = path.open("rb")
+        except FileNotFoundError:
+            raise HTTPException(404, "no such job") from None
+
+        def chunks():
+            with handle:
+                while chunk := handle.read(64 * 1024):
+                    yield chunk
+
+        headers = {"Content-Length": str(os.fstat(handle.fileno()).st_size)}
+        if filename is not None:
+            quoted = quote(filename)  # as FileResponse names it
+            headers["Content-Disposition"] = (
+                f"attachment; filename*=utf-8''{quoted}" if quoted != filename else f'attachment; filename="{filename}"'
+            )
+        return StreamingResponse(chunks(), media_type=media_type, headers=headers)
+
     @app.get("/api/v1/jobs/{job_id}/result.pdf")
     def result_pdf(job_id: str, name: Caller):
         job = result(job_id, name)
         stem = Path(job["filename"]).stem or "result"
-        return FileResponse(jobs.folder(job_id) / "result.pdf", media_type="application/pdf", filename=f"{stem}.pdf")
+        return send_file(jobs.folder(job_id) / "result.pdf", "application/pdf", f"{stem}.pdf")
 
     @app.get("/api/v1/jobs/{job_id}/result.json")
     def result_json(job_id: str, name: Caller):
         result(job_id, name)
-        return FileResponse(jobs.folder(job_id) / "result.json", media_type="application/json")
+        return send_file(jobs.folder(job_id) / "result.json", "application/json")
 
     @app.delete("/api/v1/jobs/{job_id}", status_code=204)
     def delete(job_id: str, name: Caller):
@@ -569,7 +694,7 @@ def serve(settings: Settings, stop: threading.Event, reporter=None) -> list[thre
                 log.warning("api has no token yet; create one with: scanbutler token add NAME")
         except TokensUnreadable:
             pass  # logged by the store; every request answers 503 until the file is fixed
-        worker = threading.Thread(target=Worker(jobs, settings, stop).run, name="api-jobs", daemon=True)
+        worker = threading.Thread(target=Worker(jobs, settings, stop, gates=reporter.gate if reporter else None).run, name="api-jobs", daemon=True)
         worker.start()
         threads.append(worker)
     if settings.web_ui_enabled:

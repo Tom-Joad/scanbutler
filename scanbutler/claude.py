@@ -307,7 +307,7 @@ class ClaudeClient(ApiClient):
         # A batch's requests run spread over minutes or hours: the 5-minute
         # cache would be gone between them.
         body = {"requests": [{"custom_id": cid, "params": _hour_cache(params)} for cid, params in lines]}
-        batch = self._post("/messages/batches", body, repeatable=False)
+        batch = self._post("/messages/batches", body, repeatable=False, require="id")
         log.info("batch submitted", extra={"provider": self.provider, "job": batch["id"], "requests": len(lines)})
         return {"job": batch["id"], "input_file": batch["id"]}
 
@@ -317,9 +317,12 @@ class ClaudeClient(ApiClient):
         last_logged = None
         cancelled = False
         while True:
-            batch = self._request("GET", f"/messages/batches/{job_id}").json()
+            path = f"/messages/batches/{job_id}"
+            # The id names the results to fetch.
+            batch = self._object(self._request("GET", path).text, path, require="id")
             status = batch.get("processing_status")
-            counts = batch.get("request_counts") or {}
+            counts = batch.get("request_counts")
+            counts = counts if isinstance(counts, dict) else {}
             if status == "ended":
                 log.info(
                     "batch finished",
@@ -352,13 +355,19 @@ class ClaudeClient(ApiClient):
         results: dict[str, dict[str, Any]] = {}
         if not job.get("results_url"):
             return results
-        content = self._request("GET", f"/messages/batches/{job['id']}/results").content.decode("utf-8")
+        path = f"/messages/batches/{job['id']}/results"
+        content = self._request("GET", path).content.decode("utf-8", "replace")
         for line in content.splitlines():
             if not line.strip():
                 continue
-            record = json.loads(line)
-            result = record.get("result") or {}
-            if result.get("type") == "succeeded" and isinstance(result.get("message"), dict):
+            record = self._object(line, path)
+            result = record.get("result")
+            if (
+                isinstance(record.get("custom_id"), str)
+                and isinstance(result, dict)
+                and result.get("type") == "succeeded"
+                and isinstance(result.get("message"), dict)
+            ):
                 results[record["custom_id"]] = result["message"]
         # Counted under the name the request used (the OCR model unless
         # given): the answer may name the dated model instead.
@@ -371,10 +380,19 @@ class ClaudeClient(ApiClient):
         Without this they stay there for 29 days.
         """
         for batch_id in dict.fromkeys(filter(None, file_ids)):
-            try:
-                self._request("DELETE", f"/messages/batches/{batch_id}")
-            except ApiError as exc:
-                log.warning("could not delete batch at Anthropic", extra={"job": batch_id, "error": str(exc)[:200]})
+            self.delete_batch(batch_id)
+
+    def delete_batch(self, batch_id: str) -> bool:
+        """Delete one batch at Anthropic; True once it is gone (deleted now, or no longer there)."""
+        try:
+            self._request("DELETE", f"/messages/batches/{batch_id}")
+        except ApiError as exc:
+            if exc.status == 404:
+                return True
+            # Refused while the batch is still running or cancelling.
+            log.warning("could not delete batch at Anthropic", extra={"job": batch_id, "error": str(exc)[:200]})
+            return False
+        return True
 
     # --- Chat ------------------------------------------------------------------
 

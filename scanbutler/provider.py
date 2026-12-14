@@ -9,6 +9,7 @@ here once, per client.
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
 import random
 import threading
@@ -29,6 +30,14 @@ _RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 # that this file is bad. A 500 can be the answer to one unreadable document,
 # so it keeps failing the file (as do 409 and 425).
 _OUTAGE_STATUS = {408, 429, 502, 503, 504, 529}
+# The only answers taken to mean the request was turned away before any work:
+# the rate limit and Anthropic's overload (the providers' documentation names
+# both as "try again later", but doesn't promise it in so many words). Uploads
+# and job creation are repeated only after these. A 500, 502 or 504 can come from a gateway after
+# the server created the batch, and a repeat would create (and bill) a second
+# one. 503 is left out too: proxies such as Envoy answer 503 when the
+# upstream connection dropped before the reply, after it may have acted.
+_NOT_PROCESSED_STATUS = {429, 529}
 
 # A longer Retry-After than this is not waited out inside one request.
 _MAX_RETRY_AFTER = 120.0
@@ -198,7 +207,9 @@ class ApiClient:
 
     def _request(self, method: str, path: str, *, repeatable: bool = True, **kwargs: Any) -> httpx.Response:
         """Send with retries. `repeatable=False` (uploads, job creation) is not
-        repeated after a transport error that may have reached the server."""
+        repeated after a transport error or an HTTP status that may have
+        followed the server acting on it."""
+        retry_status = _RETRY_STATUS if repeatable else _NOT_PROCESSED_STATUS
         for attempt in range(1, self.max_attempts + 1):
             self._wait_for_cooldown()
             try:
@@ -215,7 +226,7 @@ class ApiClient:
             if self.is_limit_response(response):
                 raise self._error(ApiLimitError, f"{path}: HTTP {response.status_code}: {response.text[:300]}")
 
-            if response.status_code in _RETRY_STATUS and attempt < self.max_attempts:
+            if response.status_code in retry_status and attempt < self.max_attempts:
                 self._back_off(attempt, response.headers.get("retry-after"), path, response.status_code)
                 continue
 
@@ -229,8 +240,24 @@ class ApiClient:
 
         raise self._error(ApiUnavailable, f"{path}: giving up after {self.max_attempts} attempts")
 
-    def _post(self, path: str, body: dict[str, Any], *, repeatable: bool = True) -> dict[str, Any]:
-        result = self._request("POST", path, repeatable=repeatable, json=body).json()
+    def _object(self, text: str, path: str, require: str | None = None) -> dict[str, Any]:
+        """A successful answer's JSON object, with the string field `require` if given.
+
+        Anything else (an HTML page from a proxy or captive portal in front of
+        the server, a cut-off body) says nothing about the file: unavailable,
+        so it waits. The body is not quoted, as it may hold document text.
+        """
+        try:
+            body = json.loads(text)
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or (require and not isinstance(body.get(require), str)):
+            kind = "JSON object" if require is None else f"JSON object with {require!r}"
+            raise self._error(ApiUnavailable, f"{path}: answer is not a {kind}")
+        return body
+
+    def _post(self, path: str, body: dict[str, Any], *, repeatable: bool = True, require: str | None = None) -> dict[str, Any]:
+        result = self._object(self._request("POST", path, repeatable=repeatable, json=body).text, path, require)
         # Counted under the model asked for: the name the user set and prices.
         self.count([result], body.get("model"))
         return result

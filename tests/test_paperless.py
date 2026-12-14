@@ -8,9 +8,10 @@ import httpx
 import pytest
 
 from scanbutler.config import ConfigError, Settings
-from scanbutler.paperless import PaperlessClient, PaperlessError, PaperlessUnavailable
+from scanbutler.paperless import PaperlessClient, PaperlessError, PaperlessUnavailable, TaskUnknown
+from scanbutler import pdfops
 from scanbutler.pdfops import page_count
-from scanbutler.pipeline import UPLOAD
+from scanbutler.pipeline import LEDGER, UPLOAD
 from scanbutler.watcher import InboxWatcher
 
 from .conftest import FakeBackend, make_pdf, make_scan
@@ -25,6 +26,7 @@ class FakePaperless:
         self.page_counts: list[int] = []
         self.bodies: list[bytes] = []
         self.finished = True
+        self.forgotten: set[str] = set()  # task ids a restored Paperless no longer lists
 
     def upload(self, pdf, filename, tags):
         if self.unavailable:
@@ -40,6 +42,8 @@ class FakePaperless:
         self.contents.append((document_id, content))
 
     def wait(self, task_id, poll_seconds, max_wait_seconds):
+        if task_id in self.forgotten:
+            raise TaskUnknown(f"Paperless does not know task {task_id}")
         if not self.finished:
             return None
         return {"task_id": task_id, "status": self.outcome, "result": self.result, "related_document": "42"}
@@ -138,6 +142,84 @@ def test_restart_while_paperless_consumes_does_not_upload_twice(paperless_settin
     assert (profile.archive / "a.pdf").exists()
 
 
+def upload_left_waiting(settings, client, name="a.pdf", make=None):
+    """A file uploaded once whose task Paperless hadn't finished: its task file stays."""
+    client.finished = False
+    watcher, profile, _ = watcher_for(settings, client)
+    (make or (lambda path: make_pdf(path, 1)))(profile.inbox / name)
+    watcher.poll_once()
+    assert len(client.uploads) == 1 and (profile.inbox / name).exists()
+    watcher._retry_after = 0  # skip the back-off
+    return watcher, profile
+
+
+def test_task_paperless_forgot_is_uploaded_again(paperless_settings, caplog):
+    # E.g. Paperless's database was restored from a backup older than the upload.
+    client = FakePaperless()
+    watcher, profile = upload_left_waiting(paperless_settings, client)
+    client.forgotten, client.finished = {"task-1"}, True
+    caplog.set_level("INFO", logger="scanbutler.pipeline")
+
+    watcher.poll_once()
+
+    assert len(client.uploads) == 2
+    assert client.bodies[0] == client.bodies[1]  # the same bytes, for Paperless's duplicate check
+    assert (profile.archive / "a.pdf").exists()
+    assert not list(paperless_settings.work_dir.rglob(UPLOAD))
+    record = next(r for r in caplog.records if r.getMessage() == "paperless task unknown, uploading again")
+    assert record.task == "task-1"
+
+
+def test_trimmed_upload_of_a_forgotten_task_is_sent_unchanged(paperless_settings, monkeypatch):
+    settings = replace(paperless_settings, blank_max_ink=0.002)
+    client = FakePaperless()
+    trims = []
+    monkeypatch.setattr(pdfops, "drop_pages", lambda *args, real=pdfops.drop_pages: trims.append(1) or real(*args))
+    watcher, profile = upload_left_waiting(
+        settings, client, "duplex.pdf", lambda path: make_scan(path, True, False, True)
+    )
+    client.forgotten, client.finished = {"task-1"}, True
+
+    watcher.poll_once()
+
+    assert client.page_counts == [2, 2]
+    # Trimmed anew, a real scan's file would get a new PDF id and slip past the duplicate check.
+    assert len(trims) == 1 and client.bodies[0] == client.bodies[1]
+    assert (profile.archive / "duplex.pdf").exists()
+
+
+def test_forgotten_task_whose_document_exists_is_archived_as_recovered(paperless_settings, caplog):
+    # The first upload was consumed, then Paperless lost the task record.
+    client = FakePaperless()
+    watcher, profile = upload_left_waiting(paperless_settings, client)
+    client.forgotten, client.finished = {"task-1"}, True
+    client.outcome, client.result = "FAILURE", "Not consuming a.pdf: It is a duplicate of Letter (#42)."
+    caplog.set_level("INFO", logger="scanbutler.watcher")
+
+    watcher.poll_once()
+
+    assert (profile.archive / "a.pdf").exists()
+    assert not profile.duplicates.exists() and not list(profile.failed.rglob("*.error.txt"))
+    assert any(r.getMessage() == "upload found from before a restart, archived" for r in caplog.records)
+    ledger = json.loads((paperless_settings.work_dir / profile.name / LEDGER).read_text(encoding="utf-8"))
+    assert [entry["document"] for entry in ledger.values()] == [42]
+    assert not list(paperless_settings.work_dir.rglob(UPLOAD))
+
+
+@pytest.mark.parametrize("stored", ["", "{not json", "{}", '{"task_id": null}', "[1]"])
+def test_unreadable_task_file_means_upload_again(paperless_settings, stored):
+    client = FakePaperless()
+    watcher, profile = upload_left_waiting(paperless_settings, client)
+    next(paperless_settings.work_dir.rglob(UPLOAD)).write_text(stored, encoding="utf-8")
+    client.finished = True
+
+    watcher.poll_once()
+
+    assert len(client.uploads) == 2
+    assert (profile.archive / "a.pdf").exists()
+    assert not profile.failed.exists() or not any(profile.failed.iterdir())
+
+
 def test_paperless_profile_config(monkeypatch, settings):
     assert "paperless" not in [p.name for p in settings.profiles]  # off without a URL
 
@@ -190,6 +272,40 @@ def test_client_uploads_with_tags_and_reads_the_task(tmp_path):
     assert b'name="tags"\r\n\r\n3' in seen["body"] and b'name="tags"\r\n\r\n7' in seen["body"]
     assert b'filename="Scan 01.pdf"' in seen["body"]
     assert task["status"] == "SUCCESS" and task["related_document"] == "42"
+
+
+def tasks_answering(*answers):
+    """A Paperless whose task list gives these answers in turn, then the last one forever."""
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, json=answers[min(len(calls), len(answers)) - 1])
+
+    return client_with(handler), calls
+
+
+def test_wait_tells_an_unknown_task_from_a_running_one(monkeypatch):
+    running = [{"task_id": "t", "status": "STARTED"}]
+    client, _ = tasks_answering(running)
+    assert client.wait("t", poll_seconds=0, max_wait_seconds=0.05) is None
+
+    client, calls = tasks_answering([])
+    monkeypatch.setattr(PaperlessClient, "UNKNOWN_TASK_SECONDS", 0.05)
+    with pytest.raises(TaskUnknown, match="does not know task t"):
+        client.wait("t", poll_seconds=0, max_wait_seconds=60)  # well before the deadline
+    assert len(calls) > 1  # not on the first answer: a fresh upload may be missing for a moment
+
+
+def test_wait_accepts_a_task_that_shows_up_late():
+    client, _ = tasks_answering([], [], {"results": [{"task_id": "t", "status": "SUCCESS", "related_document": "7"}]})
+    assert client.wait("t", poll_seconds=0, max_wait_seconds=60)["status"] == "SUCCESS"
+
+
+def test_wait_reports_a_task_still_unknown_at_the_deadline():
+    client, _ = tasks_answering([])
+    with pytest.raises(TaskUnknown):
+        client.wait("t", poll_seconds=0, max_wait_seconds=0.05)
 
 
 @pytest.mark.parametrize(
@@ -506,3 +622,17 @@ def test_crash_between_ledger_and_archive_archives_instead_of_duplicate(paperles
     make_pdf(profile.inbox / "a.pdf", 1)
     watcher.poll_once()
     assert (profile.duplicates / "a.pdf").exists()
+
+
+def test_interrupted_copy_leaves_no_searchable_pdf(paperless_settings, monkeypatch):
+    from .test_pipeline import broken_copy
+
+    client = FakePaperless()
+    watcher, profile, _ = watcher_for(paperless_settings, client)
+    make_pdf(profile.inbox / "a.pdf", 1)
+    monkeypatch.setattr("scanbutler.pipeline.shutil.copyfile", broken_copy)
+
+    watcher.poll_once()
+
+    assert not client.uploads
+    assert not list(paperless_settings.work_dir.rglob("searchable.pdf*"))

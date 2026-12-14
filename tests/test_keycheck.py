@@ -321,9 +321,115 @@ def test_models_in_use_follow_the_settings(monkeypatch, tmp_path):
 
 def test_a_rejected_key_stops_run_after_the_starting_line(monkeypatch, tmp_path, caplog):
     claude_settings(monkeypatch, tmp_path)
-    monkeypatch.setattr(cli.keycheck, "check", lambda settings, clients: False)
+    monkeypatch.setattr(cli.keycheck, "at_start", lambda settings, clients: None)
     monkeypatch.setattr(cli, "run_all", lambda *a: pytest.fail("the watcher must not start"))
     monkeypatch.setattr(cli.logging_setup, "configure", lambda *a: None)
     caplog.set_level(logging.INFO, logger="scanbutler")
     assert cli.main(["run"]) == 2
     assert [r.getMessage() for r in caplog.records if r.name == "scanbutler"] == ["starting"]
+
+
+# --- a refused key or model that the settings page can fix --------------------------
+
+
+def start(monkeypatch, tmp_path, handler, stored: dict, **env) -> tuple[int | None, dict]:
+    """main(["run"]) with the real check against `handler`; (exit code, what run_all was handed)."""
+    import json
+
+    from scanbutler import settings_file
+
+    # What an earlier test's apply() filled in is not this container's.
+    monkeypatch.setattr(settings_file, "_filled", {})
+    for field in settings_file.FIELDS:
+        monkeypatch.setenv(field.name, "")  # settings.json may fill them in; monkeypatch puts them back
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.delenv("WEB_UI_ENABLED", raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / "work").mkdir(exist_ok=True)
+    (tmp_path / "work" / "settings.json").write_text(json.dumps({"version": 1, "settings": stored}))
+    real = keycheck.clients
+    monkeypatch.setattr(cli, "keycheck", keycheck)
+    monkeypatch.setattr(keycheck, "clients", lambda settings: clients_of(real, settings, handler))
+    monkeypatch.setattr(cli.logging_setup, "configure", lambda *a: None)
+    monkeypatch.setattr(cli, "prepare_languages", lambda settings: settings)
+    handed = {}
+    monkeypatch.setattr(cli, "run_all", lambda settings, backend, held=None: handed.update(held=held))
+    return cli.main(["run"]), handed
+
+
+def clients_of(real, settings, handler):
+    built = real(settings)
+    for client in built.values():
+        http = client._http
+        client._http = httpx.Client(base_url=http.base_url, headers=http.headers, transport=httpx.MockTransport(handler))
+        http.close()
+    return built
+
+
+def refuse_key(request):
+    return httpx.Response(401, json={"error": {"type": "authentication_error"}})
+
+
+def unknown_model(request):
+    return httpx.Response(404, json={"type": "error", "error": {"type": "not_found_error", "message": "model: claude-gone"}})
+
+
+def test_a_refused_key_from_the_settings_page_holds_the_provider(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="scanbutler")
+    code, handed = start(monkeypatch, tmp_path, refuse_key, {"ANTHROPIC_API_KEY": KEY})
+    # The service starts, so the page that can fix the key comes up.
+    assert code == 0
+    assert handed["held"] == {"claude": "claude: the API key was refused (HTTP 401) at start; set a new key under Settings"}
+    assert KEY not in caplog.text
+
+
+def test_a_refused_key_from_the_container_still_stops(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="scanbutler")
+    code, handed = start(monkeypatch, tmp_path, refuse_key, {}, ANTHROPIC_API_KEY=KEY)
+    assert code == 2 and handed == {}
+    assert [e[1] for e in events(caplog) if e[0] == "ERROR"] == ["api_key_invalid"]
+
+
+def test_a_refused_key_stops_without_the_web_interface(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="scanbutler")
+    code, handed = start(monkeypatch, tmp_path, refuse_key, {"ANTHROPIC_API_KEY": KEY}, WEB_UI_ENABLED="false")
+    assert code == 2 and handed == {}
+    assert [e[1] for e in events(caplog) if e[0] == "ERROR"] == ["api_key_invalid"]
+
+
+def test_an_unknown_model_from_the_settings_page_holds_the_provider(monkeypatch, tmp_path):
+    # The key is the container's, the model the page's: the page can fix it.
+    code, handed = start(monkeypatch, tmp_path, unknown_model, {"ANTHROPIC_OCR_MODEL": "claude-gone", "ANTHROPIC_LLM_MODEL": "claude-gone"}, ANTHROPIC_API_KEY=KEY)
+    assert code == 0
+    assert handed["held"] == {"claude": "claude: the model claude-gone doesn't exist (checked at start); choose another model under Settings"}
+
+
+def test_an_unknown_model_from_the_container_still_stops(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="scanbutler")
+    # One role's model on the page, the other's in the container: the page alone can't fix it.
+    code, _ = start(monkeypatch, tmp_path, unknown_model, {"ANTHROPIC_OCR_MODEL": "claude-gone"}, ANTHROPIC_API_KEY=KEY, ANTHROPIC_LLM_MODEL="claude-gone")
+    assert code == 2
+    assert [e[1] for e in events(caplog) if e[0] == "ERROR"] == ["model_unknown"]
+
+
+def test_one_refusal_the_page_cant_fix_stops_them_all(monkeypatch, tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="scanbutler")
+    code, handed = start(
+        monkeypatch, tmp_path, refuse_key, {"ANTHROPIC_API_KEY": KEY}, MISTRAL_API_KEY=KEY, STACKS_TEXT_SOURCE="mistral", LLM_PROVIDER="claude"
+    )
+    assert code == 2 and handed == {}
+    assert sorted(e[2]["provider"] for e in events(caplog) if e[1] == "api_key_invalid") == ["claude", "mistral"]
+
+
+def test_after_a_restart_with_a_good_key_nothing_is_held(monkeypatch, tmp_path):
+    code, handed = start(monkeypatch, tmp_path, lambda request: httpx.Response(200, json={"id": "claude-haiku-5-5"}), {"ANTHROPIC_API_KEY": KEY})
+    assert code == 0 and handed["held"] == {}
+
+
+def test_verify_still_hands_the_page_the_texts(monkeypatch, tmp_path):
+    settings = claude_settings(monkeypatch, tmp_path)
+    real = keycheck.clients
+    monkeypatch.setattr(keycheck, "clients", lambda settings: clients_of(real, settings, refuse_key))
+    assert keycheck.verify(settings) == ["claude: the API key was refused (HTTP 401)"]

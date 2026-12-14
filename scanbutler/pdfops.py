@@ -290,7 +290,8 @@ def downsample_images(src: Path, dst: Path, dpi: int, timeout: float | None = No
         str(src),
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # In its own group, like ocrmypdf: a restart of the service ends it too.
+        result = run_group(cmd, timeout)
     except subprocess.TimeoutExpired:
         dst.unlink(missing_ok=True)
         raise RuntimeError(f"Ghostscript did not finish downsampling images within {timeout:.0f} s") from None
@@ -572,7 +573,7 @@ _GROUPS_LOCK = threading.Lock()
 _ending = threading.Event()  # set by kill_groups(): nothing new starts
 
 
-def run_group(cmd: list[str], timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+def run_group(cmd: list[str], timeout: float | None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Run `cmd` in its own process group; on a timeout, kill the whole group.
 
     subprocess.run(timeout=...) kills only the process it started. ocrmypdf's
@@ -584,7 +585,9 @@ def run_group(cmd: list[str], timeout: float, env: dict[str, str] | None = None)
         if _ending.is_set():
             raise RuntimeError("the service is stopping")
         process = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True
+            # errors="replace": a warning may quote bytes from the PDF (a font
+            # or file name in Latin-1), which must not fail a file that OCR'd fine.
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=env, start_new_session=True
         )
         _GROUPS.add(process.pid)
     with process:

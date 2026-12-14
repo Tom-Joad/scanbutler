@@ -230,3 +230,23 @@ def test_a_title_of_many_multibyte_characters_still_writes_a_file(settings, tmp_
     assert len(written.name.encode("utf-8")) <= 255
     # A plan written by an older version with the same title is reused and now works as well.
     rebuild(work, settings, None)
+
+
+def broken_copy(src, dst, **_):
+    """A copy that dies halfway, like on a full disk."""
+    with open(src, "rb") as source, open(dst, "wb") as target:
+        target.write(source.read(100))
+    raise OSError(28, "No space left on device")
+
+
+def test_interrupted_copy_leaves_no_searchable_pdf(settings, tmp_path, monkeypatch):
+    # With OCRMYPDF_ENABLED=false the scan is copied; a truncated copy would be reused by every retry.
+    stacks = settings.profile("stacks")
+    src = tmp_path / "stack.pdf"
+    make_pdf(src, 2)
+    monkeypatch.setattr("scanbutler.pipeline.shutil.copyfile", broken_copy)
+
+    with pytest.raises(OSError, match="No space"):
+        process_stack(src, PurePosixPath(""), settings, FakeBackend(["LETTER A", ""]), stacks)
+
+    assert not list(settings.work_dir.rglob("searchable.pdf*"))

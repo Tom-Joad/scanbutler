@@ -408,15 +408,19 @@ def _main(argv: list[str] | None) -> int:
     )
     # A rejected key or an unknown model would fail every file alike: stop
     # (exit code 2, like a wrong setting; the service's finish script then
-    # stops the container) instead of moving file after file aside.
+    # stops the container) instead of moving file after file aside. Set on
+    # the settings page, though, it can only be fixed there: the service
+    # starts and holds that provider (keycheck.held).
+    held: dict[str, str] = {}
     if command == "run":
         clients = keycheck.clients(settings)
         try:
-            ok = keycheck.check(settings, clients)
+            verdict = keycheck.at_start(settings, clients)
         finally:
             clients.close()
-        if not ok:
+        if verdict is None:
             return 2
+        held = verdict
     prepare_tmpdir(settings.work_dir)
     if command == "fill":
         return _fill(args, settings)
@@ -442,7 +446,7 @@ def _main(argv: list[str] | None) -> int:
             with logging_setup.working_on((PurePosixPath(args.folder) / args.pdf.name).as_posix()):
                 _process_one(args, settings, client)
         else:
-            run_all(settings, client)
+            run_all(settings, client, held=held)
             # An OCR run still going would outlive the service and, after a
             # restart inside the container, run next to the new one on the same file.
             pdfops.kill_groups()

@@ -16,6 +16,7 @@ import signal
 import threading
 import time
 import traceback
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
@@ -187,6 +188,7 @@ class InboxWatcher:
                     process_stack(path, folder, self.settings, self.backend, self.profile)
         except AlreadyInProgress:
             # Next round it is either a known duplicate or, if the other upload failed, uploaded.
+            self._skip_probe()  # no provider was asked
             log.info("identical file in progress, trying later", extra={"source": (folder / path.name).as_posix()})
             return
         except UploadRecovered as exc:
@@ -214,6 +216,7 @@ class InboxWatcher:
             )
         except PaperlessUnavailable as exc:
             # Not this file's fault: keep it in the inbox and try again later.
+            self._skip_probe()
             self._retry_after = time.monotonic() + PAPERLESS_RETRY_SECONDS
             log.warning(
                 "paperless unavailable, retrying later",
@@ -248,6 +251,7 @@ class InboxWatcher:
                 return
             if self._signature(path) != before:
                 # Still being written when it was picked up: not a broken file.
+                self._skip_probe()
                 log.warning(
                     "file changed while processing, trying again later",
                     extra={"profile": self.profile.name, "source": (folder / path.name).as_posix(), "error": str(exc)[:300]},
@@ -364,8 +368,12 @@ class InboxWatcher:
             self.stop.wait(self.settings.poll_interval)
 
 
-def run_all(settings: Settings, backend) -> None:
-    """Watch every enabled profile until SIGTERM/SIGINT."""
+def run_all(settings: Settings, backend, held: Mapping[str, str] | None = None) -> None:
+    """Watch every enabled profile until SIGTERM/SIGINT.
+
+    `held`: providers whose key or model was refused at start, with the reason
+    (keycheck.held); their files wait until the settings page fixes it.
+    """
     settings.work_dir.mkdir(parents=True, exist_ok=True)
     stop = threading.Event()
 
@@ -377,6 +385,8 @@ def run_all(settings: Settings, backend) -> None:
     signal.signal(signal.SIGINT, request_stop)
 
     gate = PauseGates.per_provider(settings.pause_retry_minutes * 60)
+    for provider, reason in (held or {}).items():
+        gate.get(provider).hold(reason)
     # Counts the files being worked on, for the webhook and the web interface.
     reporter = QueueReporter(
         settings.queue_webhook_url,
@@ -421,10 +431,21 @@ def run_all(settings: Settings, backend) -> None:
 
         services = serve(settings, stop, reporter)
 
+    # Old work folders go at start and then every few hours, in a thread of
+    # their own: a cleanup on a slow disk must not hold up the heartbeat.
+    # Not watched: a cleanup that ends stops nothing.
+    def clean_periodically() -> None:
+        while not stop.is_set():
+            try:
+                retention.clean(settings)
+            except Exception:  # noqa: BLE001 - cleanup must never stop the watcher
+                log.exception("work folder cleanup failed")
+            stop.wait(retention.CHECK_SECONDS)
+
+    threading.Thread(target=clean_periodically, name="cleanup", daemon=True).start()
+
     # The main thread keeps the healthcheck heartbeat going; a single stack
-    # can take an hour, which must not count as hung. It also clears out old
-    # work folders, at start and then every few hours.
-    next_cleanup = 0.0
+    # can take an hour, which must not count as hung.
     watched = [*workers, *helpers, *services]
 
     def ended() -> list[str]:
@@ -435,12 +456,6 @@ def run_all(settings: Settings, backend) -> None:
 
     while not stop.is_set() and not ended():
         HEARTBEAT.touch()
-        if time.monotonic() >= next_cleanup:
-            next_cleanup = time.monotonic() + retention.CHECK_SECONDS
-            try:
-                retention.clean(settings)
-            except Exception:  # noqa: BLE001 - cleanup must never stop the watcher
-                log.exception("work folder cleanup failed")
         stop.wait(HEARTBEAT_SECONDS)
     if not stop.is_set():
         log.error("stopped: an input or the API is no longer running", extra={"threads": ended()})

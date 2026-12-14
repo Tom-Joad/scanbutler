@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import io
+import logging
+import shutil
+import socket
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -13,10 +16,27 @@ from scanbutler.config import Settings
 from scanbutler.tokens import TokenError, TokenStore
 
 PDF = b"%PDF-1.7\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+# What the tests' callback hosts resolve to; anything else doesn't resolve.
+NAMES = {
+    "recipe-app.lan": ["192.168.1.20"],
+    "localhost": ["127.0.0.1", "::1"],
+    "metadata.lan": ["169.254.169.254"],
+    "both.lan": ["192.168.1.21", "169.254.169.254"],
+}
+
+
+def fake_dns(host, port, family=0, type=0, *args, **kwargs):
+    if host not in NAMES:
+        raise socket.gaierror(socket.EAI_NONAME, "not known")
+    return [
+        (socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))
+        for address in NAMES[host]
+    ]
 
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(socket, "getaddrinfo", fake_dns)
     monkeypatch.setenv("WORK_DIR", str(tmp_path / "work"))
     monkeypatch.setenv("MISTRAL_API_KEY", "test")
     monkeypatch.setenv("API_ENABLED", "true")
@@ -210,8 +230,8 @@ def test_callback_body_and_retries():
         calls.append(json)
         return Answer(next(codes))
 
-    job = {"id": "a" * 32, "status": "done", "error": None, "callback_url": "https://x.lan/h"}
-    api.notify(job, post=post, sleep=lambda s: None)
+    job = {"id": "a" * 32, "status": "done", "error": None, "callback_url": "https://recipe-app.lan/h"}
+    api.notify(job, post=post, sleep=lambda s: None, resolve=fake_dns)
     assert len(calls) == 3
     assert calls[0]["status"] == "ok" and calls[0]["links"]["pdf"].endswith("/result.pdf")
 
@@ -319,3 +339,213 @@ def test_result_hours_has_a_floor(monkeypatch, tmp_path):
     monkeypatch.setenv("API_RESULT_HOURS", "0")
     with pytest.raises(ConfigError, match="API_RESULT_HOURS"):
         Settings.from_env()
+
+
+def join_callbacks():
+    for thread in threading.enumerate():
+        if thread.name == "api-callback":
+            thread.join(5)
+
+
+def finished_job(client, jobs, tokens, callback_url="http://recipe-app.lan/hook", **params):
+    token = tokens.add("recipe-app")
+    job = client.post("/api/v1/jobs", headers=auth(token), content=PDF,
+                      params={"callback_url": callback_url, **params}).json()
+    (jobs.folder(job["id"]) / "result.pdf").write_bytes(PDF)
+    (jobs.folder(job["id"]) / "result.json").write_text('{"pages": []}')
+    return token, job["id"]
+
+
+def test_an_owed_callback_is_recorded_until_sent(setup):
+    settings, jobs, tokens, client = setup
+    token, job_id = finished_job(client, jobs, tokens)
+    release, told = threading.Event(), []
+
+    def slow(job):
+        release.wait(5)
+        told.append(job["id"])
+
+    worker = api.Worker(jobs, settings, threading.Event(), run=lambda *a: 1, notify=slow)
+    assert worker.run_one()
+    # Done, and the callback not sent yet: a restart now must not lose it.
+    assert jobs.read(job_id)["callback_owed"] is True
+    assert "callback_owed" not in client.get(f"/api/v1/jobs/{job_id}", headers=auth(token)).json()
+    release.set()
+    join_callbacks()
+    assert told == [job_id] and jobs.read(job_id)["callback_owed"] is False
+
+
+def test_an_owed_callback_is_sent_after_a_restart_once(setup):
+    settings, jobs, tokens, client = setup
+    token, owed = finished_job(client, jobs, tokens)
+    jobs.update(owed, status="done", finished_at=api._now(), callback_owed=True)
+    other = client.post("/api/v1/jobs", headers=auth(token), content=PDF,
+                        params={"callback_url": "http://recipe-app.lan/hook"}).json()["id"]
+    # Sent or given up before, and a job from a version without the field.
+    jobs.update(other, status="failed", finished_at=api._now(), callback_owed=False)
+    older = client.post("/api/v1/jobs", headers=auth(token), content=PDF,
+                        params={"callback_url": "http://recipe-app.lan/hook"}).json()["id"]
+    jobs.update(older, status="done", finished_at=api._now())
+
+    told = []
+    stop = threading.Event()
+    stop.set()  # run() only starts up, then ends
+    for _ in range(2):  # two restarts: sent once
+        api.Worker(jobs, settings, stop, notify=lambda job: told.append(job["id"])).run()
+        join_callbacks()
+    assert told == [owed]
+    assert jobs.read(owed)["callback_owed"] is False
+
+
+def test_an_owed_callback_of_a_deleted_job_is_dropped(setup):
+    settings, jobs, tokens, client = setup
+    _, job_id = finished_job(client, jobs, tokens)
+    jobs.update(job_id, status="done", callback_owed=True)
+    worker = api.Worker(jobs, settings, threading.Event(), notify=lambda job: jobs.delete(job["id"]))
+    worker.resend()
+    join_callbacks()
+    assert not jobs.folder(job_id).exists()  # not made again by the bookkeeping
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://recipe-app.lan/hook",
+        "https://192.168.1.20:8443/hook?x=1",
+        "http://[fd00::20]/hook",
+        "http://recipe-app/hook",  # a Docker service name not up yet: checked when sending
+        "http://localhost:9000/hook",  # with host networking, a program on the host
+        "http://127.0.0.1:9000/hook",
+    ],
+)
+def test_callback_urls_in_the_lan_are_taken(setup, url):
+    _, jobs, tokens, client = setup
+    token = tokens.add("recipe-app")
+    answer = client.post("/api/v1/jobs", headers=auth(token), content=PDF, params={"callback_url": url})
+    assert answer.status_code == 202
+    assert jobs.read(answer.json()["id"])["callback_url"] == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data/",  # the cloud metadata address
+        "http://metadata.lan/",
+        "http://both.lan/",  # one of its addresses is enough
+        "http://[fe80::1]/",
+        "http://[::ffff:169.254.169.254]/",
+        "http://0.0.0.0:9000/",
+        "http://[::]/",
+        "http://224.0.0.1/",
+        "http://localhost:8080/api/v1/jobs",  # Scanbutler itself
+        "http://127.0.0.1:8080/",
+        "http://[::1]:8080/",
+        # Malformed: 422, never a 500.
+        "http://recipe-app.lan:99999/",
+        "http://recipe-app.lan:port/",
+        "http://[::1/",
+        "http:///hook",
+        "ftp://recipe-app.lan/",
+        "http://recipe app.lan/",
+    ],
+)
+def test_callback_urls_scanbutler_must_not_post_to_are_refused(setup, url):
+    _, jobs, tokens, client = setup
+    token = tokens.add("recipe-app")
+    answer = client.post("/api/v1/jobs", headers=auth(token), content=PDF, params={"callback_url": url})
+    assert answer.status_code == 422
+    assert not jobs.root.exists() or [p.name for p in jobs.root.iterdir()] == []
+
+
+def test_numeric_host_forms_are_resolved_before_the_check():
+    # 2852039166 is 169.254.169.254 written as one number; the resolver reads it so.
+    with pytest.raises(api.CallbackRefused):
+        api.check_callback("http://2852039166/")
+    with pytest.raises(api.CallbackRefused):
+        api.check_callback("http://127.1:8080/", own_port=8080)
+
+
+def test_callback_is_checked_again_when_sending(caplog):
+    # Accepted while the name didn't resolve; now it points at the metadata address.
+    posts = []
+    job = {"id": "a" * 32, "status": "done", "error": None, "callback_url": "http://metadata.lan/hook"}
+    with caplog.at_level(logging.WARNING):
+        api.notify(job, post=lambda *a, **k: posts.append(a), sleep=lambda s: None, resolve=fake_dns)
+    assert posts == []
+    assert any(r.getMessage() == "callback refused" for r in caplog.records)
+
+
+@pytest.mark.parametrize("which", ["result.pdf", "result.json"])
+def test_results_of_a_job_removed_meanwhile_are_404(setup, monkeypatch, which):
+    _, jobs, tokens, client = setup
+    token, job_id = finished_job(client, jobs, tokens)
+    jobs.update(job_id, status="done")
+    real = api.Jobs.read
+
+    def removed_after_the_check(self, job):
+        found = real(self, job)
+        shutil.rmtree(self.folder(job))  # the cleanup, or the program's own DELETE
+        return found
+
+    monkeypatch.setattr(api.Jobs, "read", removed_after_the_check)
+    assert client.get(f"/api/v1/jobs/{job_id}/{which}", headers=auth(token)).status_code == 404
+
+
+def test_result_pdf_keeps_its_name_and_length(setup):
+    _, jobs, tokens, client = setup
+    token, job_id = finished_job(client, jobs, tokens, filename="Größe.pdf")
+    jobs.update(job_id, status="done")
+    pdf = client.get(f"/api/v1/jobs/{job_id}/result.pdf", headers=auth(token))
+    assert pdf.status_code == 200 and pdf.content == PDF
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["content-length"] == str(len(PDF))
+    assert pdf.headers["content-disposition"] == "attachment; filename*=utf-8''Gr%C3%B6%C3%9Fe.pdf"
+    answer = client.get(f"/api/v1/jobs/{job_id}/result.json", headers=auth(token))
+    assert answer.json() == {"pages": []} and answer.headers["content-type"] == "application/json"
+
+
+def test_a_job_for_a_provider_held_at_start_fails_without_asking_it(setup):
+    from scanbutler.pause import PauseGates
+
+    settings, jobs, tokens, client = setup
+    token = tokens.add("recipe-app")
+    job = client.post("/api/v1/jobs", headers=auth(token), content=PDF, params={"filename": "r.pdf"}).json()
+    gates = PauseGates.per_provider(1800)
+    reason = "mistral: the API key was refused (HTTP 401) at start; set a new key under Settings"
+    gates.get(settings.api_provider).hold(reason)
+
+    def run(job, folder, settings):
+        raise AssertionError("the held provider must not be asked")
+
+    api.Worker(jobs, settings, threading.Event(), run=run, notify=lambda job: None, gates=gates).run_one()
+    failed = client.get(f"/api/v1/jobs/{job['id']}", headers=auth(token)).json()
+    assert failed["status"] == "failed" and failed["error"] == reason
+
+
+def _hints(caplog):
+    return [r for r in caplog.records if r.getMessage() == "forwarded headers are believed from every address"]
+
+
+def test_forwarded_headers_from_anyone_are_hinted_at_once(setup, caplog):
+    settings, jobs, tokens, client = setup
+    assert settings.web_trusts_every_proxy
+    caplog.set_level(logging.INFO, logger="scanbutler")
+    client.get("/health")
+    assert not _hints(caplog)  # no header, no hint
+    for _ in range(3):
+        client.get("/health", headers={"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https"})
+    hints = _hints(caplog)
+    assert len(hints) == 1 and hints[0].levelname == "INFO"
+    assert "WEB_TRUSTED_PROXIES" in hints[0].hint
+    assert "203.0.113.7" not in caplog.text and "testclient" not in caplog.text
+
+
+def test_no_hint_when_the_proxy_is_named(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.setenv("MISTRAL_API_KEY", "test")
+    monkeypatch.setenv("WEB_TRUSTED_PROXIES", "10.0.0.2")
+    settings = Settings.from_env()
+    assert not settings.web_trusts_every_proxy
+    caplog.set_level(logging.INFO, logger="scanbutler")
+    TestClient(api.create_app(settings)).get("/health", headers={"X-Forwarded-For": "203.0.113.7"})
+    assert not _hints(caplog)

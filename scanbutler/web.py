@@ -464,6 +464,11 @@ class WebUI:
                 raise HTTPException(503, str(exc)) from None
             except ConfigError as exc:  # also AmbiguousProvider
                 raise HTTPException(400, f"not saved: {exc}") from None
+            # The service starts with a malformed address (and notes it), but none is saved;
+            # one stored before doesn't block saving other settings.
+            bad_addresses = [text for name, text in candidate.address_problems if name in wanted]
+            if bad_addresses:
+                raise HTTPException(400, f"not saved: {'; '.join(bad_addresses)}")
             # The key check asks the providers over the network: only when what it looks at changed.
             providers_changed = keycheck.checked(candidate) != keycheck.checked(self.settings)
             problems = self.verify(candidate) if self.verify and restart and providers_changed else []
@@ -488,6 +493,13 @@ class WebUI:
         if profile is None:
             raise HTTPException(400, f"no input named {name!r} sends documents to Paperless")
         return profile
+
+    def not_held(self, profile: Profile) -> None:
+        """Refuse a fill request whose provider was held at start: it would only send the refused key or model."""
+        gates = self.status.reporter.gate
+        held = gates.get(profile.chat).held if gates else None
+        if held:
+            raise HTTPException(409, f"not started: {held}")
 
     def fill_choices(self, body: FillRequest, apply: bool) -> tuple[Profile, backfill.Selection, fill.RunChoice]:
         profile = self.fill_profile(body.profile)
@@ -514,8 +526,13 @@ class WebUI:
         return profile, selection, choice
 
     @contextmanager
-    def filling(self, profile: Profile) -> Iterator[tuple[fill.Filler, object]]:
-        """The filler and provider clients for one request; errors as answers the page can show."""
+    def filling(self, profile: Profile, provider: bool = True) -> Iterator[tuple[fill.Filler, object]]:
+        """The filler and provider clients for one request; errors as answers the page can show.
+
+        `provider`: the request asks the chat provider (all but swapping a tag).
+        """
+        if provider:
+            self.not_held(profile)
         try:
             with backfill.opened(self.settings, profile, shared=True) as opened:
                 yield opened
@@ -549,6 +566,7 @@ class WebUI:
         }
 
     def start_fill(self, profile: Profile, selection: "backfill.Selection | None", choice: fill.RunChoice) -> dict:
+        self.not_held(profile)
         try:
             self.fill_jobs.start(profile, selection, choice)
         except RuntimeError as exc:
@@ -774,7 +792,7 @@ class WebUI:
             self.confirm_password(request, user, body.password)
             if self.fill_jobs.busy():
                 raise HTTPException(409, "a fill run is going on; swap the tag when it is done")
-            with self.filling(profile) as (filler, _clients):
+            with self.filling(profile, provider=False) as (filler, _clients):
                 return {"documents": backfill.retag(filler, filler.catalog(), body.old, body.new)}
 
         @router.get("/api/settings")

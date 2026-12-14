@@ -14,7 +14,8 @@ choose **Report a vulnerability**. You will get an answer within a few days.
 
 ## Scope notes
 
-This tool handles personal documents and API keys (Mistral, Anthropic), so
+This tool handles personal documents and API keys (Anthropic, Mistral,
+OpenAI), so
 the following are of particular interest:
 
 - document text, file names or an API key ending up in logs, the webhook
@@ -24,9 +25,17 @@ the following are of particular interest:
 - path handling that could write or delete outside the configured folders,
   for example through a crafted `plan.json` or file name
 
-The container runs as a non-root user. It listens on no port unless
-`API_ENABLED=true`: then the HTTP API answers on port 8080, behind its
-tokens, and should only be reachable from your own network.
+Also of interest: anything that gets past the web interface's login or the
+HTTP API's tokens, and a saved key or token showing up in a page, an answer
+or the log.
+
+The container starts as root (s6-overlay) and runs Scanbutler as a non-root
+user. It listens on port 8080: the web interface, behind a login, and
+`GET /api/status`, which answers without one, with counts only. With
+`API_ENABLED=true` the HTTP API answers on the same port, behind its tokens.
+Both speak plain HTTP and should only be reachable from your own network, or
+through an HTTPS reverse proxy. `WEB_UI_ENABLED=false` without the API leaves
+no port open.
 
 ## Supply chain
 

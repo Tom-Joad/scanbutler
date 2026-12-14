@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import pytest
 
 from scanbutler import backfill, fill
@@ -11,6 +12,7 @@ from scanbutler.backfill import Run, Selection, parse_ids
 from scanbutler.config import Settings
 from scanbutler.fill import Filler, RunChoice
 from scanbutler.paperless import PaperlessUnavailable
+from scanbutler.provider import ApiError, ApiUnavailable
 
 from .fake_claude import FakeClaude, client
 from .test_fill import ANSWER, TEXT, FillPaperless, _Closing, objects
@@ -30,6 +32,7 @@ class StockPaperless(FillPaperless):
         )
         self.docs = {doc["id"]: {"custom_fields": [], "tags": [], **doc} for doc in docs}
         self.listed: list[dict] = []
+        self.handed = 0
         self.retagged: list[tuple[list[int], list[int], list[int]]] = []
 
     def documents(self, params=None):
@@ -39,6 +42,15 @@ class StockPaperless(FillPaperless):
         if "tags__id__all" in params:
             docs = [d for d in docs if params["tags__id__all"] in d["tags"]]
         return [dict(d) for d in docs]
+
+    def documents_iter(self, params=None):
+        # Lazy like the real one: `handed` counts what the caller took.
+        params = params or {}
+        wanted = {int(i) for i in params["id__in"].split(",")} if "id__in" in params else None
+        for doc in self.documents({k: v for k, v in params.items() if k != "id__in"}):
+            if wanted is None or doc["id"] in wanted:
+                self.handed += 1
+                yield doc
 
     def document(self, document_id):
         return dict(self.docs[document_id])
@@ -121,11 +133,11 @@ def test_only_empty_fills_what_is_missing_and_marks_progress(env):
     # 1: everything empty is filled; the date is always taken as set.
     assert patches[1]["title"] == "Stromrechnung März" and patches[1]["correspondent"] == 20
     assert patches[1]["document_type"] == 30 and "created" not in patches[1]
-    assert patches[1]["tags"] == [12, 10, 11, progress]  # the progress tag, not the marker
+    assert paperless.docs[1]["tags"] == [12, 10, 11, progress]  # the progress tag, not the marker
     # 2: the hand-made title and correspondent stay.
     assert "title" not in patches[2] and "correspondent" not in patches[2]
     assert patches[2]["document_type"] == 30
-    assert patches[3] == {"tags": [unfilled]}
+    assert 3 not in patches and paperless.docs[3]["tags"] == [unfilled]
     assert fake.deleted == ["msgbatch_0"]
     assert not backfill.state_path(settings.work_dir, "paperless").exists()
 
@@ -144,7 +156,7 @@ def test_overwrite_with_a_field_choice_replaces_only_that_field(env):
 
     [(document, fields)] = paperless.patches
     assert document == 2 and fields["title"] == "Stromrechnung März"
-    assert set(fields) == {"title", "tags"}
+    assert set(fields) == {"title"}
 
 
 def test_an_unanswered_document_is_left_for_the_next_run(env):
@@ -188,10 +200,10 @@ def test_a_stopped_run_picks_up_its_batch_with_its_own_choice(env):
     assert counts == {"filled": 2}
     assert len(fake.batches) == 2
     patches = dict(paperless.patches)
-    assert set(patches[2]) == {"title", "tags"}
-    assert {"title", "correspondent", "document_type", "tags"} <= set(patches[1]) and "created" not in patches[1]
+    assert set(patches[2]) == {"title"}
+    assert {"title", "correspondent", "document_type"} <= set(patches[1]) and "created" not in patches[1]
     other = next(o["id"] for o in paperless.lists["tags"] if o["name"] == "other")
-    assert other in patches[1]["tags"] and other not in patches[2]["tags"]
+    assert other in paperless.docs[1]["tags"] and other not in paperless.docs[2]["tags"]
     assert not backfill.state_path(settings.work_dir, "paperless").exists()
 
 
@@ -205,6 +217,115 @@ def test_abandon_cancels_the_batch_and_forgets_it(env):
     assert "POST /messages/batches/msgbatch_0/cancel" in fake.calls
     assert fake.deleted == ["msgbatch_0"]
     assert run.pending() is None and run.abandon() is False
+
+
+class CancellingClaude(FakeClaude):
+    """Anthropic refuses to delete a batch while it is still cancelling."""
+
+    def __init__(self):
+        super().__init__()
+        self.cancelling: set[str] = set()
+
+    def __call__(self, request):
+        batch_id = request.url.path.rsplit("/", 1)[-1]
+        if request.method == "DELETE" and batch_id in self.cancelling:
+            self.calls.append(f"DELETE {request.url.path}")
+            return httpx.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": "cancelling"}})
+        response = super().__call__(request)
+        if request.url.path.endswith("/cancel"):
+            self.cancelling.add(request.url.path.split("/")[-2])
+        return response
+
+
+def test_an_abandoned_batch_is_deleted_once_it_has_stopped_cancelling(env):
+    settings = env()
+    paperless, fake = stock(), CancellingClaude()
+    run = make_run(settings, paperless, fake, RunChoice(progress_tag=PROGRESS))
+    run._submit([paperless.document(1)], run.filler.catalog())
+    waiting = backfill.delete_path(run.state_path)
+
+    assert run.abandon() is True
+    assert run.pending() is None and fake.deleted == []
+    assert list(json.loads(waiting.read_text())) == ["msgbatch_0"]
+
+    # Still cancelling at the next run: kept.
+    run.run([], 0, 60)
+    assert list(json.loads(waiting.read_text())) == ["msgbatch_0"]
+    # Done cancelling: deleted, and the list is gone.
+    fake.cancelling.clear()
+    run.run([], 0, 60)
+    assert fake.deleted == ["msgbatch_0"] and not waiting.exists()
+
+
+def test_a_batch_anthropic_no_longer_has_is_forgotten(env):
+    settings = env()
+    run = make_run(settings, stock(), FakeClaude(), RunChoice(progress_tag=PROGRESS))
+    waiting = backfill.delete_path(run.state_path)
+    waiting.parent.mkdir(parents=True, exist_ok=True)
+    waiting.write_text(json.dumps({"msgbatch_gone": "2026-12-01T00:00:00Z"}))
+
+    assert run.abandon() is False
+    assert not waiting.exists()
+
+
+def test_a_batch_whose_id_cannot_be_kept_is_cancelled_and_deleted(env, monkeypatch):
+    settings = env()
+    paperless, fake = stock(), FakeClaude()
+    run = make_run(settings, paperless, fake, RunChoice(progress_tag=PROGRESS))
+    saves = []
+
+    def save(state):
+        saves.append(state)
+        if state["batch"]:
+            raise OSError(28, "No space left on device")
+        run.state_path.parent.mkdir(parents=True, exist_ok=True)
+        backfill.write_json(run.state_path, state)
+
+    monkeypatch.setattr(run, "_save", save)
+    with pytest.raises(OSError):
+        run._submit([paperless.document(1)], run.filler.catalog())
+
+    assert saves[0]["batch"] is None and saves[0]["documents"] == [1]  # kept before sending
+    assert "POST /messages/batches/msgbatch_0/cancel" in fake.calls
+    assert fake.deleted == ["msgbatch_0"]
+    assert not run.state_path.exists() and run.pending() is None
+
+
+def test_a_run_that_ended_while_sending_is_reported_by_the_next(env, monkeypatch, caplog):
+    settings = env()
+    paperless, fake = stock(), FakeClaude()
+    run = make_run(settings, paperless, fake, RunChoice(progress_tag=PROGRESS))
+
+    def lost(*args, **kwargs):
+        raise ApiUnavailable("transport error after sending")  # it may have reached Anthropic
+
+    monkeypatch.setattr(run.claude, "submit_batch", lost)
+    with pytest.raises(ApiUnavailable):
+        run._submit([paperless.document(1)], run.filler.catalog())
+    # Not a stopped batch the page could offer, and not an unreadable state.
+    with caplog.at_level("WARNING"):
+        assert backfill.pending(run.state_path) is None
+    assert "unreadable" not in caplog.text
+
+    monkeypatch.undo()
+    with caplog.at_level("WARNING"):
+        make_run(settings, paperless, fake, RunChoice(progress_tag=PROGRESS)).run([], 0, 60)
+    assert "sent without its id being kept" in caplog.text
+    assert not run.state_path.exists()
+
+
+def test_a_batch_anthropic_refused_leaves_nothing_behind(env, monkeypatch):
+    settings = env()
+    paperless = stock()
+    run = make_run(settings, paperless, FakeClaude(), RunChoice(progress_tag=PROGRESS))
+
+    def refused(*args, **kwargs):
+        raise ApiError("HTTP 400: bad request", "claude", 400)
+
+    monkeypatch.setattr(run.claude, "submit_batch", refused)
+    with pytest.raises(ApiError):
+        run._submit([paperless.document(1)], run.filler.catalog())
+    assert not run.state_path.exists()
 
 
 def test_selection_by_tag_dates_and_limit(env):
@@ -223,11 +344,59 @@ def test_selection_by_tag_dates_and_limit(env):
         backfill.select(filler, catalog, Selection(tag="Nichtda"), choice)
 
 
+def test_selection_goes_to_paperless_as_filters(env):
+    settings = env()
+    paperless = stock()
+    filler = Filler(settings, settings.profile("paperless"), paperless)
+    catalog = filler.catalog()
+    choice = RunChoice(progress_tag=PROGRESS)
+
+    selection = Selection(ids=((3, 3), (1, 2)), created_from="2025-01-01", created_to="2025-12-31",
+                          added_from="2025-01-01", added_to="2025-01-31")
+    assert [d["id"] for d in backfill.select(filler, catalog, selection, choice)] == [2]
+    params = paperless.listed[-1]
+    assert params["ordering"] == "id"
+    assert params["created__gte"] == "2025-01-01" and params["created__lt"] == "2026-01-01"  # the last day included
+    assert params["added__date__gte"] == "2025-01-01" and params["added__date__lte"] == "2025-01-31"
+
+
+def test_selection_sends_short_id_lists_and_stops_at_the_limit(env):
+    settings = env()
+    paperless = StockPaperless([{"id": i, "title": "t", "content": TEXT, "created": "2026-01-01", "added": "2026-01-02"}
+                                for i in range(1, 301)])
+    filler = Filler(settings, settings.profile("paperless"), paperless)
+    catalog = filler.catalog()
+    choice = RunChoice(progress_tag=PROGRESS)
+
+    assert [d["id"] for d in backfill.select(filler, catalog, Selection(ids=((250, 252), (5, 5))), choice)] == [5, 250, 251, 252]
+    assert paperless.handed == 4  # only those were listed
+
+    # A range too wide for an id list: paged through, but no further than needed.
+    paperless.handed = 0
+    assert [d["id"] for d in backfill.select(filler, catalog, Selection(ids=((1, 100_000),), limit=10), choice)] == list(range(1, 11))
+    assert paperless.handed == 10
+    paperless.handed = 0
+    assert len(backfill.select(filler, catalog, Selection(ids=((1, 6000),)), choice)) == 300
+    paperless.docs[7000] = {"id": 7000, "title": "t", "content": TEXT, "tags": [], "custom_fields": []}
+    paperless.handed = 0
+    assert len(backfill.select(filler, catalog, Selection(ids=((1, 6000),)), choice)) == 300
+    assert paperless.handed == 301  # 7000 ends the listing
+
+    # A preview takes its sample without reading on.
+    paperless.handed = 0
+    assert backfill.sample(filler, catalog, Selection(tag="", created_from="2020-01-01"), choice) == list(range(1, 11))
+    assert paperless.handed == 10
+
+
 def test_id_ranges():
     assert parse_ids("1-500, 612") == ((1, 500), (612, 612))
     assert parse_ids("0-200") == ((1, 200),)
+    assert parse_ids("1–500") == ((1, 500),)  # an en dash
     for bad in ("", "5-1", "0", "a-b"):
         with pytest.raises(ValueError):
+            parse_ids(bad)
+    for bad in ("abc", "-5", "1-2-3", "1-", "²"):
+        with pytest.raises(ValueError, match=r"^not an id range: "):
             parse_ids(bad)
 
 
@@ -507,3 +676,29 @@ def test_counts_are_read_while_the_run_adds_to_them(env):
     run.count("filled")
     run.count("filled")
     assert run.counted() == {"filled": 2}
+
+
+def test_the_page_doesnt_fill_with_a_provider_held_at_start(web):
+    from scanbutler.notify import QueueReporter
+    from scanbutler.pause import PauseGates
+
+    browser, ui, paperless, fake = web
+    gates = PauseGates.per_provider(1800)
+    chat = ui.settings.profile("paperless").chat
+    reason = f"{chat}: the API key was refused (HTTP 401) at start; set a new key under Settings"
+    gates.get(chat).hold(reason)
+    ui.status.reporter = QueueReporter("", (), gate=gates)
+    run = {"profile": "paperless", "ids": "1-2", "mode": "overwrite"}
+    for path, body in (
+        ("/api/fill/estimate", run),
+        ("/api/fill/preview", run),
+        ("/api/fill/start", {**run, "password": WEB_PASSWORD}),
+        ("/api/fill/resume", {"profile": "paperless", "password": WEB_PASSWORD}),
+        ("/api/fill/abandon", {"profile": "paperless", "password": WEB_PASSWORD}),
+    ):
+        answer = browser.post(path, json=body)
+        assert answer.status_code == 409 and reason in answer.json()["detail"], path
+    assert not fake.batches and not paperless.patches and browser.get("/api/fill").json()["running"] is None
+    # Swapping a tag asks only Paperless (this one fails there: no document has the tag).
+    swapped = browser.post("/api/fill/retag", json={"profile": "paperless", "old": PROGRESS, "new": "ai-processed", "password": WEB_PASSWORD})
+    assert reason not in swapped.text

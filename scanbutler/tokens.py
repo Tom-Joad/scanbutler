@@ -14,11 +14,13 @@ import logging
 import re
 import secrets
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .fileio import write_private
+from .fileio import locked, write_private
 
 log = logging.getLogger(__name__)
 
@@ -99,12 +101,24 @@ class TokenStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_private(self.path, json.dumps({"tokens": [t.__dict__ for t in tokens]}, indent=2))
 
+    def _fresh(self) -> list[Token]:
+        """The file as it is now; only inside _changing()."""
+        self._seen = None  # another process may have written it within the same mtime tick
+        return list(self._load())
+
+    @contextmanager
+    def _changing(self) -> Iterator[None]:
+        # Against other processes (two `docker exec ... token add` at once)
+        # and this one's threads: a token already shown must never be lost.
+        with locked(self.path.with_name(self.path.name + ".lock")), self._lock:
+            yield
+
     def add(self, name: str) -> str:
         """Create a token for `name` and return it; it can't be shown again."""
         if not NAME.match(name):
             raise TokenError("names are 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit")
-        with self._lock:
-            tokens = list(self._load())
+        with self._changing():
+            tokens = self._fresh()
             if any(t.name == name for t in tokens):
                 raise TokenError(f"a token named {name!r} exists; remove it first to replace it")
             token = PREFIX + secrets.token_urlsafe(32)
@@ -112,8 +126,8 @@ class TokenStore:
             return token
 
     def remove(self, name: str) -> None:
-        with self._lock:
-            tokens = list(self._load())
+        with self._changing():
+            tokens = self._fresh()
             if not any(t.name == name for t in tokens):
                 raise TokenError(f"no token named {name!r}")
             self._save([t for t in tokens if t.name != name])
