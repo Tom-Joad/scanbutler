@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
-## [Unreleased]
+## [2.6.0] - 2026-12-15
 
 ### Added
 - A **Fill** page in the web interface, for the admin: fill in documents
@@ -1200,6 +1200,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.6.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.2.1...v2.3.0
