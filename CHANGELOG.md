@@ -5,6 +5,13 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.6.2] - 2026-12-17
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `busybox` 1.38.0-r10 (CVE-2026-38753)
+  - `sqlite-libs` 3.54.1-r1 (CVE-2026-119586)
+
 ## [2.6.1] - 2026-12-16
 
 ### Security
@@ -1206,6 +1213,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.6.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.1...v2.6.2
 [2.6.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.4.0...v2.5.0
