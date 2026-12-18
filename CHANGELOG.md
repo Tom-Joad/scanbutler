@@ -5,6 +5,14 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.6.3] - 2026-12-18
+
+### Security
+- Security updates of the distribution packages, picked up by rebuilding the image:
+  - `busybox-binsh` 1.38.0-r12 (CVE-2026-124747)
+  - `busybox` 1.38.0-r13 (CVE-2025-60876, CVE-2026-124747, CVE-2026-38755)
+  - `ssl_client` 1.38.0-r12 (CVE-2026-124747)
+
 ## [2.6.2] - 2026-12-17
 
 ### Security
@@ -1213,6 +1221,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.6.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.2...v2.6.3
 [2.6.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.1...v2.6.2
 [2.6.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.5.0...v2.6.0
