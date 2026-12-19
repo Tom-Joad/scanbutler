@@ -33,7 +33,7 @@ cryptography==51.0.1
     #   pdfminer-six
     #   pyopenssl
     #   webauthn
-fastapi==0.165.1
+fastapi==0.167.0
     # via direct dependency
 fonttools==4.69.1
     # via
@@ -49,7 +49,7 @@ httpcore==1.0.9
     # via httpx
 httpx==0.29.0
     # via direct dependency
-idna==3.21
+idna==3.22
     # via
     #   anyio
     #   httpx
@@ -65,9 +65,9 @@ markdown-it-py==4.3.0
     # via rich
 mdurl==0.1.2
     # via markdown-it-py
-ocrmypdf==17.14.2
+ocrmypdf==17.15.1
     # via direct dependency
-opentelemetry-api==1.45.3
+opentelemetry-api==1.46.1
     # via fastapi
 packaging==26.4
     # via
@@ -75,7 +75,7 @@ packaging==26.4
     #   pikepdf
 pdfminer-six==20260107
     # via ocrmypdf
-pikepdf==10.18.3
+pikepdf==10.18.4
     # via
     #   direct dependency
     #   img2pdf
@@ -138,7 +138,7 @@ typing-inspection==0.4.5
     #   pydantic
 uharfbuzz==0.57.0
     # via ocrmypdf
-uvicorn==0.55.0
+uvicorn==0.56.0
     # via direct dependency
 webauthn==3.0.1
     # via direct dependency
