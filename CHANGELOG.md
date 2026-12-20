@@ -5,6 +5,18 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.6.4] - 2026-12-20
+
+### Changed
+- Updated dependencies:
+  - fastapi from 0.165.1 to 0.167.0
+  - idna from 3.21 to 3.22
+  - ocrmypdf from 17.14.2 to 17.15.1
+  - opentelemetry-api from 1.45.3 to 1.46.1
+  - pikepdf from 10.18.3 to 10.18.4
+  - uvicorn from 0.55.0 to 0.56.0
+  - linuxserver/baseimage-alpine from `76d4271` to `75fb495`
+
 ## [2.6.3] - 2026-12-18
 
 ### Security
@@ -1221,6 +1233,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.6.4]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.3...v2.6.4
 [2.6.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.2...v2.6.3
 [2.6.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.1...v2.6.2
 [2.6.1]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.0...v2.6.1
