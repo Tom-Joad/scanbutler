@@ -5,6 +5,55 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.7.0] - 2026-12-22
+
+### Security
+- A passkey login with an ID that isn't ASCII is refused (401) instead of
+  ending in a server error.
+
+### Fixed
+- A new scan saved under the same file name while the first one is still being
+  processed stays in the inbox and is processed next. It used to go to
+  `archive/` unread.
+- A file that can be read but not moved is processed once and stays in the
+  inbox; only the move is tried again, every 10 minutes. It used to be
+  processed and copied to `archive/` every round until the disk was full.
+- Files with very long names are processed. A name too long for `failed/` or
+  `archive/` is cut.
+- When the answer to a Paperless upload is lost, the next try recognises the
+  document as this file's own, adds its text and fields, and archives the
+  original.
+- A redirect or login page in front of Paperless keeps files waiting in the
+  inbox instead of failing them.
+- "duplicate" in a file name no longer turns another failure into a duplicate.
+- If Paperless goes away while a fill batch is written, the run ends and keeps
+  the batch; the next run writes the rest without paying again.
+- The Fill page only starts the selection that was estimated, and its preview
+  shows custom fields.
+- An OCR batch the provider no longer has falls back to direct OCR (full
+  price) instead of failing the stack every time, and batch results with
+  Unicode line separators can be read.
+- Transparent PNG and WebP images sent to the HTTP API get a white background
+  instead of black, and a phone photo with an embedded second picture (MPO)
+  becomes one page.
+- The text layer from Mistral OCR keeps dates like "3. Dezember", list
+  numbers, underscores and "<5 mg/l".
+- A malformed address (webhook, Paperless, provider) no longer causes a
+  restart loop.
+- The prompt file may be saved as UTF-16 or Windows-1252.
+- A failed file whose name isn't UTF-8 no longer breaks the status page.
+- Unraid template: the first-user command has `-it`, the texts say Config
+  folder, and the key descriptions name `STACKS_ENABLED`.
+
+### Changed
+- The progress, marker and unfilled tags are matched by their exact name,
+  ignoring case. A tag of a similar name made every fill run ask for the same
+  documents again. If you relied on a similar name, a new tag is created.
+- A decimal custom field reads `1.234` as 1.234, not 1234. Whole numbers and
+  amounts are read as before.
+- Invisible characters in a key or token are left out; other characters a
+  request can't carry are refused with the setting's name.
+
 ## [2.6.4] - 2026-12-20
 
 ### Changed
