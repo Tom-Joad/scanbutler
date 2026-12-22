@@ -23,6 +23,11 @@ class ImageRefused(ValueError):
     """The image is too big to convert; the message says why."""
 
 
+def _frames(image: Image.Image) -> int:
+    """The image's pages. A photo in MPO, as phones save it, is one: its other pictures are a preview or a gain map."""
+    return 1 if image.format == "MPO" else getattr(image, "n_frames", 1)
+
+
 def check(src: Path) -> int:
     """Number of frames of the image; raises ImageRefused when it is too big.
 
@@ -30,7 +35,7 @@ def check(src: Path) -> int:
     """
     try:
         with Image.open(src) as image:
-            frames = getattr(image, "n_frames", 1)
+            frames = _frames(image)
             if frames > MAX_FRAMES:
                 raise ImageRefused(f"the image has {frames} frames; at most {MAX_FRAMES} are accepted")
             pixels = 0
@@ -45,15 +50,20 @@ def check(src: Path) -> int:
 
 
 def to_8bit(image: Image.Image) -> Image.Image:
-    """Greyscale (`L`) or `RGB`, with 16-bit greyscale scaled down, not clipped.
+    """Greyscale (`L`) or `RGB`, on white paper, with 16-bit greyscale scaled down, not clipped.
 
     Pillow's convert("L") clips 16-bit values at 255, which turns a 16-bit
-    scan into an almost white page.
+    scan into an almost white page, and it drops the transparency, under
+    which most programs leave black.
     """
     if image.mode in _WIDE_MODES:
         # point() keeps the mode; the values fit 8 bits afterwards, so convert() doesn't clip.
         return image.point(lambda value: value * (1 / 256)).convert("L")
-    return image.convert("L" if image.mode in _GREY_MODES else "RGB")
+    mode = "L" if image.mode in _GREY_MODES else "RGB"
+    if image.has_transparency_data:
+        image = image.convert("RGBA")
+        image = Image.alpha_composite(Image.new("RGBA", image.size, "white"), image)
+    return image.convert(mode)
 
 
 def to_jpeg(image: Image.Image, max_side: int = 0) -> bytes:
