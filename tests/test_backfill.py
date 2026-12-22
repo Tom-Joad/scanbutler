@@ -35,6 +35,9 @@ class StockPaperless(FillPaperless):
         self.handed = 0
         self.retagged: list[tuple[list[int], list[int], list[int]]] = []
 
+    def reachable(self):
+        return True
+
     def documents(self, params=None):
         params = params or {}
         self.listed.append(dict(params))

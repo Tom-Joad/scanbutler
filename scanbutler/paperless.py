@@ -153,6 +153,16 @@ class PaperlessClient:
                 f"{path}: the answer is not Paperless's (no JSON); check its address and what is in front of it", maybe_received=True
             ) from None
 
+    def reachable(self) -> bool:
+        """Whether Paperless answers at all, after a request that failed: an outage, or only that one request?"""
+        try:
+            self._request("GET", "/api/documents/", params={"page_size": 1, "truncate_content": "true"})
+        except (PaperlessForbidden, PaperlessError):
+            return True
+        except PaperlessUnavailable:
+            return False
+        return True
+
     def upload(self, pdf: Path, filename: str, tags: list[int]) -> str:
         """Start consumption of `pdf`; returns the consumption task id."""
         # A list value becomes one form field per tag, as the API expects.

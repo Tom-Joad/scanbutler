@@ -271,8 +271,8 @@ docker compose exec scanbutler scanbutler user add anna
    A job takes minutes instead of seconds and costs half as much. Job ids
    and results are stored as soon as they exist, so an interrupted run never
    pays for a page twice. A batch, with its results, is deleted at Anthropic
-   as soon as its results are fetched. A chunk that fails inside a batch is
-   retried directly. A page Claude refuses or leaves out gets Tesseract's
+   as soon as its results are fetched. A chunk that fails inside a batch, or
+   whose batch no longer exists, is sent again directly, at full price. A page Claude refuses or leaves out gets Tesseract's
    text instead; the log shows `ocr pages unread, using the text layer` with
    the page numbers. `OCR_MODE=direct` skips the batch API.
 
@@ -1408,7 +1408,10 @@ A document done gets the progress tag (`--progress-tag`, default
 `scanbutler-backfill`) instead of the marker tag; one Claude can't fill
 (too little text, no usable answer) gets the unfilled tag. Both are left out
 by the next run, so stopping and starting again costs nothing twice; a run
-picks up its stopped batch first, with the choices it was started with. To
+picks up its stopped batch first, with the choices it was started with. If
+Paperless goes away while the answers are written, the run ends and keeps the
+batch: the next one writes the rest without asking Claude again. The tags are
+used by their exact name (upper and lower case aside). To
 retry the unfilled ones, select them with `--tag scanbutler-unfilled`.
 `fill --abandon` cancels a stopped run's batch instead. The admin can do
 all of this on the web interface's [Fill page](#web-interface) too.

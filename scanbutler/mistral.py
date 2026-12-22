@@ -183,7 +183,9 @@ class MistralClient(ApiClient):
             return results
         path = f"/files/{job['output_file']}/content"
         content = self._request("GET", path).content.decode("utf-8", "replace")
-        for line in content.splitlines():
+        # Only at \n: splitlines() also splits at U+2028 and others, which JSON
+        # leaves as they are inside a text.
+        for line in content.split("\n"):
             if not line.strip():
                 continue
             record = self._object(line, path)

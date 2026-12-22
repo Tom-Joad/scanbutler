@@ -346,18 +346,21 @@ class ClaudeClient(ApiClient):
         """Stop a batch that is still running; requests already answered are still billed."""
         self._request("POST", f"/messages/batches/{job_id}/cancel")
 
-    def batch_results(self, job: dict[str, Any], model: str | None = None) -> dict[str, dict[str, Any]]:
+    def batch_results(self, job: dict[str, Any], model: str | None = None, count: bool = True) -> dict[str, dict[str, Any]]:
         """custom_id -> message, for every request that succeeded.
 
         Read from the batch's results path under ANTHROPIC_API_BASE rather
         than `results_url`, so a proxy or test server set there is used.
+        `count` is false for results fetched before, whose usage is counted.
         """
         results: dict[str, dict[str, Any]] = {}
         if not job.get("results_url"):
             return results
         path = f"/messages/batches/{job['id']}/results"
         content = self._request("GET", path).content.decode("utf-8", "replace")
-        for line in content.splitlines():
+        # Only at \n: splitlines() also splits at U+2028 and others, which JSON
+        # leaves as they are inside a text.
+        for line in content.split("\n"):
             if not line.strip():
                 continue
             record = self._object(line, path)
@@ -371,7 +374,8 @@ class ClaudeClient(ApiClient):
                 results[record["custom_id"]] = result["message"]
         # Counted under the name the request used (the OCR model unless
         # given): the answer may name the dated model instead.
-        self.count(list(results.values()), model or self.ocr_model, "batch")
+        if count:
+            self.count(list(results.values()), model or self.ocr_model, "batch")
         return results
 
     def delete_files(self, file_ids: list[str | None]) -> None:
