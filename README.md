@@ -1882,7 +1882,9 @@ tests/smoke.sh scanbutler:dev
 ```
 
 CI runs both together with `pip-audit`, shellcheck and `gitleaks` on every
-push. Images are built only
+push. pip-audit skips CVE-2026-137940 (pillow 13.0.0, ImageMath only, which
+Scanbutler doesn't use) until pillow ships a fix: an accepted exception of
+2026-12-22. Images are built only
 for version tags (`v*`) and manual runs of the workflow (`workflow_dispatch`), for `linux/amd64` and `linux/arm64`. Each image is
 signed with cosign and ships an SBOM and provenance.
 
