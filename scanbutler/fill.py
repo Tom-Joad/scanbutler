@@ -30,6 +30,7 @@ from pathlib import PurePath
 from typing import Any
 
 from .config import FILL_FIELDS, PaperlessFill, Profile, Settings
+from .fileio import read_prompt
 from .metadata import document_text, normalize_date
 from .ocr import Page
 from .paperless import PaperlessClient, PaperlessError, PaperlessForbidden, PaperlessUnavailable
@@ -307,7 +308,7 @@ def user_prompt(fill: PaperlessFill) -> str:
     Read for every document, so an edit applies without a restart.
     """
     try:
-        text = fill.prompt_file.read_text(encoding="utf-8").strip()
+        text = read_prompt(fill.prompt_file)
     except OSError:
         text = ""
     return text or DEFAULT_PROMPT

@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from .provider import http_client
+
 log = logging.getLogger(__name__)
 
 
@@ -114,8 +116,8 @@ def client_for(target) -> "PaperlessClient":
 class PaperlessClient:
     def __init__(self, url: str, token: str, timeout: float = 120.0, token_setting: str = "PAPERLESS_TOKEN") -> None:
         self._token_setting = token_setting
-        self._http = httpx.Client(
-            base_url=url.rstrip("/"),
+        self._http = http_client(
+            url.rstrip("/"),
             timeout=httpx.Timeout(timeout, connect=15.0),
             headers={"Authorization": f"Token {token}", "Accept": "application/json"},
         )

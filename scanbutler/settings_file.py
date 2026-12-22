@@ -41,9 +41,10 @@ from .config import (
     TRUE_WORDS,
     ConfigError,
     Settings,
+    clean_secret,
     default_work_dir,
 )
-from .fileio import locked, write_private, write_text
+from .fileio import locked, read_prompt, write_private, write_text
 
 FORMAT_VERSION = 1
 FILE_NAME = "settings.json"
@@ -480,7 +481,7 @@ class SettingsFile:
 def _text_file(field: Field, settings: Settings) -> str:
     """A TEXT_FILE field's text; empty without the file."""
     try:
-        return field.file(settings).read_text(encoding="utf-8").strip()
+        return read_prompt(field.file(settings))
     except OSError:
         return ""
 
@@ -497,6 +498,12 @@ def _normalize(field: Field, raw: str) -> str:
         raise Refused(f"{field.name} must be one line")
     if len(value) > MAX_VALUE:
         raise Refused(f"{field.name} is longer than {MAX_VALUE} characters")
+    if field.sent_to:
+        # Goes into a request header, which takes ASCII only.
+        try:
+            value = clean_secret(value)
+        except ValueError as exc:
+            raise Refused(f"{field.name} {exc}") from None
     if not value:
         return ""
     if field.kind == BOOL:

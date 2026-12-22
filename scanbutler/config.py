@@ -10,6 +10,7 @@ import contextvars
 import ipaddress
 import math
 import os
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,6 +55,28 @@ def _env() -> Mapping[str, str]:
 def _str(name: str, default: str) -> str:
     value = _env().get(name, "").strip()
     return value or default
+
+
+def clean_secret(value: str) -> str:
+    """A key or token without the invisible characters a copy from a web page or PDF may carry (U+200B, U+FEFF).
+
+    ValueError when it still can't be sent: a header takes ASCII only.
+    """
+    value = "".join(ch for ch in value if unicodedata.category(ch) != "Cf").strip()
+    if not value.isascii():
+        raise ValueError("holds a character no key or token has; copy it again")
+    return value
+
+
+def _secret(name: str, notes: list[str]) -> str:
+    raw = _env().get(name, "").strip()
+    try:
+        value = clean_secret(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} {exc}") from None
+    if value != raw:
+        notes.append(f"{name} held invisible characters; they are left out")
+    return value
 
 
 def _int(name: str, default: int, minimum: int = 0, maximum: int | None = None) -> int:
@@ -361,7 +384,7 @@ class PaperlessFill:
         return kind in self.existing_only
 
     @classmethod
-    def from_env(cls) -> "PaperlessFill":
+    def from_env(cls, notes: list[str]) -> "PaperlessFill":
         fields = _choices("PAPERLESS_FILL", FILL_FIELDS)
         custom = _names("PAPERLESS_FILL_CUSTOM_FIELDS")
         if "custom_fields" in fields and not custom:
@@ -376,7 +399,7 @@ class PaperlessFill:
             existing_only=_choices("PAPERLESS_FILL_EXISTING_ONLY", FILL_OBJECT_FIELDS, "tags,document_type"),
             custom_fields=custom,
             prompt_file=Path(prompt) if prompt else FILL_PROMPT_FILE,
-            token=_env().get("PAPERLESS_FILL_TOKEN", "").strip(),
+            token=_secret("PAPERLESS_FILL_TOKEN", notes),
             unfilled_tag=_str("PAPERLESS_FILL_UNFILLED_TAG", "scanbutler-unfilled"),
             marker_tag=_env().get("PAPERLESS_FILL_MARKER_TAG", "").strip(),
         )
@@ -580,9 +603,10 @@ class Settings:
 
     @classmethod
     def _from_env(cls, require_api_key: bool) -> "Settings":
-        api_key = _env().get("MISTRAL_API_KEY", "").strip()
-        anthropic_key = _env().get("ANTHROPIC_API_KEY", "").strip()
-        openai_key = _env().get("OPENAI_API_KEY", "").strip()
+        notes: list[str] = []
+        api_key = _secret("MISTRAL_API_KEY", notes)
+        anthropic_key = _secret("ANTHROPIC_API_KEY", notes)
+        openai_key = _secret("OPENAI_API_KEY", notes)
         # Addresses httpx can't send to: (name, text), see _http_url.
         address_problems: list[tuple[str, str]] = []
         openai_base = _http_url(
@@ -656,7 +680,7 @@ class Settings:
             )
             if _bool(f"{name.upper()}_ENABLED", True)
         ]
-        fill = PaperlessFill.from_env()
+        fill = PaperlessFill.from_env(notes)
         # Only asked for when an input names documents or fills in Paperless fields.
         llm_provider = (
             provider_setting("LLM_PROVIDER", default_provider, PROVIDERS)
@@ -675,12 +699,12 @@ class Settings:
             for name, split, default_source, naming in enabled
         ]
         paperless_url = _http_url("PAPERLESS_URL", _env().get("PAPERLESS_URL", "").strip(), "http://paperless:8000", address_problems)
-        paperless_token = _env().get("PAPERLESS_TOKEN", "").strip()
+        paperless_token = _secret("PAPERLESS_TOKEN", notes)
         if paperless_url and not paperless_token:
             raise ConfigError("PAPERLESS_URL is set but PAPERLESS_TOKEN is not")
         # The second input uploads with its own token, so its documents
         # belong to another Paperless user; by default on the same instance.
-        second_token = _env().get("PAPERLESS_2_TOKEN", "").strip()
+        second_token = _secret("PAPERLESS_2_TOKEN", notes)
         second_raw = _env().get("PAPERLESS_2_URL", "").strip()
         second_url = _http_url("PAPERLESS_2_URL", second_raw, "http://paperless:8000", address_problems) or paperless_url
         if second_raw and not second_token:
@@ -735,7 +759,6 @@ class Settings:
         log_level = _str("LOG_LEVEL", "INFO").upper()
         if log_level not in LOG_LEVELS:
             raise ConfigError(f"LOG_LEVEL must be one of {', '.join(LOG_LEVELS)}, got {log_level!r}")
-        notes: list[str] = []
         if not profiles and not api_enabled:
             raise ConfigError("STACKS_ENABLED and SCANNER_ENABLED are both off")
         if api_enabled and not _bool("OCRMYPDF_ENABLED", True):

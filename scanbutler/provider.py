@@ -83,6 +83,19 @@ class ApiLimitError(ApiError):
     """
 
 
+def http_client(base_url: str, **options: Any) -> httpx.Client:
+    """An httpx client; with an address httpx can't parse, one whose every request fails.
+
+    Such an address is named in a warning at start (config._http_url). It
+    must not end the service, whose other inputs may work: requests fail with
+    UnsupportedProtocol, as for an address without http://, and files wait.
+    """
+    try:
+        return httpx.Client(base_url=base_url, **options)
+    except httpx.InvalidURL:
+        return httpx.Client(**options)
+
+
 class ApiClient:
     """Throttled, retrying HTTP access to one provider account."""
 
@@ -100,8 +113,8 @@ class ApiClient:
         max_rps: float,
         rate_file: Path | None,
     ) -> None:
-        self._http = httpx.Client(
-            base_url=api_base,
+        self._http = http_client(
+            api_base,
             timeout=httpx.Timeout(timeout, connect=30.0),
             headers={"Accept": "application/json", **headers},
         )
