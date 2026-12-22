@@ -1130,8 +1130,13 @@ line per row, with no columns.
 Failure handling:
 
 - **Paperless unreachable, or token rejected.** The file stays in the inbox,
-  and the input retries after 5 minutes. A file that is still being consumed
+  and the input retries after 5 minutes. The same goes for a redirect or a
+  login page in front of Paperless. A file that is still being consumed
   is not uploaded a second time after a restart: the task id is stored.
+- **The answer to an upload gets lost** (a timeout, a restart). The next try
+  uploads the same file again; if Paperless then calls it a duplicate, the
+  existing document is this file's own. It gets its text and fields if it was
+  added since the first upload, and the original goes to `archive/`.
 - **Paperless rejects the document.** The file moves to `failed/` with
   Paperless's message in the `.error.txt`.
 - **Duplicates** move to `failed/duplicates/`, without an `.error.txt`: there
