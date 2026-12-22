@@ -78,7 +78,7 @@ jobs:
       # never reach a commit: checked over the whole history.
       - name: No Claude Code local settings
         run: |
-          found=$(git log --all --format= --name-only -- ':(glob)**/.claude/settings.local.json' | sort -u)
+          found=$(git log --all --full-history --format= --name-only -- ':(glob)**/.claude/settings.local.json' | sort -u)
           if [ -n "$found" ]; then
             echo "::error::Claude Code local settings in the history: $found. Rotate any secret in them, then remove the file from the history."
             exit 1
@@ -120,6 +120,29 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # A rebuild of an older tag (a manual run on it, a re-run of its job)
+      # must not move `latest` or its `X.Y` back: they follow the newest
+      # release tag, and the newest of its minor series. Fails closed: no
+      # tag list, no push.
+      - name: Newest release?
+        id: rank
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          is_latest=false is_minor=false
+          if [ "$REF_TYPE" = tag ] && [[ "$REF_NAME" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
+            series="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}."
+            version="${REF_NAME#v}"
+            tags="$(git ls-remote --tags --refs origin 'v*' | sed -nE 's|.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p')"
+            newest="$(printf '%s\n%s\n' "$tags" "$version" | sort -V | tail -n 1)"
+            newest_minor="$(printf '%s\n%s\n' "$tags" "$version" | awk -v s="$series" 'index($0, s) == 1' | sort -V | tail -n 1)"
+            [ "$newest" != "$version" ] || is_latest=true
+            [ "$newest_minor" != "$version" ] || is_minor=true
+          fi
+          echo "latest=$is_latest" >> "$GITHUB_OUTPUT"
+          echo "minor=$is_minor" >> "$GITHUB_OUTPUT"
+
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -127,11 +150,12 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.rank.outputs.minor }}
             type=sha
-          # `latest` comes with the semver tags of a release tag only (the
-          # default `latest=auto`): a manual run on main publishes `sha-…`
-          # and nothing users pull.
+          # `latest` only for the newest release tag (step above): a manual
+          # run on main publishes `sha-…` and nothing users pull.
+          flavor: |
+            latest=${{ steps.rank.outputs.latest }}
 
       - name: Build and push
         id: build
