@@ -123,3 +123,52 @@ def test_api_refuses_an_image_with_too_many_frames(tmp_path, monkeypatch):
     broken = b"\x89PNG\r\n\x1a\n" + b"not an image"
     assert client.post("/api/v1/jobs", headers=headers, content=broken).status_code == 422
     assert [j["status"] for j in jobs.all()] == ["queued"]
+
+
+def _transparent(mode: str) -> Image.Image:
+    """Black bars on a transparent page, whose hidden colour is black too."""
+    alpha = _text_page("L", 0, 255)
+    page = Image.new("LA" if mode == "LA" else "RGBA", alpha.size, 0)
+    page.putalpha(alpha)
+    if mode == "P":  # a palette image with one transparent colour
+        page = Image.new("P", alpha.size, 0)
+        page.putpalette([0, 0, 0, 0, 0, 0])
+        page.paste(1, mask=alpha.convert("1"))
+        page.info["transparency"] = 0
+    return page
+
+
+@pytest.mark.parametrize(("mode", "suffix"), [("RGBA", "png"), ("LA", "png"), ("P", "png"), ("RGBA", "webp")])
+def test_a_transparent_page_is_white(tmp_path, mode, suffix):
+    src = tmp_path / f"scan.{suffix}"
+    options = {"lossless": True} if suffix == "webp" else {}
+    _transparent(mode).save(src, **options)
+    dst = tmp_path / "scan.pdf"
+
+    images.to_pdf(src, dst)
+
+    page = _render_grey(dst)
+    width, height = page.size
+    assert page.getpixel((2, 2)) > 240  # paper
+    assert page.getpixel((width // 2, int(height * 50 / 300))) < 15  # the first bar
+
+
+def test_transparency_keeps_grey_pages_grey():
+    assert images.to_8bit(_transparent("LA")).mode == "L"
+    assert images.to_8bit(_transparent("RGBA")).mode == "RGB"
+    half = Image.new("RGBA", (2, 2), (0, 0, 0, 128))
+    assert images.to_8bit(half).getpixel((0, 0)) == (127, 127, 127)
+
+
+def test_a_phone_photo_with_a_second_picture_is_one_page(tmp_path):
+    # Phones store a gain map or a preview as the second picture of an MPO file.
+    src = tmp_path / "photo.jpg"
+    _text_page("RGB", 255, 0).save(src, "MPO", save_all=True, append_images=[Image.new("RGB", (100, 75), "grey")])
+    with Image.open(src) as photo:
+        assert photo.format == "MPO" and photo.n_frames == 2
+
+    assert images.check(src) == 1
+    images.to_pdf(src, tmp_path / "photo.pdf")
+
+    with pikepdf.open(tmp_path / "photo.pdf") as pdf:
+        assert len(pdf.pages) == 1

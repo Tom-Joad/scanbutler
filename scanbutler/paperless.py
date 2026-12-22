@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from .provider import http_client
+
 log = logging.getLogger(__name__)
 
 
@@ -40,17 +42,32 @@ _DUPLICATE = re.compile(r"\bduplicate\b", re.IGNORECASE)
 _DOCUMENT_ID = re.compile(r"\(#(\d+)\)")
 
 
-def duplicate_of(message: str) -> int | None | bool:
+def duplicate_of(message: str, filename: str = "") -> int | None | bool:
     """For a task message about a duplicate: the existing document's id (None if
-    Paperless didn't name one); False for any other message."""
+    Paperless didn't name one); False for any other message.
+
+    Paperless's messages name the uploaded file: `filename` is taken out
+    first, as "duplicate" or "(#5)" may be part of it.
+    """
+    if filename:
+        message = message.replace(filename, " ")
     if not _DUPLICATE.search(message):
         return False
-    found = _DOCUMENT_ID.search(message)
-    return int(found.group(1)) if found else None
+    # The last one: the existing document's title comes before its id.
+    found = _DOCUMENT_ID.findall(message)
+    return int(found[-1]) if found else None
 
 
 class PaperlessUnavailable(RuntimeError):
-    """Paperless can't be reached or refuses the token; try again later."""
+    """Paperless can't be reached or refuses the token; try again later.
+
+    `maybe_received`: Paperless may have acted on the request all the same,
+    only its answer didn't arrive.
+    """
+
+    def __init__(self, message: str, maybe_received: bool = False) -> None:
+        super().__init__(message)
+        self.maybe_received = maybe_received
 
 
 class PaperlessForbidden(PaperlessUnavailable):
@@ -86,7 +103,8 @@ def task_message(task: dict) -> str:
     for key in ("result", "result_data", "status_display"):
         value = task.get(key)
         if value:
-            return str(value)[:300]
+            # Room for a long file name, which Paperless puts first, twice.
+            return str(value)[:1000]
     return "no details from Paperless"
 
 
@@ -98,8 +116,8 @@ def client_for(target) -> "PaperlessClient":
 class PaperlessClient:
     def __init__(self, url: str, token: str, timeout: float = 120.0, token_setting: str = "PAPERLESS_TOKEN") -> None:
         self._token_setting = token_setting
-        self._http = httpx.Client(
-            base_url=url.rstrip("/"),
+        self._http = http_client(
+            url.rstrip("/"),
             timeout=httpx.Timeout(timeout, connect=15.0),
             headers={"Authorization": f"Token {token}", "Accept": "application/json"},
         )
@@ -111,28 +129,51 @@ class PaperlessClient:
         try:
             response = self._http.request(method, path, **kwargs)
         except httpx.TransportError as exc:
-            raise PaperlessUnavailable(f"{type(exc).__name__}: {exc}") from exc
+            sent = not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.UnsupportedProtocol))
+            raise PaperlessUnavailable(f"{type(exc).__name__}: {exc}", maybe_received=sent) from exc
+        if 300 <= response.status_code < 400:
+            # Where to isn't named: a login page's address may carry a token.
+            raise PaperlessUnavailable(f"HTTP {response.status_code}: redirected, by a login page or to https; check Paperless's address")
         if response.status_code in (401, 403):
             kind = PaperlessForbidden if response.status_code == 403 else PaperlessUnavailable
             raise kind(f"HTTP {response.status_code}: token rejected, check {self._token_setting}")
         if response.status_code >= 500:
-            raise PaperlessUnavailable(f"HTTP {response.status_code}: {response.text[:200]}")
+            raise PaperlessUnavailable(f"HTTP {response.status_code}: {response.text[:200]}", maybe_received=True)
         if response.status_code >= 400:
             raise PaperlessError(f"{path}: HTTP {response.status_code}: {response.text[:300]}")
         return response
+
+    def _json(self, method: str, path: str, **kwargs: Any) -> Any:
+        """The answer's JSON. Anything else, such as a login page, isn't Paperless's: the file waits."""
+        response = self._request(method, path, **kwargs)
+        try:
+            return response.json()
+        except ValueError:
+            raise PaperlessUnavailable(
+                f"{path}: the answer is not Paperless's (no JSON); check its address and what is in front of it", maybe_received=True
+            ) from None
+
+    def reachable(self) -> bool:
+        """Whether Paperless answers at all, after a request that failed: an outage, or only that one request?"""
+        try:
+            self._request("GET", "/api/documents/", params={"page_size": 1, "truncate_content": "true"})
+        except (PaperlessForbidden, PaperlessError):
+            return True
+        except PaperlessUnavailable:
+            return False
+        return True
 
     def upload(self, pdf: Path, filename: str, tags: list[int]) -> str:
         """Start consumption of `pdf`; returns the consumption task id."""
         # A list value becomes one form field per tag, as the API expects.
         data = {"tags": [str(tag) for tag in tags]} if tags else {}
         with pdf.open("rb") as handle:
-            response = self._request(
+            task_id = self._json(
                 "POST",
                 "/api/documents/post_document/",
                 files={"document": (filename, handle, "application/pdf")},
                 data=data,
             )
-        task_id = response.json()
         if not isinstance(task_id, str) or not task_id:
             raise PaperlessError(f"unexpected upload answer: {str(task_id)[:200]}")
         return task_id
@@ -143,7 +184,7 @@ class PaperlessClient:
 
     def document(self, document_id: int) -> dict:
         """One document with its content, title, tags, correspondent, type, date and custom fields."""
-        return self._request("GET", f"/api/documents/{document_id}/").json()
+        return self._json("GET", f"/api/documents/{document_id}/")
 
     def update_document(self, document_id: int, fields: dict) -> None:
         """Change the given fields of a document; tags and custom_fields replace the whole list."""
@@ -159,13 +200,13 @@ class PaperlessClient:
         if share_with:
             users = {"users": list(share_with), "groups": []}
             body["set_permissions"] = {"view": users, "change": users}
-        return self._request("POST", f"/api/{kind}/", json=body).json()
+        return self._json("POST", f"/api/{kind}/", json=body)
 
     def custom_fields(self) -> list[dict]:
         return self._all("/api/custom_fields/")
 
     def task(self, task_id: str) -> dict | None:
-        result = self._request("GET", "/api/tasks/", params={"task_id": task_id}).json()
+        result = self._json("GET", "/api/tasks/", params={"task_id": task_id})
         items = result.get("results", []) if isinstance(result, dict) else result
         return items[0] if items else None
 
@@ -173,7 +214,7 @@ class PaperlessClient:
         """The items of a paginated list endpoint, a page at a time: a caller that stops early fetches no further pages."""
         page = 1
         while True:
-            result = self._request("GET", path, params={**(params or {}), "page": page, "page_size": 100}).json()
+            result = self._json("GET", path, params={**(params or {}), "page": page, "page_size": 100})
             yield from result.get("results", [])
             if not result.get("next"):
                 return

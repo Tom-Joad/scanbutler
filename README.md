@@ -271,8 +271,8 @@ docker compose exec scanbutler scanbutler user add anna
    A job takes minutes instead of seconds and costs half as much. Job ids
    and results are stored as soon as they exist, so an interrupted run never
    pays for a page twice. A batch, with its results, is deleted at Anthropic
-   as soon as its results are fetched. A chunk that fails inside a batch is
-   retried directly. A page Claude refuses or leaves out gets Tesseract's
+   as soon as its results are fetched. A chunk that fails inside a batch, or
+   whose batch no longer exists, is sent again directly, at full price. A page Claude refuses or leaves out gets Tesseract's
    text instead; the log shows `ocr pages unread, using the text layer` with
    the page numbers. `OCR_MODE=direct` skips the batch API.
 
@@ -363,6 +363,13 @@ docker compose exec scanbutler scanbutler user add anna
 The original file then moves to `archive/`. A file that fails moves to
 `failed/` together with an `.error.txt`. Move it back into `inbox/` to retry:
 OCR that was already paid for is reused.
+
+A scan that arrives under the same file name while the first one is still
+being processed stays in the inbox and is processed next. A finished file that
+can't be moved, for example because `PUID`/`PGID` may read but not change the
+folder, stays in the inbox too; the log says
+`file can't be moved out of the inbox` once. It is not processed again: only
+the move is tried again, every 10 minutes.
 
 To check that a PDF really has a text layer, open it and search for a word
 with Ctrl+F, or select the text. In the document's font list, the invisible
@@ -1123,8 +1130,13 @@ line per row, with no columns.
 Failure handling:
 
 - **Paperless unreachable, or token rejected.** The file stays in the inbox,
-  and the input retries after 5 minutes. A file that is still being consumed
+  and the input retries after 5 minutes. The same goes for a redirect or a
+  login page in front of Paperless. A file that is still being consumed
   is not uploaded a second time after a restart: the task id is stored.
+- **The answer to an upload gets lost** (a timeout, a restart). The next try
+  uploads the same file again; if Paperless then calls it a duplicate, the
+  existing document is this file's own. It gets its text and fields if it was
+  added since the first upload, and the original goes to `archive/`.
 - **Paperless rejects the document.** The file moves to `failed/` with
   Paperless's message in the `.error.txt`.
 - **Duplicates** move to `failed/duplicates/`, without an `.error.txt`: there
@@ -1396,7 +1408,10 @@ A document done gets the progress tag (`--progress-tag`, default
 `scanbutler-backfill`) instead of the marker tag; one Claude can't fill
 (too little text, no usable answer) gets the unfilled tag. Both are left out
 by the next run, so stopping and starting again costs nothing twice; a run
-picks up its stopped batch first, with the choices it was started with. To
+picks up its stopped batch first, with the choices it was started with. If
+Paperless goes away while the answers are written, the run ends and keeps the
+batch: the next one writes the rest without asking Claude again. The tags are
+used by their exact name (upper and lower case aside). To
 retry the unfilled ones, select them with `--tag scanbutler-unfilled`.
 `fill --abandon` cancels a stopped run's batch instead. The admin can do
 all of this on the web interface's [Fill page](#web-interface) too.

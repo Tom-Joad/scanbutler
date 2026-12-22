@@ -891,6 +891,17 @@ def test_one_fill_token_for_two_instances_is_refused(env):
         ("monetary", "VAT 1,234.50 USD", "USD1234.50"),
         ("integer", "12345678901", None),
         ("float", "1.234,5", 1234.5),
+        ("float", "1.234", 1.234),
+        ("float", "-12,345", -12.345),
+        ("float", 1.234, 1.234),
+        ("float", "0.125", 0.125),
+        ("float", "1.234.567", 1234567.0),
+        ("float", "1,234,567", 1234567.0),
+        ("float", "1.234,567", 1234.567),
+        ("integer", "1.234", 1234),
+        ("integer", "1,234", 1234),
+        ("integer", 1234, 1234),
+        ("monetary", "1,234 USD", "USD1234.00"),
     ],
 )
 def test_amounts_and_numbers(data_type, raw, expected):

@@ -31,7 +31,7 @@ from . import fill, keycheck
 from .config import Profile, Settings
 from .fill import KINDS, Catalog, Filler, RunChoice, build_request, content_page
 from .metadata import document_text
-from .paperless import PaperlessError, PaperlessUnavailable, client_for
+from .paperless import PaperlessError, PaperlessForbidden, PaperlessUnavailable, client_for
 from .provider import Providers, pick
 
 log = logging.getLogger(__name__)
@@ -176,8 +176,8 @@ def parse_ids(text: str) -> tuple[tuple[int, int], ...]:
 
 def tag_id(catalog: Catalog, name: str) -> int | None:
     """The id of the tag of exactly that name (case aside); a near spelling doesn't count here."""
-    wanted = name.strip().casefold()
-    return next((o["id"] for o in catalog.objects.get("tags", []) if str(o.get("name", "")).casefold() == wanted), None)
+    found = catalog.named("tags", name)
+    return found["id"] if found else None
 
 
 def select(filler: Filler, catalog: Catalog, selection: Selection, choice: RunChoice) -> list[dict]:
@@ -567,8 +567,8 @@ class Run:
         if self._stop.is_set():
             self.stop()
         job = self.claude.wait_batch(state["batch"], poll_seconds, max_wait_seconds)
-        results = self.claude.batch_results(job, self.claude.llm_model)
-        for document_id in state["documents"]:
+        results = self.claude.batch_results(job, self.claude.llm_model, count=not state.get("counted"))
+        for position, document_id in enumerate(state["documents"]):
             message = results.get(f"doc-{document_id}")
             if message is None:
                 # Errored, expired or cancelled: untouched, so a later run tries again.
@@ -578,22 +578,38 @@ class Run:
                 proposal, reason = self.filler.interpret(message_json(message, "chat (paperless_fill)"))
             except Unusable as exc:
                 proposal, reason = None, str(exc)[:200]
-            self._write(document_id, proposal, reason, choice)
+            try:
+                self._write(document_id, proposal, reason, choice)
+            except PaperlessUnavailable as exc:
+                # The answers are paid for and stay at Anthropic: the next run writes the rest.
+                left = state["documents"][position:]
+                self._save({**state, "documents": left, "counted": True})
+                raise PaperlessUnavailable(
+                    f"Paperless can't be reached ({exc}); the batch is kept, and the next run writes its {len(left)} documents left"
+                ) from exc
         self._delete(state["batch"])
         self.state_path.unlink(missing_ok=True)
         self.batch = ""
         log.info("fill batch done", extra={"job": state["batch"], **self.counts})
 
     def _write(self, document_id: int, proposal, reason: str, choice: RunChoice) -> None:
+        """Write one answer; PaperlessUnavailable when Paperless is down, and not only failing on this document."""
         if proposal is None:
             log.info("paperless fields left unfilled", extra={"document": document_id, "reason": reason})
-        try:
-            self.filler.write(document_id, proposal, choice=choice)
-        except (PaperlessError, PaperlessUnavailable) as exc:
-            # Untouched and without a tag: a later run tries it again.
-            log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:300]})
-            self.count("not written")
-            return
+        for last_try in (False, True):
+            try:
+                self.filler.write(document_id, proposal, choice=choice)
+                break
+            except (PaperlessError, PaperlessUnavailable) as exc:
+                if isinstance(exc, PaperlessUnavailable) and not isinstance(exc, PaperlessForbidden):
+                    if not self.filler.client.reachable():
+                        raise
+                    if not last_try:
+                        continue  # it may have been a moment's outage
+                # Untouched and without a tag: a later run tries it again.
+                log.warning("paperless fields not filled", extra={"document": document_id, "error": str(exc)[:300]})
+                self.count("not written")
+                return
         self.count("filled" if proposal is not None else "unfilled")
 
 

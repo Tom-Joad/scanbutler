@@ -47,12 +47,14 @@ def count_pdfs(directory, exclude=None) -> int:
         return 0
 
 
-def describe_error(exc: httpx.HTTPError) -> str:
+def describe_error(exc: httpx.HTTPError | httpx.InvalidURL) -> str:
     """A log-safe error text.
 
     httpx puts the full URL into its messages; for a Home Assistant webhook
     the id in that URL is the only secret, so it must not reach the log.
     """
+    if isinstance(exc, httpx.InvalidURL):
+        return "the address is not valid"  # its message may quote part of it
     if isinstance(exc, httpx.HTTPStatusError):
         response = exc.response
         body = " ".join(response.text.split())[:200]
@@ -122,7 +124,7 @@ class QueueReporter:
         try:
             response = client.post(self.url, json=state, timeout=self.timeout)
             response.raise_for_status()
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             # Never let the receiver being down affect processing; try again next check.
             error = describe_error(exc)
             # Retries run every few seconds; repeat an unchanged error only once

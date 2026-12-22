@@ -163,7 +163,7 @@ def _describe(exc: Exception) -> str:
     """The error without the URL: a mirror URL may carry credentials."""
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
-    if isinstance(exc, httpx.HTTPError):
+    if isinstance(exc, (httpx.HTTPError, httpx.InvalidURL)):
         return type(exc).__name__
     return f"{type(exc).__name__}: {exc}"
 
@@ -189,7 +189,7 @@ def prepare(languages: list[str], cache_dir: Path, system: Path | None, base_url
         for attempt in (1, 2):
             try:
                 download(url, path, expected)
-            except (httpx.HTTPError, OSError, ValueError) as exc:
+            except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
                 if attempt == 2:
                     log.warning("language not available, left out", extra={"language": code, "error": _describe(exc)})
                     result.missing.append(code)

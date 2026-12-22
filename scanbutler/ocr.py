@@ -22,6 +22,7 @@ import pikepdf
 from . import priority
 from .fileio import write_json
 from .pdfops import Ink
+from .provider import ApiError
 
 log = logging.getLogger(__name__)
 
@@ -256,8 +257,16 @@ def _run_batches(
         wanted = [start for start in job["chunks"] if start in by_start]
         if not wanted:
             continue
-        finished = backend.wait_batch(job["job"], options.poll_seconds, options.max_wait_seconds)
-        results = backend.batch_results(finished)
+        try:
+            finished = backend.wait_batch(job["job"], options.poll_seconds, options.max_wait_seconds)
+            results = backend.batch_results(finished)
+        except ApiError as exc:
+            if exc.status != 404:
+                raise
+            # Expired, deleted or made with another account's key: asking for
+            # it again would fail every retry. Its chunks go to direct OCR.
+            log.warning("batch job no longer exists", extra={"job": job["job"], "chunks": len(wanted)})
+            finished, results = {}, {}
         for start in wanted:
             body = results.get(_custom_id(start))
             if body is None:

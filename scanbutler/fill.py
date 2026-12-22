@@ -30,6 +30,7 @@ from pathlib import PurePath
 from typing import Any
 
 from .config import FILL_FIELDS, PaperlessFill, Profile, Settings
+from .fileio import read_prompt
 from .metadata import document_text, normalize_date
 from .ocr import Page
 from .paperless import PaperlessClient, PaperlessError, PaperlessForbidden, PaperlessUnavailable
@@ -256,6 +257,11 @@ class Catalog:
         names = {o["name"] for o in self.objects.get(field_name, []) if o.get("name") and o["name"].casefold() not in skip}
         return sorted(names, key=str.casefold)
 
+    def named(self, field_name: str, name: str) -> dict | None:
+        """The object of exactly that name, case aside."""
+        wanted = name.strip().casefold()
+        return next((o for o in self.objects.get(field_name, []) if str(o.get("name", "")).casefold() == wanted), None)
+
     def name_of(self, field_name: str, object_id: Any) -> Any:
         """An object's name for the dry run; its id if the token can't see it, None for none."""
         if object_id is None:
@@ -307,7 +313,7 @@ def user_prompt(fill: PaperlessFill) -> str:
     Read for every document, so an edit applies without a restart.
     """
     try:
-        text = fill.prompt_file.read_text(encoding="utf-8").strip()
+        text = read_prompt(fill.prompt_file)
     except OSError:
         text = ""
     return text or DEFAULT_PROMPT
@@ -317,7 +323,7 @@ _HINTS = {
     "date": "a date as YYYY-MM-DD",
     "boolean": "true or false",
     "integer": "a whole number",
-    "float": "a number",
+    "float": "a number with a decimal point and no thousands separators",
     "monetary": "an amount with its ISO currency code, such as EUR12.50",
     "url": "a web address",
 }
@@ -546,6 +552,10 @@ def custom_value(definition: dict, raw: Any) -> Any:
         lowered = text.casefold()
         return True if lowered in _TRUE else False if lowered in _FALSE else None
     if kind in ("integer", "float"):
+        if kind == "float" and re.fullmatch(r"-?\d+[.,]\d+", text):
+            # One separator is the decimal one here, also with three places:
+            # "1.234" is a meter reading or a rate, not an amount.
+            return float(text.replace(",", "."))
         number = _number(text)
         if number is None:
             return None
@@ -689,11 +699,15 @@ class Filler:
         owner = document.get("owner")
         return (owner,) if not self.shares_client and isinstance(owner, int) else ()
 
-    def _object(self, catalog: Catalog, field_name: str, name: str, share_with: tuple[int, ...]) -> dict:
-        """The object of that name, created if there is none."""
+    def _object(self, catalog: Catalog, field_name: str, name: str, share_with: tuple[int, ...], exact: bool = False) -> dict:
+        """The object of that name, created if there is none; `exact`: a similar name is another one."""
+
+        def find(known: Catalog) -> dict | None:
+            return known.named(field_name, name) if exact else known.indexes[field_name].find(name)
+
         # Two documents at once must not create the same name twice.
         with _CREATE_LOCK:
-            obj = catalog.indexes[field_name].find(name)
+            obj = find(catalog)
             if obj is not None:
                 return obj
             try:
@@ -701,7 +715,7 @@ class Filler:
             except PaperlessError:
                 # Paperless refuses a second object of a name: someone created
                 # it since the lists were read. Take that one.
-                obj = NameIndex(self.client.objects(KINDS[field_name], full_perms=False), field_name).find(name)
+                obj = find(Catalog({field_name: self.client.objects(KINDS[field_name], full_perms=False)}, []))
                 if obj is None:
                     raise
             catalog.add(field_name, obj)
@@ -751,8 +765,11 @@ class Filler:
         return result
 
     def _own_tags(self, catalog: Catalog, names: list[str], share_with: tuple[int, ...]) -> list[int]:
-        """Ids of the tags Scanbutler sets itself (marker, unfilled), created if missing."""
-        return [self._object(catalog, "tags", name, share_with)["id"] for name in names if name]
+        """Ids of the tags Scanbutler sets itself (marker, unfilled, progress), created if missing.
+
+        By their exact name: a run looks for them that way to skip what is done.
+        """
+        return [self._object(catalog, "tags", name, share_with, exact=True)["id"] for name in names if name]
 
     def apply(self, document_id: int, proposal: Proposal | None, content: str | None = None) -> bool:
         """Write the proposal (None: only the unfilled tag) in one PATCH; True if `content` went with it.
@@ -974,14 +991,14 @@ def _result(current: dict, proposed: dict | None, catalog: Catalog, own_names: l
     for field_name in ("title", "created", "correspondent", "document_type"):
         if proposed.get(field_name) is not None:
             out[field_name] = proposed[field_name]
-    own = [_named(catalog, "tags", name) for name in own_names if name]
+    own = [_own_tag(catalog, name) for name in own_names if name]
     out["tags"] = list(dict.fromkeys([*current["tags"], *proposed.get("tags", []), *own]))
     return out
 
 
-def _named(catalog: Catalog, field_name: str, name: str) -> str:
-    """The name of an existing object as Paperless spells it, or the name marked as new."""
-    obj = catalog.indexes[field_name].find(name)
+def _own_tag(catalog: Catalog, name: str) -> str:
+    """The name of an existing tag as Paperless spells it, or the name marked as new."""
+    obj = catalog.named("tags", name)
     return obj["name"] if obj is not None else f"{name} (new)"
 
 

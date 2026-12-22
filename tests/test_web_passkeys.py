@@ -215,3 +215,22 @@ def test_old_anonymous_challenges_make_room(monkeypatch):
     with pytest.raises(passkeys.TooManyChallenges):
         challenges.new("register", 1, b"r")
     challenges.new("login", None, b"still")  # logins are not held up by registrations
+
+
+@pytest.mark.parametrize("credential_id", ["schlüssel", "\U0001f511", "\ud800"])
+def test_a_credential_id_that_is_not_ascii_is_not_accepted(setup, credential_id):
+    client, _ = setup
+    device = Authenticator()
+    add_passkey(client, device)
+    client.delete("/api/session")
+    start = client.post("/api/session/passkey/options").json()
+    credential = {**device.get(start["options"]), "id": credential_id}
+
+    answer = client.post(
+        "/api/session/passkey",
+        content=json.dumps({"ticket": start["ticket"], "credential": credential}),
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert answer.status_code == 401
+    assert passkey_login(client, device).status_code == 200
