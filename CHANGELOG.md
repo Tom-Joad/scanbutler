@@ -1282,6 +1282,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.7.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.4...v2.7.0
 [2.6.4]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.3...v2.6.4
 [2.6.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.2...v2.6.3
 [2.6.2]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.1...v2.6.2
