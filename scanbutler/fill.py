@@ -323,7 +323,7 @@ _HINTS = {
     "date": "a date as YYYY-MM-DD",
     "boolean": "true or false",
     "integer": "a whole number",
-    "float": "a number",
+    "float": "a number with a decimal point and no thousands separators",
     "monetary": "an amount with its ISO currency code, such as EUR12.50",
     "url": "a web address",
 }
@@ -552,6 +552,10 @@ def custom_value(definition: dict, raw: Any) -> Any:
         lowered = text.casefold()
         return True if lowered in _TRUE else False if lowered in _FALSE else None
     if kind in ("integer", "float"):
+        if kind == "float" and re.fullmatch(r"-?\d+[.,]\d+", text):
+            # One separator is the decimal one here, also with three places:
+            # "1.234" is a meter reading or a rate, not an amount.
+            return float(text.replace(",", "."))
         number = _number(text)
         if number is None:
             return None
