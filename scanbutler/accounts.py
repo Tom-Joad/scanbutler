@@ -458,6 +458,8 @@ class Accounts:
 
     def credential(self, credential_id: str) -> tuple[dict, dict] | None:
         """(user row, passkey) for a credential id, copies; None when unknown."""
+        if not credential_id.isascii():
+            return None  # no base64url, so nobody's; compare_digest takes ASCII text only
         for row in self._users.load().get("users", []):
             for passkey in row.get("passkeys", []):
                 if hmac.compare_digest(passkey.get("credential_id", ""), credential_id):
