@@ -364,6 +364,13 @@ The original file then moves to `archive/`. A file that fails moves to
 `failed/` together with an `.error.txt`. Move it back into `inbox/` to retry:
 OCR that was already paid for is reused.
 
+A scan that arrives under the same file name while the first one is still
+being processed stays in the inbox and is processed next. A finished file that
+can't be moved, for example because `PUID`/`PGID` may read but not change the
+folder, stays in the inbox too; the log says
+`file can't be moved out of the inbox` once. It is not processed again: only
+the move is tried again, every 10 minutes.
+
 To check that a PDF really has a text layer, open it and search for a word
 with Ctrl+F, or select the text. In the document's font list, the invisible
 layer shows up as `GlyphLessFont`.

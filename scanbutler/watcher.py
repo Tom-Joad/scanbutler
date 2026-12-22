@@ -16,8 +16,9 @@ import signal
 import threading
 import time
 import traceback
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from . import logging_setup, priority, retention
@@ -45,10 +46,25 @@ FOLDER_RETRY_SECONDS = 60
 # with a clear error). A file still waiting after this long is named in the
 # log once, with the reason.
 INCOMPLETE_GRACE_SECONDS = 600
+# How often the move of a finished file that couldn't be moved is tried again.
+MOVE_RETRY_SECONDS = 600
 
 
 class EmptyFile(ValueError):
     """A file of 0 bytes: nothing to process, retrying won't help."""
+
+
+class CannotMove(OSError):
+    """A finished file can't leave the inbox; it is still there, whole."""
+
+
+@dataclass
+class Unmoved:
+    """A finished file that couldn't leave the inbox: only its move is left to do."""
+
+    signature: tuple[int, int] | None
+    finish: Callable[[], None]
+    retry_at: float
 
 
 class InboxWatcher:
@@ -79,6 +95,7 @@ class InboxWatcher:
         # path -> monotonic time it was first seen, however often it changed since
         self._first_seen: dict[Path, float] = {}
         self._waiting_logged: set[Path] = set()
+        self._unmoved: dict[Path, Unmoved] = {}
 
     def _candidates(self) -> list[Path]:
         inbox = self.profile.inbox
@@ -95,6 +112,12 @@ class InboxWatcher:
             self._seen.pop(path, None)
             return False
         size, mtime = stat.st_size, stat.st_mtime_ns
+        if (unmoved := self._unmoved.get(path)) is not None:
+            if unmoved.signature == (size, mtime):
+                if now >= unmoved.retry_at:
+                    self._settle(path, unmoved.signature, unmoved.finish)
+                return False
+            del self._unmoved[path]  # another scan under the same name
         self._first_seen.setdefault(path, now)
         previous = self._seen.get(path)
         grace = max(INCOMPLETE_GRACE_SECONDS, self.settings.stable_seconds)
@@ -137,11 +160,50 @@ class InboxWatcher:
         return False
 
     def _move(self, src: Path, root: Path, folder: PurePosixPath) -> Path:
-        target_dir = root / folder
-        target_dir.mkdir(parents=True, exist_ok=True)
-        target = unique_path(target_dir, src.stem, src.suffix)
-        shutil.move(str(src), target)
+        target = None
+        try:
+            target_dir = root / folder
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target = unique_path(target_dir, src.stem, src.suffix)
+            shutil.move(str(src), target)
+        except OSError as exc:
+            # move() copies what it can't rename. With the original still in
+            # the inbox, the copy (maybe cut off) goes: one more would come
+            # with every try, until the disk is full.
+            if target is not None and src.exists():
+                target.unlink(missing_ok=True)
+            raise CannotMove(f"{type(exc).__name__}: {exc}") from exc
         return target
+
+    def _settle(self, path: Path, before: tuple[int, int] | None, finish: Callable[[], None]) -> None:
+        """Move a finished file out of the inbox with `finish`, unless another one took its name meanwhile.
+
+        One that can't be moved stays, and isn't processed again: only the
+        move is tried again, every MOVE_RETRY_SECONDS.
+        """
+        source = path.relative_to(self.profile.inbox).as_posix()
+        if self._signature(path) != before:
+            # What is there now was never read: it stays and is processed next.
+            self._unmoved.pop(path, None)
+            log.warning("file changed while processing, processing it again", extra={"profile": self.profile.name, "source": source})
+            return
+        try:
+            finish()
+        except CannotMove as exc:
+            if path not in self._unmoved:
+                log.error(
+                    "file can't be moved out of the inbox",
+                    extra={
+                        "profile": self.profile.name,
+                        "source": source,
+                        "error": str(exc)[:300],
+                        "hint": "check that PUID/PGID may write to the inbox and to its target, and that the disk isn't full",
+                        "retry_minutes": MOVE_RETRY_SECONDS // 60,
+                    },
+                )
+            self._unmoved[path] = Unmoved(before, finish, time.monotonic() + MOVE_RETRY_SECONDS)
+        else:
+            self._unmoved.pop(path, None)
 
     def _skip_probe(self) -> None:
         """The file said nothing about the accounts: let another one probe."""
@@ -160,6 +222,10 @@ class InboxWatcher:
         self._move(path, self.profile.archive, folder)
         if self.profile.upload:
             mark_archived(self.settings, self.profile, digest)
+
+    def _fail(self, path: Path, folder: PurePosixPath, note: str) -> None:
+        target = self._move(path, self.profile.failed, folder)
+        target.with_name(target.name + ".error.txt").write_text(note, encoding="utf-8")
 
     @staticmethod
     def _signature(path: Path) -> tuple[int, int] | None:
@@ -191,7 +257,8 @@ class InboxWatcher:
             log.info("identical file in progress, trying later", extra={"source": (folder / path.name).as_posix()})
             return
         except UploadRecovered as exc:
-            self._archive(path, folder, exc.digest)
+            digest = exc.digest
+            self._settle(path, before, lambda: self._archive(path, folder, digest))
             log.info(
                 "upload found from before a restart, archived",
                 extra={"profile": self.profile.name, "source": (folder / path.name).as_posix(), "document": exc.document},
@@ -200,7 +267,7 @@ class InboxWatcher:
             # Nothing to fix and nothing to read: no error file, no traceback.
             if not exc.checked_before_upload:  # else no provider was asked
                 self._done()
-            self._move(path, self.profile.duplicates, folder)
+            self._settle(path, before, lambda: self._move(path, self.profile.duplicates, folder))
             log.info(
                 "duplicate",
                 extra={
@@ -250,13 +317,11 @@ class InboxWatcher:
                 # (a plain Paperless upload has no gates: it says nothing about an account)
                 self._done()
             log.exception("stack failed", extra={"profile": self.profile.name, "source": (folder / path.name).as_posix()})
-            target = self._move(path, self.profile.failed, folder)
-            target.with_name(target.name + ".error.txt").write_text(
-                f"{type(exc).__name__}: {exc}\n\n{traceback.format_exc()}", encoding="utf-8"
-            )
+            note = f"{type(exc).__name__}: {exc}\n\n{traceback.format_exc()}"
+            self._settle(path, before, lambda: self._fail(path, folder, note))
         else:
             self._done()
-            self._archive(path, folder, None)
+            self._settle(path, before, lambda: self._archive(path, folder, None))
         finally:
             # Whatever the outcome, this file's probe (if it was one) is over.
             # done() and pause() above already said what it showed; for every
@@ -285,6 +350,7 @@ class InboxWatcher:
         self._seen = {p: v for p, v in self._seen.items() if p.exists()}
         self._first_seen = {p: v for p, v in self._first_seen.items() if p in self._seen}
         self._waiting_logged &= set(self._seen)
+        self._unmoved = {p: v for p, v in self._unmoved.items() if p.exists()}
 
     def _may_start(self) -> bool:
         # Plain Paperless uploads call no provider, so a pause doesn't stop them.
