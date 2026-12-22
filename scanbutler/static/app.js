@@ -953,9 +953,18 @@ function renderPreviewEntry(entry) {
   const head = element("tr");
   head.append(element("th", "fill-field", ""), element("th", "", "Now"), element("th", "", "After"));
   table.append(head);
-  for (const [key, label] of SHOWN_FIELDS) {
-    const before = shownValue(entry.current && entry.current[key]);
-    const after = shownValue(entry.result && entry.result[key]);
+  const now = entry.current || {};
+  const then = entry.result || {};
+  const lines = SHOWN_FIELDS.map(([key, label]) => [label, now[key], then[key]]);
+  // The custom fields by their names in Paperless: a run may overwrite them too.
+  const customNow = now.custom_fields || {};
+  const customThen = then.custom_fields || {};
+  for (const name of new Set([...Object.keys(customNow), ...Object.keys(customThen)])) {
+    lines.push([name, customNow[name], customThen[name]]);
+  }
+  for (const [label, was, becomes] of lines) {
+    const before = shownValue(was);
+    const after = shownValue(becomes);
     const row = element("tr", before === after ? "" : "is-changed");
     row.append(element("td", "fill-field", label), element("td", "", before), element("td", "", after));
     table.append(row);
@@ -974,6 +983,7 @@ function fillPage() {
   const previewBox = $("#fill-preview");
   let state = null;
   let estimated = null;
+  let changes = 0;
   let timer = null;
 
   const body = () => {
@@ -1076,6 +1086,7 @@ function fillPage() {
 
   // Any change to the selection makes the estimate stale.
   form.addEventListener("input", () => {
+    changes += 1;
     estimated = null;
     estimateBox.hidden = true;
   });
@@ -1088,6 +1099,7 @@ function fillPage() {
     say(formMessage, action === "preview" ? `Asking Claude about up to ${state.sample} documents…` : "Counting the documents…", false);
     try {
       const request = body();
+      const asked = changes;
       if (action === "preview") {
         const result = await api("POST", "/api/fill/preview", request);
         $("#fill-preview-hint").textContent = result.results.length
@@ -1097,6 +1109,11 @@ function fillPage() {
         previewBox.hidden = false;
       } else {
         const estimate = await api("POST", "/api/fill/estimate", request);
+        if (changes !== asked) {
+          // Changed while the documents were counted: "Start" would run another selection than the form shows.
+          say(formMessage, "The selection was changed meanwhile: estimate again.");
+          return;
+        }
         estimated = request;
         $("#fill-start").disabled = Boolean(state.running) || !request.mode;
         $("#fill-start-hint").hidden = Boolean(request.mode);
