@@ -34,6 +34,16 @@ def shorten(name: str, limit: int) -> str:
     return name
 
 
+def readable(text: str) -> str:
+    """`text` with what isn't UTF-8 as "?".
+
+    A file name copied from an old Windows or Linux system may hold Latin-1
+    bytes; Python reads them as lone surrogates, which no JSON answer, log
+    line or state file can be written with.
+    """
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def sanitize(text: str) -> str:
     text = unicodedata.normalize("NFC", text)
     # Titles come from a language model reading untrusted documents. Format

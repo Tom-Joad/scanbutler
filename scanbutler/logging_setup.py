@@ -21,6 +21,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 
+from .naming import readable
+
 _RESERVED = frozenset(logging.LogRecord("", 0, "", 0, "", None, None).__dict__)
 
 # The file the current thread works on, as "folder/name" below the inbox.
@@ -70,7 +72,7 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             payload["error"] = self.formatException(record.exc_info).splitlines()[-1]
 
-        return json.dumps(payload, separators=(",", ":"), default=str, ensure_ascii=False)
+        return readable(json.dumps(payload, separators=(",", ":"), default=str, ensure_ascii=False))
 
 
 class LogBuffer(logging.Handler):

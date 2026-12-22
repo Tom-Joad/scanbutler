@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath
 from . import logging_setup, priority, retention
 from .config import Profile, Settings
 from .pdfops import looks_complete
-from .naming import MAX_NAME_BYTES, shorten, unique_path
+from .naming import MAX_NAME_BYTES, readable, shorten, unique_path
 from .notify import QueueReporter
 from .pause import PauseGates, limit_error_in, unavailable_error_in
 from .paperless import DuplicateFile, PaperlessClient, PaperlessUnavailable, client_for
@@ -228,7 +228,7 @@ class InboxWatcher:
 
     def _fail(self, path: Path, folder: PurePosixPath, note: str) -> None:
         target = self._move(path, self.profile.failed, folder)
-        target.with_name(target.name + ERROR_NOTE).write_text(note, encoding="utf-8")
+        target.with_name(target.name + ERROR_NOTE).write_text(readable(note), encoding="utf-8")
 
     @staticmethod
     def _signature(path: Path) -> tuple[int, int] | None:

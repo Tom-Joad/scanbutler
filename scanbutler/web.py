@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from . import __version__, backfill, fill, keycheck, logging_setup, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
 from .config import ConfigError, Profile, Settings
+from .naming import readable
 from .paperless import PaperlessUnavailable
 from .provider import ApiError, pick
 from .notify import COUNTS, QueueReporter
@@ -107,7 +108,7 @@ def recent_errors(profiles: tuple[Profile, ...], limit: int = ERRORS_SHOWN) -> l
         errors.append(
             {
                 "profile": profile.name,
-                "file": note.relative_to(profile.failed).as_posix().removesuffix(".error.txt"),
+                "file": readable(note.relative_to(profile.failed).as_posix().removesuffix(".error.txt")),
                 "time": datetime.fromtimestamp(mtime, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
                 "message": message,
             }
