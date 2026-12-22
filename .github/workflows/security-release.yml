@@ -43,7 +43,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         # The newest dated version in the changelog, its entry as the notes
-        # (without link definitions). A tag that exists is left alone.
+        # (without link definitions). A re-run after a failed `gh release
+        # create` finds the tag on this commit and creates only the missing
+        # release; a tag on another commit stops the run, and an existing
+        # release is left alone.
         run: |
           python3 - <<'EOF'
           import os, re, subprocess
@@ -54,15 +57,23 @@ jobs:
           notes = text[m.end():end.start() if end else len(text)]
           notes = re.sub(r"^\[[^\]]+\]: \S+\s*$", "", notes, flags=re.M).strip()
           tag = os.environ["TAG_PREFIX"] + version
-          if subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"],
-                            capture_output=True).returncode == 0:
-              print(f"{tag} exists already; nothing to do.")
-              raise SystemExit
-          subprocess.run(["git", "-c", "user.name=github-actions[bot]",
-                          "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-                          "tag", "-a", tag, "-m", f"Release {version}"], check=True)
-          # The checkout's credentials are RELEASE_TOKEN's, so the tag starts the build.
-          subprocess.run(["git", "push", "origin", tag], check=True)
+          rev = lambda ref: subprocess.run(["git", "rev-parse", "-q", "--verify", ref],
+                                           capture_output=True, text=True).stdout.strip()
+          tagged, head = rev(f"refs/tags/{tag}^{{commit}}"), rev("HEAD")
+          if tagged and tagged != head:
+              raise SystemExit(f"::error::{tag} points at {tagged}, not at the merged "
+                               f"release commit {head}; nothing published.")
+          if tagged:
+              if subprocess.run(["gh", "release", "view", tag], capture_output=True).returncode == 0:
+                  print(f"{tag} and its release exist already; nothing to do.")
+                  raise SystemExit
+              print(f"{tag} exists on this commit without a release; creating the release.")
+          else:
+              subprocess.run(["git", "-c", "user.name=github-actions[bot]",
+                              "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                              "tag", "-a", tag, "-m", f"Release {version}"], check=True)
+              # The checkout's credentials are RELEASE_TOKEN's, so the tag starts the build.
+              subprocess.run(["git", "push", "origin", tag], check=True)
           open("release-notes.md", "w").write(notes + "\n")
           subprocess.run(["gh", "release", "create", tag, "--title", version,
                           "--notes-file", "release-notes.md", "--verify-tag"], check=True)
