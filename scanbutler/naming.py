@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from pathlib import Path
@@ -14,6 +15,8 @@ MAX_STEM = 150
 # File systems limit a name to 255 bytes, not characters (ext4, XFS, SMB): 150
 # Cyrillic or Japanese characters are 300 bytes. Room is left for " (99).pdf".
 MAX_STEM_BYTES = 200
+# What a file system takes for one name.
+MAX_NAME_BYTES = 255
 
 
 def _clip(text: str) -> str:
@@ -22,6 +25,13 @@ def _clip(text: str) -> str:
     while len(text.encode("utf-8")) > MAX_STEM_BYTES:
         text = text[:-1]
     return text
+
+
+def shorten(name: str, limit: int) -> str:
+    """An existing file's name, cut to `limit` bytes on disk only if it is longer."""
+    while len(os.fsencode(name)) > limit:
+        name = name[:-1]
+    return name
 
 
 def sanitize(text: str) -> str:

@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath
 from . import logging_setup, priority, retention
 from .config import Profile, Settings
 from .pdfops import looks_complete
-from .naming import unique_path
+from .naming import MAX_NAME_BYTES, shorten, unique_path
 from .notify import QueueReporter
 from .pause import PauseGates, limit_error_in, unavailable_error_in
 from .paperless import DuplicateFile, PaperlessClient, PaperlessUnavailable, client_for
@@ -48,6 +48,7 @@ FOLDER_RETRY_SECONDS = 60
 INCOMPLETE_GRACE_SECONDS = 600
 # How often the move of a finished file that couldn't be moved is tried again.
 MOVE_RETRY_SECONDS = 600
+ERROR_NOTE = ".error.txt"
 
 
 class EmptyFile(ValueError):
@@ -164,7 +165,9 @@ class InboxWatcher:
         try:
             target_dir = root / folder
             target_dir.mkdir(parents=True, exist_ok=True)
-            target = unique_path(target_dir, src.stem, src.suffix)
+            # Room for " (99)" and, in failed/, for the error note's ending.
+            stem = shorten(src.stem, MAX_NAME_BYTES - len(f" (99){src.suffix}{ERROR_NOTE}"))
+            target = unique_path(target_dir, stem, src.suffix)
             shutil.move(str(src), target)
         except OSError as exc:
             # move() copies what it can't rename. With the original still in
@@ -225,7 +228,7 @@ class InboxWatcher:
 
     def _fail(self, path: Path, folder: PurePosixPath, note: str) -> None:
         target = self._move(path, self.profile.failed, folder)
-        target.with_name(target.name + ".error.txt").write_text(note, encoding="utf-8")
+        target.with_name(target.name + ERROR_NOTE).write_text(note, encoding="utf-8")
 
     @staticmethod
     def _signature(path: Path) -> tuple[int, int] | None:

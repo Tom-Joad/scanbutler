@@ -7,11 +7,14 @@ import json
 import os
 import shutil
 import threading
+from dataclasses import replace
+from pathlib import PurePosixPath
 
 import pytest
 
 from scanbutler import watcher as watcher_module
-from scanbutler.pipeline import LEDGER
+from scanbutler.config import Settings
+from scanbutler.pipeline import LEDGER, work_dir_for
 from scanbutler.watcher import InboxWatcher
 
 from .conftest import FakeBackend, make_pdf
@@ -162,3 +165,46 @@ def test_an_uploaded_file_that_cant_be_removed_is_not_uploaded_again(paperless_s
     assert len(client.uploads) == 1 and (profile.archive / "a.pdf").exists()
     ledger = json.loads((paperless_settings.work_dir / profile.name / LEDGER).read_text(encoding="utf-8"))
     assert not any("pending_archive" in entry for entry in ledger.values())
+
+
+LONG = "ä" * 125 + "x"  # 251 bytes: with ".pdf" the longest name most file systems take
+
+
+@pytest.mark.parametrize("name", ["scanner", "paperless"])
+def test_a_very_long_file_name_is_processed(paperless_settings, monkeypatch, name):  # noqa: F811
+    monkeypatch.setenv("SCANNER_NAMING", "off")
+    monkeypatch.setenv("OCRMYPDF_ENABLED", "true")
+    settings = replace(Settings.from_env(), ocrmypdf_enabled=False)
+    profile = settings.profile(name)
+    profile.inbox.mkdir(parents=True)
+    make_pdf(profile.inbox / f"{LONG}.pdf", 1)
+    client = FakePaperless()
+
+    InboxWatcher(settings, profile, FakeBackend([]), threading.Event(), paperless=client).poll_once()
+
+    assert not list(profile.failed.rglob("*"))
+    [archived] = profile.archive.iterdir()
+    assert archived.name.startswith("ä" * 100) and archived.suffix == ".pdf"
+
+
+def test_a_very_long_file_name_that_fails_gets_its_error_note(settings, monkeypatch):
+    def process(path, *_):
+        raise RuntimeError("damaged")
+
+    watcher, profile = scanner_watcher(settings, monkeypatch, process)
+    for _ in range(2):  # the second one gets " (2)" on top
+        make_pdf(profile.inbox / f"{LONG}.pdf", 1)
+        watcher.poll_once()
+
+    names = sorted(p.name for p in profile.failed.iterdir())
+    pdfs = [n for n in names if n.endswith(".pdf")]
+    assert len(pdfs) == 2 and not any(profile.inbox.iterdir())
+    assert names == sorted([*pdfs, *(n + ".error.txt" for n in pdfs)])
+
+
+def test_a_work_folder_keeps_its_name_unless_it_is_too_long(settings, tmp_path):
+    profile = settings.profile("scanner")
+    fits = work_dir_for(settings, profile, PurePosixPath("."), tmp_path / ("a" * 246 + ".pdf"), "0123456789")
+    assert fits.name == "a" * 246 + "-01234567"  # as before: its cache is found again
+    long = work_dir_for(settings, profile, PurePosixPath("."), tmp_path / f"{LONG}.pdf", "0123456789")
+    assert len(os.fsencode(long.name)) <= 255 and long.name.endswith("-01234567")

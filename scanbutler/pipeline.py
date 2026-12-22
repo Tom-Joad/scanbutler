@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 from . import boundaries, fileio, fill, metadata, pdfops, priority, retention
 from .config import Profile, Settings
 from .fileio import write_json
-from .naming import build_stem, sanitize, unique_path
+from .naming import MAX_NAME_BYTES, build_stem, sanitize, shorten, unique_path
 from .llm_cache import CachedChat
 from .ocr import BatchOptions, Page, run_ocr
 from .pdfops import Ink
@@ -76,7 +76,8 @@ def sha256(path: Path) -> str:
 
 def work_dir_for(settings: Settings, profile: Profile, folder: PurePosixPath, src: Path, digest: str) -> Path:
     # The hash suffix keeps two different scans with the same file name apart.
-    return settings.work_dir / profile.name / folder / f"{src.stem}-{digest[:8]}"
+    suffix = f"-{digest[:8]}"
+    return settings.work_dir / profile.name / folder / f"{shorten(src.stem, MAX_NAME_BYTES - len(suffix))}{suffix}"
 
 
 def group_segments(pages: list[Page], decisions: list[boundaries.Decision]) -> list[Segment]:
