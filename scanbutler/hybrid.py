@@ -43,15 +43,33 @@ NOISE_CONFIDENCE = 0.6
 # separate table, images as one to an image, so their area keeps Tesseract.
 SKIP_TYPES = {"table", "image"}
 
+# HTML as Mistral writes it (tables, superscripts). Any other "<...>" is text: "<5 mg/l", "<max@example.com>".
+_TAGS = (
+    "a|b|br|caption|center|code|col|colgroup|del|div|em|font|h[1-6]|hr|i|img|li|mark|ol|p|pre|s|small|span|strong|"
+    "sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul"
+)
+_IN_PARAGRAPH = r"(?:(?!\n\s*\n).)+?"
+
+# What looks like markdown but may be printed on the page stays: the number of
+# "3. Dezember" or "1. Mahnung" (a numbered list shows its numbers as well),
+# "_" and "*" that enclose nothing, "~5 km", "> 5 mg".
 _MARKDOWN = [
     (re.compile(r"!\[[^\]]*\]\([^)]*\)"), ""),  # image references
     (re.compile(r"\[([^\]]*)\]\([^)]*\)"), r"\1"),  # links keep their text
-    (re.compile(r"^\s{0,3}#{1,6}\s*", re.M), ""),  # headings
-    (re.compile(r"^\s*>\s?", re.M), ""),  # quotes
-    (re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+", re.M), ""),  # list markers
-    (re.compile(r"\$+([^$]*)\$+"), r"\1"),  # LaTeX math delimiters
-    (re.compile(r"[*_`~]+"), ""),  # emphasis, code
-    (re.compile(r"<[^>\n]+>"), ""),  # HTML tags (tables in HTML format)
+    (re.compile(r"^\s{0,3}#{1,6}\s+", re.M), ""),  # headings
+    (re.compile(r"^\s*>\s?(?![\s\d.,])", re.M), ""),  # quotes
+    (re.compile(r"^\s*[-*+]\s+", re.M), ""),  # list markers
+    (re.compile(r"\$\$([^$]*)\$\$"), r"\1"),  # LaTeX math delimiters
+    (re.compile(r"(?<!\\)\$(?=\S)([^$\n]*)(?<=\S)\$(?!\d)"), r"\1"),
+    # Emphasis and code: only in pairs around text, the double ones first.
+    (re.compile(rf"(?<!\\)(\*\*\*?)(?=[^\s*])({_IN_PARAGRAPH})(?<=[^\s\\])\1", re.S), r"\2"),
+    (re.compile(rf"(?<![\w\\*])\*(?=[^\s*])({_IN_PARAGRAPH})(?<=[^\s*\\])\*(?![\w*])", re.S), r"\1"),
+    (re.compile(rf"(?<![\w\\])(___?)(?=[^\s_])({_IN_PARAGRAPH})(?<=[^\s\\])\1(?!\w)", re.S), r"\2"),
+    (re.compile(rf"(?<![\w\\])_(?=[^\s_])({_IN_PARAGRAPH})(?<=[^\s_\\])_(?!\w)", re.S), r"\1"),
+    (re.compile(r"~~(?=\S)([^~]+)~~"), r"\1"),
+    (re.compile(r"(`+)([^`]+)\1"), r"\2"),
+    (re.compile(rf"</?(?:{_TAGS})(?:\s[^<>\n]*)?/?>", re.I), ""),
+    (re.compile(r"\\([`*_{}\[\]()#+\-.!|~<>$])"), r"\1"),  # escaped characters
 ]
 
 

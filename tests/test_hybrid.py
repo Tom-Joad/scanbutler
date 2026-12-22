@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from ocrmypdf.models.ocr_element import BoundingBox, OcrClass, OcrElement
 
 from scanbutler import hybrid
@@ -34,7 +35,55 @@ SCRIBBLE = line(word("Ei@r", 100, 300, 200, 350), word("vcrq;", 210, 300, 330, 3
 
 
 def test_plain_strips_markdown():
-    assert hybrid.plain("# Title\n\n- **eins**\n1. zwei | drei\n![img](x.png)") == ["Title", "eins", "zwei drei"]
+    assert hybrid.plain("# Title\n\n- **eins**\n1. zwei | drei\n![img](x.png)") == ["Title", "eins", "1. zwei drei"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "3. Dezember 2026",
+        "1. Mahnung",
+        "2) Anlage",
+        "Kunden_Nr. 4_711 und _ALT",
+        "Name: ______________",
+        "Kalium <5 mg/l, Natrium >7 mg/l",
+        "> 5 mg/l",
+        "a < b und c > d",
+        "~5 km, ca. ~20 min",
+        "5 * 3 = 15 * 1",
+        "Preis* inkl. MwSt.",
+        "zahlt $5 oder $10",
+        "#12345",
+        "<max@example.com>",
+    ],
+)
+def test_plain_keeps_text_that_only_looks_like_markdown(text):
+    assert hybrid.plain(text) == [text]
+
+
+@pytest.mark.parametrize(
+    ("markdown", "text"),
+    [
+        ("**fett** und *kursiv* und ***beides***", "fett und kursiv und beides"),
+        ("__fett__ und _kursiv_, ~~weg~~, `code`", "fett und kursiv, weg, code"),
+        ("**Rechnung:** 5", "Rechnung: 5"),
+        ("**Wort**teil", "Wortteil"),
+        ("x<sup>2</sup> und <b>fett</b><br/>", "x2 und fett"),
+        ("$x^2$ und $$y$$", "x^2 und y"),
+        ("### Titel", "Titel"),
+        ("> Zitat", "Zitat"),
+        ("- Punkt", "Punkt"),
+        ("[Text](https://example.com)", "Text"),
+        (r"4\_711 \*", "4_711 *"),
+        (r"3\. Dezember", "3. Dezember"),
+    ],
+)
+def test_plain_strips_real_markdown(markdown, text):
+    assert hybrid.plain(markdown) == [text]
+
+
+def test_plain_strips_emphasis_over_two_lines():
+    assert hybrid.plain("**Sehr geehrte\nFrau Muster**") == ["Sehr geehrte", "Frau Muster"]
 
 
 def test_assign_follows_the_lines():
