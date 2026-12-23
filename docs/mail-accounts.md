@@ -11,8 +11,8 @@ how rules and targets work, is in the README under
 - [Exchange server (on-premises)](#exchange-server-on-premises)
 - [What isn't read](#what-isnt-read)
 
-**Tested so far:** only against simulated servers, not against a real
-Exchange server, Microsoft Graph or a mail provider. If something doesn't
+**Tested so far:** IMAP and POP with a Dovecot mail server; Microsoft Graph
+and Exchange only against simulated servers. No mail provider was tested. If something doesn't
 work with yours, please open an issue without names, addresses or mail contents.
 
 ## Mailboxes over IMAP and POP

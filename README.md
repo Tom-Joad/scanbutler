@@ -1509,9 +1509,10 @@ interface](#web-interface), with a connection test and a choice of folders.
 | Nextcloud | app password | [Nextcloud](docs/cloud-folders.md#nextcloud) |
 | OneDrive | a code entered in the browser | [OneDrive](docs/cloud-folders.md#onedrive) |
 
-**Not tested against real servers.** All of these were tested only against
-simulated servers so far: your own Exchange server, Microsoft Graph (Exchange
-Online, Outlook.com, OneDrive), Google Drive, Nextcloud, IMAP and POP.
+**How far this is tested.** IMAP and POP were tested with a Dovecot mail
+server. Your own Exchange server, Microsoft Graph (Exchange Online,
+Outlook.com, OneDrive), Google Drive and Nextcloud were tested only against
+simulated servers so far.
 
 - **What is fetched**: PDF attachments, or PDF files in the picked folders,
   that arrived after the start date. The start date is the moment the account

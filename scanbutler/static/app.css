@@ -76,6 +76,10 @@ h1 {
   margin: 0;
 }
 
+h1 + .hint {
+  margin-top: var(--space-14);
+}
+
 h2 {
   font: var(--text-tile-title);
   margin: 0 0 var(--space-14);
