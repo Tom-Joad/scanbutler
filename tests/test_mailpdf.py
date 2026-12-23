@@ -180,22 +180,20 @@ LOADERS = [
 
 
 @pytest.mark.parametrize("html", LOADERS)
-def test_nothing_is_loaded_from_the_web(draw, trap, html):
+def test_nothing_is_loaded_from_the_web_or_a_file(draw, trap, tmp_path, html):
     base, hits = trap
-    text, path = draw("<p>before</p>" + html.format(url=f"{base}/t.gif", base=base) + "<p>after</p>")
-    assert hits == [] and images_in(path) == 0
-    assert "before" in text
-
-
-@pytest.mark.parametrize("html", LOADERS)
-def test_no_file_is_read(draw, tmp_path, html):
     secret = tmp_path / "secret.png"
     secret.write_bytes(picture())
-    _, path = draw("<p>before</p>" + html.format(url=secret.as_uri(), base=tmp_path.as_uri()))
-    assert images_in(path) == 0
+    web = html.format(url=f"{base}/t.gif", base=base)
+    local = html.format(url=secret.as_uri(), base=tmp_path.as_uri())
+
+    text, path = draw(f"<p>before</p>{web}{local}")
+
+    assert "before" in text
+    assert hits == [] and images_in(path) == 0
     with pikepdf.open(path) as pdf:
         assert not pdf.attachments and "/AF" not in pdf.Root
-        # Nor a link that would open it.
+        # Nor a link that would open the file.
         assert not any(b"file:" in bytes(obj.unparse(resolved=True)) for obj in pdf.objects if not isinstance(obj, pikepdf.Stream))
 
 
