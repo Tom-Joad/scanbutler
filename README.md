@@ -275,8 +275,8 @@ docker compose exec scanbutler scanbutler user add anna
 | Way | Goes to | What you need |
 |---|---|---|
 | Folder: copy a file into `inbox/`, or let the scanner save there | every input | nothing |
-| [Mailbox](#mailboxes-and-cloud-folders): PDF attachments, and the mail's text if you want it | Scanner, Paperless | an account on the **Sources** page |
-| [Cloud folder](#mailboxes-and-cloud-folders): Google Drive, Nextcloud, OneDrive | Scanner, Paperless | an account on the **Sources** page |
+| [Mailbox](#mailboxes-and-cloud-folders): PDF attachments, and the mail's text if you want it | Scanner, Paperless | an account on the [Sources page](#setting-up-mail-accounts-and-cloud-folders) |
+| [Cloud folder](#mailboxes-and-cloud-folders): Google Drive, Nextcloud, OneDrive | Scanner, Paperless | an account on the [Sources page](#setting-up-mail-accounts-and-cloud-folders) |
 | [Upload page](#upload-page), also with a phone's camera | Scanner, Paperless | a user of the web interface |
 | [HTTP API](#handing-in-documents) | Scanner, Paperless | `API_ENABLED=true` and a token with a target |
 
@@ -1540,6 +1540,46 @@ Where the passwords are kept is under [Privacy](#privacy). What was fetched is
 recorded in `WORK_DIR/ingress/state.sqlite3`. If you delete that file,
 everything since each account's start date is fetched again. If it is damaged,
 Scanbutler sets it aside and goes on with what arrives from then on.
+
+### Setting up mail accounts and cloud folders
+
+The page **Sources** of the web interface lists the mail accounts and cloud
+folders Scanbutler fetches from. Only the admin, the first user, sees it.
+
+To add an account:
+
+1. **New account**: pick the kind, give it a name and fill in the login.
+2. **Test connection** logs in and lists the folders. Pick the ones to read.
+   Without a choice it is the inbox, or the top folder of a cloud storage.
+3. Choose the start date (empty: from now on), and whether only PDF
+   attachments are fetched or the text of each mail too.
+4. Set the rules and where everything else goes. A new account skips every
+   document until you choose a target. The rules can be changed later; they
+   then apply to what arrives from that moment. To have skipped mails looked
+   at again, set an earlier start date.
+5. **Preview** shows the newest PDFs of at least the last 30 days, where each
+   would go and why. It fetches nothing.
+6. **Save** with your current password. The first fetch starts right away.
+
+Outlook.com and OneDrive need a sign-in in between: the account is saved
+switched off, then the page shows a code and a link to Microsoft. Enter the
+code there within 15 minutes. The page goes on by itself; pick the folders,
+switch on **Fetch on schedule** and save again.
+
+The list shows each account's state, its last and next fetch, and what
+couldn't be fetched with the reason. **Fetch now** doesn't wait for the
+schedule. **Resume** tries a paused account again after its login was refused.
+The admin also finds state and errors on the status page.
+
+Your current password is asked for when you save or delete an account, start a
+sign-in, or preview a saved account. Stored passwords and tokens are never
+shown again. If you change the server, the user name or anything else that
+decides where a stored password would be sent, you have to enter that password
+again.
+
+Deleting an account leaves the fetched documents where they are. Scanbutler
+forgets which mails and files it fetched, so the same account set up again
+starts over.
 
 ### The mail's text as a PDF
 
