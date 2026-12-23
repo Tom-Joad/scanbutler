@@ -12,8 +12,8 @@ layout, a changed webhook payload) only comes with a new major version.
   Outlook.com, your own Exchange server) and cloud folders (Google Drive,
   Nextcloud, OneDrive) into the Scanner and Paperless inputs, by rules you
   set. It only reads there. The admin sets the accounts up on the new Sources
-  page. IMAP and POP were tested with a Dovecot server, the others only
-  against simulated servers so far.
+  page. IMAP and POP were tested with a Dovecot server, Exchange Online with
+  a real mailbox, the others only against simulated servers so far.
 - The text of a mail can be saved as a PDF. Nothing linked in the mail is
   loaded.
 - An upload page in the web interface, also for photos from a phone. Several

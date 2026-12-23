@@ -1510,8 +1510,8 @@ interface](#web-interface), with a connection test and a choice of folders.
 | OneDrive | a code entered in the browser | [OneDrive](docs/cloud-folders.md#onedrive) |
 
 **How far this is tested.** IMAP and POP were tested with a Dovecot mail
-server. Your own Exchange server, Microsoft Graph (Exchange Online,
-Outlook.com, OneDrive), Google Drive and Nextcloud were tested only against
+server, Exchange Online with a real mailbox. Your own Exchange server,
+Outlook.com, OneDrive, Google Drive and Nextcloud were tested only against
 simulated servers so far.
 
 - **What is fetched**: PDF attachments, or PDF files in the picked folders,
@@ -1530,7 +1530,10 @@ simulated servers so far.
 - **Once only**: every mail and file is fetched once, also after a restart.
   The same PDF goes to the same input only once, even when several accounts
   receive it. Moving the start date back looks at older mails again but
-  doesn't repeat what was delivered.
+  doesn't repeat what was delivered. Scanbutler doesn't know what reached
+  Paperless some other way, though: with an early start date, invoices you
+  imported before can end up there twice, because the added text layer makes
+  the file a different one.
 - **Schedule**: every 10 minutes by default (1 to 1440), at most 50 documents
   per fetch by default (1 to 500); the rest follows with the next fetch.
 - **Errors**: when a login is refused, the account pauses until you correct or

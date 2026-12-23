@@ -11,9 +11,10 @@ how rules and targets work, is in the README under
 - [Exchange server (on-premises)](#exchange-server-on-premises)
 - [What isn't read](#what-isnt-read)
 
-**Tested so far:** IMAP and POP with a Dovecot mail server; Microsoft Graph
-and Exchange only against simulated servers. No mail provider was tested. If something doesn't
-work with yours, please open an issue without names, addresses or mail contents.
+**Tested so far:** IMAP and POP with a Dovecot mail server; Exchange Online
+with a real mailbox (sign-in, folder list, fetching a PDF from a picked
+folder). Outlook.com and an Exchange server of your own only against simulated
+servers. If something doesn't work with yours, please open an issue without names, addresses or mail contents.
 
 ## Mailboxes over IMAP and POP
 
@@ -126,10 +127,10 @@ Test-ServicePrincipalAuthorization -Identity "Scanbutler" -Resource "someone.els
 `InScope` must be `True` for the first and `False` for the second. This test
 looks at Exchange only: it doesn't show a `Mail.Read` granted in Entra.
 
-The test sees changes at once, but Microsoft Graph takes 30 minutes to 2
-hours. Until then Scanbutler reports that the access is denied. Every try
-keeps the old answer alive for longer, so wait 30 minutes before you test the
-connection.
+The test sees changes at once. A new app can usually sign in within minutes,
+but Microsoft Graph may take 30 minutes to 2 hours to notice a change. Until
+then Scanbutler reports that the access is denied. Every try can keep the old
+answer alive for longer, so if it is denied, wait 30 minutes before the next.
 
 **3. In Scanbutler**, enter the tenant ID, the client ID, the secret's value
 and the mailbox address.
