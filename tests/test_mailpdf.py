@@ -12,12 +12,20 @@ from datetime import datetime, timezone
 
 import pikepdf
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 
 from scanbutler import mailpdf, mailrender, pdfops
 from scanbutler.ingress.model import Attachment, Item, ItemError, MailBody, Ref, Unavailable
 
 A4 = (595.28, 841.89)
+
+
+@pytest.fixture(autouse=True)
+def pillow_stays_strict():
+    """WeasyPrint makes Pillow accept cut-off images. The service draws in a process of its own; here it would reach other tests."""
+    yield
+    ImageFile.LOAD_TRUNCATED_IMAGES = False
+
 
 
 def picture(kind="PNG", size=(40, 20), color="#c02020") -> bytes:
