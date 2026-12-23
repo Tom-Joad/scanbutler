@@ -7,7 +7,7 @@ FROM ghcr.io/linuxserver/baseimage-alpine:3.25@sha256:75fb495be405060eed0ce21361
 # visibility instead of staying private on its own.
 LABEL org.opencontainers.image.source="https://github.com/Tom-Joad/documentbutler" \
       org.opencontainers.image.title="Documentbutler" \
-      org.opencontainers.image.description="Turn scanned paper into named, searchable PDFs: split stacks by content, name scanner files, feed Paperless-ngx" \
+      org.opencontainers.image.description="Scans and mail attachments into Paperless-ngx: searchable, named and tagged. Also splits stacks of paper" \
       org.opencontainers.image.licenses="MIT"
 
 # S6_BEHAVIOUR_IF_STAGE2_FAILS: a failing init step stops the container

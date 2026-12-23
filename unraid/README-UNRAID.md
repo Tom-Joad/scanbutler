@@ -1,10 +1,11 @@
 # Running Documentbutler on Unraid
 
-The container runs permanently and watches the stacks and scanner inboxes,
-plus a Paperless inbox when `PAPERLESS_URL` and the token are set, and a second
-Paperless user's inbox with `PAPERLESS_2_TOKEN`. A web interface on the
-*API port* (8484) shows the queue, pauses and failed files; the container
-log has the details.
+The container runs permanently. With `PAPERLESS_URL` and a token set, it uploads
+what lands in the Paperless inbox: scans, mail attachments and uploads. With
+`PAPERLESS_2_TOKEN` there is a second inbox for a second Paperless user. The
+scanner and stacks inboxes work without Paperless. A web interface on the *API
+port* (8484) shows the queue, pauses and failed files; the container log has the
+details.
 
 ## Install
 
@@ -19,9 +20,10 @@ log has the details.
 
    | Setting | Value |
    |---|---|
-   | Stacks | e.g. `/mnt/user/<share>/scanbutler/stacks` |
-   | Scanner | e.g. `/mnt/user/<share>/scanbutler/scanner` |
    | Paperless | optional, e.g. `/mnt/user/<share>/scanbutler/paperless` |
+   | `PAPERLESS_URL`, `PAPERLESS_TOKEN` | optional, enable the Paperless input; see below |
+   | Scanner | e.g. `/mnt/user/<share>/scanbutler/scanner` |
+   | Stacks | e.g. `/mnt/user/<share>/scanbutler/stacks` |
    | Config | `/mnt/user/appdata/scanbutler` |
    | `PUID`, `PGID` | `99`, `100` (nobody:users, like Unraid's shares) |
    | `ANTHROPIC_API_KEY` | your key for Claude (masked in the UI); not needed for OCR only (`STACKS_ENABLED=false`, added as a variable, and `SCANNER_NAMING=off`). A container created from an older template has `STACKS_TEXT_SOURCE=mistral` (advanced view): set it to `claude` or empty. With both keys set, `LLM_PROVIDER` and the text sources must say which provider does what; see [Choosing a provider](../README.md#choosing-a-provider) |
@@ -31,7 +33,6 @@ log has the details.
    | `NO_DATE_LABEL` | the word used when a document has no date, e.g. `undated` |
    | `OCRMYPDF_LANGUAGES` | `deu+eng`; add e.g. `+fra` for French, downloaded once at startup |
    | `OCRMYPDF_JOBS` | `auto`: follows the memory limit (`--memory=4g` in *Extra Parameters*) |
-   | `PAPERLESS_URL`, `PAPERLESS_TOKEN` | optional, enable the Paperless input; see below |
    | `QUEUE_WEBHOOK_URL` | optional, e.g. a Home Assistant webhook; see the [main README](../README.md#queue-webhook-home-assistant) |
 
    The advanced view has the remaining settings, among them `UMASK` (`002`:
@@ -48,36 +49,6 @@ If you run a private build of the image, Unraid needs a one-time
 token that has the `read:packages` scope.
 
 ## Use
-
-### Stacks
-
-- Copy a scanned stack into `stacks/inbox/`, or into a sub-folder such as
-  `stacks/inbox/Household/stack-01.pdf`. It is picked up once it has stopped
-  growing for 60 seconds, so copying over SMB is safe.
-- The documents appear in `stacks/output/Household/`. The original moves to
-  `stacks/archive/Household/`.
-- Each stack gets a folder under Config, `stacks/Household/stack-01-<hash>/`.
-  Its `review.md` lists every document and flags uncertain splits.
-- To correct a split, edit `plan.json` in that folder, then run:
-
-  ```bash
-  docker exec documentbutler documentbutler rebuild "stacks/Household/stack-01-<hash>"
-  ```
-
-### Scanner
-
-- Set the scanner to save **PDF** files to a network folder, and point it at
-  the SMB path of `scanner/inbox/`. The scanner's own text recognition can stay
-  off, because every file gets a fresh OCR pass here.
-- Each file becomes one document in `scanner/output/`, named by its content.
-  It is never split, but blank pages are dropped. The original moves to
-  `scanner/archive/`.
-- By default, scanner files are named from the Tesseract text layer, without
-  cloud OCR. That takes no batch wait and costs nothing. For handwriting or
-  poor scans, set `SCANNER_TEXT_SOURCE=mistral` or `claude`.
-- The SMB user the scanner logs in with needs write access to
-  `scanner/inbox/`. The container reads and moves the files as
-  `nobody:users`.
 
 ### Paperless
 
@@ -112,6 +83,14 @@ token that has the `read:packages` scope.
   They need a superuser token. See *Shared tags, correspondents and
   document types* in the project README.
 
+### Mailboxes, cloud folders and uploads
+
+- The web interface's **Upload** page puts files into an input's inbox.
+- On its **Sources** page the admin adds mail accounts and cloud folders.
+  Their passwords are kept in plain text in the Config folder
+  (`ingress/accounts.json`), so protect its backups. See *Mailboxes and cloud
+  folders* in the [main README](../README.md#mailboxes-and-cloud-folders).
+
 ### Web interface
 
 - Create the first user: open the container's console (or the Unraid terminal)
@@ -131,6 +110,36 @@ token that has the `read:packages` scope.
   value is empty, so clear the default too (click **Edit** next to the
   field) or remove the field. See *Settings page* in the project README.
 
+### Scanner
+
+- Set the scanner to save **PDF** files to a network folder, and point it at
+  the SMB path of `scanner/inbox/`. The scanner's own text recognition can stay
+  off, because every file gets a fresh OCR pass here.
+- Each file becomes one document in `scanner/output/`, named by its content.
+  It is never split, but blank pages are dropped. The original moves to
+  `scanner/archive/`.
+- By default, scanner files are named from the Tesseract text layer, without
+  cloud OCR. That takes no batch wait and costs nothing. For handwriting or
+  poor scans, set `SCANNER_TEXT_SOURCE=mistral` or `claude`.
+- The SMB user the scanner logs in with needs write access to
+  `scanner/inbox/`. The container reads and moves the files as
+  `nobody:users`.
+
+### Stacks
+
+- Copy a scanned stack into `stacks/inbox/`, or into a sub-folder such as
+  `stacks/inbox/Household/stack-01.pdf`. It is picked up once it has stopped
+  growing for 60 seconds, so copying over SMB is safe.
+- The documents appear in `stacks/output/Household/`. The original moves to
+  `stacks/archive/Household/`.
+- Each stack gets a folder under Config, `stacks/Household/stack-01-<hash>/`.
+  Its `review.md` lists every document and flags uncertain splits.
+- To correct a split, edit `plan.json` in that folder, then run:
+
+  ```bash
+  docker exec documentbutler documentbutler rebuild "stacks/Household/stack-01-<hash>"
+  ```
+
 ### HTTP API
 
 - Set `API_ENABLED=true`. Other programs on your network then reach the API
@@ -141,14 +150,6 @@ token that has the `read:packages` scope.
   shown once; copy it into the program's settings.
 - The program sends a PDF or a photo and fetches a searchable PDF whose text
   layer also holds handwriting. See *HTTP API* in the project README.
-
-### Mailboxes, cloud folders and uploads
-
-- The web interface's **Upload** page puts files into an input's inbox.
-- On its **Sources** page the admin adds mail accounts and cloud folders.
-  Their passwords are kept in plain text in the Config folder
-  (`ingress/accounts.json`), so protect its backups. See *Mailboxes and cloud
-  folders* in the [main README](../README.md#mailboxes-and-cloud-folders).
 
 ### Failures and pauses
 
