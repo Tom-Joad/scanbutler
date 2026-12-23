@@ -160,8 +160,10 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.rank.outputs.minor }}
             type=sha
+            type=raw,value=dev,enable=${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' }}
           # `latest` only for the newest release tag (step above): a manual
-          # run on main publishes `sha-…` and nothing users pull.
+          # run on main publishes `sha-…` and nothing users pull. One on the
+          # branch `dev` moves the tag `dev`, for trying out what comes next.
           flavor: |
             latest=${{ steps.rank.outputs.latest }}
 
