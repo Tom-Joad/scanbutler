@@ -88,7 +88,7 @@ def test_a_decompression_bomb_is_not_unpacked(tmp_path, monkeypatch, caplog):
         spec = embed(pdf, name, b"")
         spec.EF.F.write(data, filter=filters)
         pdf.Root.AF = Array([*pdf.Root.get("/AF", []), spec])
-    pdf.save(tmp_path / "bomb.pdf")
+    pdf.save(tmp_path / "bomb.pdf", stream_decode_level=pikepdf.StreamDecodeLevel.none)
 
     assert einvoice.find(tmp_path / "bomb.pdf") is None
     errors = [record.error for record in caplog.records]
