@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import http.server
 import io
 import subprocess
@@ -30,10 +31,39 @@ def mail(subject="Subject", sender="Shop <shop@example.com>", names=(), date=dat
     return Item(Ref("1"), date, files, sender=sender, recipients="Me <me@example.com>", subject=subject)
 
 
-@pytest.fixture
-def draw(tmp_path):
-    """The PDF of a mail as (text of all pages, path)."""
+def in_this_process(folder, mode):
+    """mailpdf._render without the process around it: starting Python and WeasyPrint takes most of a second.
 
+    Its limits aren't set here, so what a test finds refused was refused by
+    the cleaning and the fetcher alone. The fonts are embedded whole: cutting
+    them down to the letters used takes longer than all the rest.
+    """
+    write = mailrender._pdf
+
+    def whole_fonts(document, scale):
+        document.write_pdf = functools.partial(document.write_pdf, full_fonts=True)
+        return write(document, scale)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(mailrender, "_pdf", whole_fonts)
+        patch.setattr(mailrender, "_limit", lambda: None)
+        return "not drawn" if mailrender.main(folder, mode) else None
+
+
+@pytest.fixture
+def draw(tmp_path, monkeypatch):
+    """The PDF of a mail as (text of all pages, path), drawn in the test's own process."""
+    monkeypatch.setattr(mailpdf, "_render", in_this_process)
+    return drawer(tmp_path)
+
+
+@pytest.fixture
+def draw_as_the_service(tmp_path):
+    """The same with the process and its limits."""
+    return drawer(tmp_path)
+
+
+def drawer(tmp_path):
     def run(html="", text="", images=None, item=None):
         path = tmp_path / "mail.pdf"
         path.write_bytes(mailpdf.mail_to_pdf(item or mail(), MailBody(text=text, html=html, images=images or {})))
@@ -149,7 +179,7 @@ def trap():
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
     thread.start()
     yield f"http://127.0.0.1:{server.server_port}", hits
     server.shutdown()
@@ -181,6 +211,14 @@ LOADERS = [
 
 @pytest.mark.parametrize("html", LOADERS)
 def test_nothing_is_loaded_from_the_web_or_a_file(draw, trap, tmp_path, html):
+    check_nothing_is_loaded(draw, trap, tmp_path, html)
+
+
+def test_nothing_is_loaded_by_the_process_either(draw_as_the_service, trap, tmp_path):
+    check_nothing_is_loaded(draw_as_the_service, trap, tmp_path, "".join(LOADERS[:-1]))
+
+
+def check_nothing_is_loaded(draw, trap, tmp_path, html):
     base, hits = trap
     secret = tmp_path / "secret.png"
     secret.write_bytes(picture())
@@ -258,6 +296,18 @@ def test_the_mails_css_cannot_touch_the_header(draw, css):
     assert "From Shop <shop@example.com>" in text and "Subject Subject" in text
 
 
+HEADER = (0, 0, 595, 100)
+
+
+@pytest.fixture(scope="module")
+def plain_header(tmp_path_factory):
+    """The header block above a mail that leaves it alone."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(mailpdf, "_render", in_this_process)
+        _, path = drawer(tmp_path_factory.mktemp("header"))("<p>x</p>")
+    return pixels(path).crop(HEADER).tobytes()
+
+
 @pytest.mark.parametrize(
     "style",
     [
@@ -265,12 +315,9 @@ def test_the_mails_css_cannot_touch_the_header(draw, css):
         "position:running(x)", "float:footnote", "POSITION:absolute;top:-200px", "p\\6fsition:fixed;top:0",
     ],
 )
-def test_the_mail_cannot_cover_the_header(draw, style):
-    _, clean = draw("<p>x</p>")
-    header = (0, 0, 595, 100)
-    before = pixels(clean).crop(header)
+def test_the_mail_cannot_cover_the_header(draw, plain_header, style):
     _, path = draw(f'<div style="{style};background:#20c020;width:500px;height:290px">Bank</div>')
-    assert before.tobytes() == pixels(path).crop(header).tobytes()
+    assert plain_header == pixels(path).crop(HEADER).tobytes()
 
 
 def test_a_false_header_line_is_not_possible(draw):
@@ -313,8 +360,8 @@ def test_html_that_takes_forever_becomes_plain_text(monkeypatch, tmp_path):
     assert "the plain part" in pdfops.page_texts(tmp_path / "a.pdf")[0]
 
 
-def test_deeply_nested_html_without_a_plain_part_keeps_its_words(draw):
-    text, _ = draw("<div>" * 3000 + "deep <b>down</b><style>no</style>")
+def test_deeply_nested_html_without_a_plain_part_keeps_its_words(draw_as_the_service):
+    text, _ = draw_as_the_service("<div>" * 3000 + "deep <b>down</b><style>no</style>")
     assert "deep down" in text and "no" not in text.split("down")[1]
 
 

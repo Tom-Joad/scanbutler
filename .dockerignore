@@ -11,6 +11,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 tests/
+docs/
 data/
 docker-compose.yml
 README.md

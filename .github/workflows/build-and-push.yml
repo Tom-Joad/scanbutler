@@ -44,6 +44,14 @@ jobs:
         with:
           python-version: "3.14" # as in the image (Alpine 3.25)
 
+      # What the image gets from Alpine: the tests run OCR and draw mails.
+      - name: System packages
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends
+          tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd ghostscript unpaper
+          libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
+          fonts-liberation fonts-dejavu-core fonts-noto-color-emoji
+
       - name: Install
         run: pip install -r requirements-dev.txt
 

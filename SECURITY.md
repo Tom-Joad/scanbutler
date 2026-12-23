@@ -24,6 +24,13 @@ the following are of particular interest:
   at Anthropic after their results were fetched
 - path handling that could write or delete outside the configured folders,
   for example through a crafted `plan.json` or file name
+- a password or token of a mail or cloud account reaching another server, a
+  page or the log (they are stored in plain text in
+  `WORK_DIR/ingress/accounts.json`, mode 600)
+- a mail that makes Scanbutler load something from the network or a file while
+  it is drawn as a PDF, or that changes the sender shown there
+- anything that changes, moves or deletes something in a mailbox or cloud
+  folder
 
 Also of interest: anything that gets past the web interface's login or the
 HTTP API's tokens, and a saved key or token showing up in a page, an answer

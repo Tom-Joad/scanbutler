@@ -141,6 +141,14 @@ token that has the `read:packages` scope.
 - The program sends a PDF or a photo and fetches a searchable PDF whose text
   layer also holds handwriting. See *HTTP API* in the project README.
 
+### Mailboxes, cloud folders and uploads
+
+- The web interface's **Upload** page puts files into an input's inbox.
+- On its **Sources** page the admin adds mail accounts and cloud folders.
+  Their passwords are kept in plain text in the Config folder
+  (`ingress/accounts.json`), so protect its backups. See *Mailboxes and cloud
+  folders* in the [main README](../README.md#mailboxes-and-cloud-folders).
+
 ### Failures and pauses
 
 - If a file fails, it moves to the `failed/` folder of its input, next to an

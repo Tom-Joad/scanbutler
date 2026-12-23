@@ -5,6 +5,35 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.8.0] - unreleased
+
+### Added
+- Scanbutler fetches PDFs from mailboxes (IMAP, POP, Exchange Online,
+  Outlook.com, your own Exchange server) and cloud folders (Google Drive,
+  Nextcloud, OneDrive) into the Scanner and Paperless inputs, by rules you
+  set. It only reads there. The admin sets the accounts up on the new Sources
+  page. Tested against simulated servers only so far.
+- The text of a mail can be saved as a PDF. Nothing linked in the mail is
+  loaded.
+- An upload page in the web interface, also for photos from a phone. Several
+  images can become one document.
+- `POST /api/v1/documents` puts a file into an input's inbox. The token needs
+  targets: `scanbutler token add NAME --targets ...` or
+  `scanbutler token targets NAME ...`. Existing tokens have none and work as
+  before.
+- The scanner input names ZUGFeRD and Factur-X invoices from their own data:
+  type, seller, number and date.
+
+### Changed
+- `API_MAX_UPLOAD_MB` also limits the upload page.
+- The image contains Pango, HarfBuzz's subset library and fonts (Liberation,
+  DejaVu, Noto Color Emoji) for drawing mails.
+
+### Fixed
+- The XML of a ZUGFeRD or Factur-X invoice, and other files inside a PDF, are
+  kept when the text layer is added or blank pages are left out. A stack that
+  is split still loses them.
+
 ## [2.7.0] - 2026-12-22
 
 ### Security
@@ -1282,6 +1311,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.8.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.4...v2.7.0
 [2.6.4]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.3...v2.6.4
 [2.6.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.2...v2.6.3
