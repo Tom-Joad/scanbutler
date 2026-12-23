@@ -1,10 +1,10 @@
 <section>
-  <p class="eyebrow">Scanbutler · $version</p>
+  <p class="eyebrow">Documentbutler · $version</p>
   <h1>Status</h1>
   <div class="notice" id="pause" hidden>
     <p class="label">Paused <span id="pause-since"></span></p>
     <p id="pause-reason"></p>
-    <p class="hint">Files wait in their inboxes. Scanbutler tries one file again every few minutes and goes on by itself once the provider accepts work.</p>
+    <p class="hint">Files wait in their inboxes. Documentbutler tries one file again every few minutes and goes on by itself once the provider accepts work.</p>
   </div>
   <p class="message" id="status-message" role="alert" hidden></p>
 </section>
@@ -14,6 +14,11 @@
   <div class="inputs" id="inputs"></div>
   <p class="hint" id="no-inputs" hidden>No input is enabled.</p>
   <p class="meta" id="updated"></p>
+</section>
+
+<section id="sources" hidden>
+  <h2>Sources</h2>
+  <ul class="source-list" id="sources-body"></ul>
 </section>
 
 <section id="usage" hidden>

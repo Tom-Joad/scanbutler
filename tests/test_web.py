@@ -362,7 +362,7 @@ def test_changes_need_the_csrf_header(web_settings):
 
 
 def test_every_page_and_json_route_needs_a_login(client, web_settings):
-    for path in ("/", "/settings", "/account", "/log"):
+    for path in ("/", "/settings", "/account", "/log", "/upload", "/sources"):
         answer = client.get(path, follow_redirects=False)
         assert answer.status_code == 303 and answer.headers["location"] == "/login"
     for method, path in (
@@ -384,6 +384,9 @@ def test_every_page_and_json_route_needs_a_login(client, web_settings):
         ("POST", "/api/fill/stop"),
         ("POST", "/api/fill/abandon"),
         ("POST", "/api/fill/retag"),
+        ("GET", "/api/upload"),
+        ("POST", "/api/upload?target=scanner"),
+        ("GET", "/api/sources"),
     ):
         assert client.request(method, path, json={}).status_code == 401, path
     # Every route of the app is either listed here, public, or the API's.
@@ -391,7 +394,8 @@ def test_every_page_and_json_route_needs_a_login(client, web_settings):
     checked = {"/", "/settings", "/api/settings", "/account", "/api/status/details", "/api/account", "/api/account/password", "/api/account/password-login",
                "/api/account/passkeys/options", "/api/account/passkeys", "/api/account/passkeys/{passkey_id}",
                "/log", "/api/log", "/api/log/download", "/fill", "/api/fill", "/api/fill/estimate", "/api/fill/preview",
-               "/api/fill/start", "/api/fill/resume", "/api/fill/stop", "/api/fill/abandon", "/api/fill/retag"}
+               "/api/fill/start", "/api/fill/resume", "/api/fill/stop", "/api/fill/abandon", "/api/fill/retag",
+               "/upload", "/api/upload", "/sources", "/api/sources"}  # with accounts to fetch from: test_ingress_web.py
     ui = web.WebUI(web_settings, Accounts(web_settings.work_dir / "web"), web.StatusSource())
     paths = {route.path for route in ui.router().routes} | {"/static", "/health"}
     assert paths <= public | checked, paths - public - checked
@@ -418,7 +422,7 @@ def test_security_headers(client):
 def test_login_page_explains_the_first_user(web_settings):
     client, accounts = make_client(web_settings)
     page = client.get("/login")
-    assert page.status_code == 200 and "docker exec -it scanbutler scanbutler user add NAME" in page.text
+    assert page.status_code == 200 and "docker exec -it documentbutler documentbutler user add NAME" in page.text
     assert client.get("/api/login").json() == {"has_users": False, "passkey_origin": None}
     accounts.add_user("anna", PASSWORD)
     assert client.get("/api/login").json()["has_users"] is True

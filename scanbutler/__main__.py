@@ -1,4 +1,4 @@
-"""Command line entry point: `scanbutler run|process|rebuild|fill|token|user`."""
+"""Command line entry point: `documentbutler run|process|rebuild|fill|token|user`."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .config import AmbiguousProvider, ConfigError, Settings, available_cpus, me
 from .paperless import PaperlessUnavailable, client_for
 from .pipeline import mark_archived, process_for_paperless, process_stack, rebuild, sha256
 from .provider import ApiError, Providers, pick
-from .tokens import TokenError, TokenStore
+from .tokens import TokenError, TokenStore, parse_targets
 from .watcher import run_all
 
 log = logging.getLogger("scanbutler")
@@ -97,7 +97,7 @@ def _process_one(args: argparse.Namespace, settings: Settings, client: Providers
 
 
 def _fill(args: argparse.Namespace, settings: Settings) -> int:
-    """`scanbutler fill`: existing Paperless documents, as JSON lines on stdout.
+    """`documentbutler fill`: existing Paperless documents, as JSON lines on stdout.
 
     --dry-run shows current and proposed values, --apply fills them in as
     Claude batches, --retag swaps a tag, --abandon drops a stopped run's batch.
@@ -208,14 +208,18 @@ def _token(args: argparse.Namespace) -> int:
     store = TokenStore(_work_dir() / "api" / "tokens.json")
     try:
         if args.action == "add":
-            print(store.add(args.name))
+            print(store.add(args.name, parse_targets(args.targets)))
             print(f"Token for {args.name!r}; it is not shown again.", file=sys.stderr)
+        elif args.action == "targets":
+            targets = parse_targets(args.targets)
+            store.set_targets(args.name, targets)
+            print(f"Token {args.name!r} may send documents to: {', '.join(targets) or 'none'}.", file=sys.stderr)
         elif args.action == "remove":
             store.remove(args.name)
             print(f"Token {args.name!r} removed.", file=sys.stderr)
         else:
             for known in store.tokens():
-                print(f"{known.name}\t{known.created_at}")
+                print(f"{known.name}\t{known.created_at}\t{','.join(known.targets) or 'no targets'}")
     except TokenError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -233,7 +237,7 @@ def _new_password(args: argparse.Namespace) -> str:
 
 
 def _user(args: argparse.Namespace) -> int:
-    """`scanbutler user add|list|remove|reset`: the users of the web interface."""
+    """`documentbutler user add|list|remove|reset`: the users of the web interface."""
     # A JSON line on stderr for the changes, like every other log line.
     logging_setup.configure("INFO", sys.stderr)
     accounts = Accounts(_work_dir() / "web")
@@ -299,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(argv: list[str] | None) -> int:
-    parser = argparse.ArgumentParser(prog="scanbutler", description="Turn scanned paper into named, searchable PDFs.")
+    parser = argparse.ArgumentParser(prog="documentbutler", description="Turn scanned paper into named, searchable PDFs.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("run", help="watch the inboxes of all enabled profiles (default)")
@@ -339,8 +343,13 @@ def _main(argv: list[str] | None) -> int:
     filling.add_argument("--yes", action="store_true", help="start --apply after the estimate")
     token = sub.add_parser("token", help="manage API tokens")
     token_sub = token.add_subparsers(dest="action", required=True)
-    token_sub.add_parser("add", help="create a token for a program; it is shown once").add_argument("name")
-    token_sub.add_parser("list", help="list the tokens' names")
+    adding = token_sub.add_parser("add", help="create a token for a program; it is shown once")
+    adding.add_argument("name")
+    adding.add_argument("--targets", default="", metavar="LIST", help="inputs it may put documents into: scanner, paperless, paperless-2, comma-separated (default: none)")
+    changing = token_sub.add_parser("targets", help="change the inputs a token may put documents into")
+    changing.add_argument("name")
+    changing.add_argument("targets", metavar="LIST", help="comma-separated, or none")
+    token_sub.add_parser("list", help="list the tokens' names and targets")
     token_sub.add_parser("remove", help="revoke a token").add_argument("name")
     user = sub.add_parser("user", help="manage the users of the web interface")
     user_sub = user.add_subparsers(dest="action", required=True)

@@ -7,6 +7,9 @@ the job is done, and then downloads result.pdf and result.json. Each job
 lives in its own folder under WORK_DIR/api/jobs, so queued jobs survive a
 restart. The text layer comes from Tesseract, corrected by Mistral OCR,
 Claude or OpenAI (see hybrid.py), with the provider's direct API: a caller is waiting.
+
+POST /api/v1/documents puts a file into an input's inbox instead (ingress/upload.py),
+for tokens that name the input as a target.
 """
 
 import functools
@@ -36,7 +39,9 @@ from .config import Settings
 from .fileio import write_json
 from .provider import NAMES
 from .ocr_plugin import HYBRID_DIR, HYBRID_PROVIDER, HYBRID_RATE, USAGE_FILE
-from .tokens import TokensUnreadable, TokenStore
+from .ingress.model import TARGETS
+from .ingress.upload import Uploads, check_image, kind_of, receive
+from .tokens import Token, TokensUnreadable, TokenStore
 from .accounts import Accounts
 from .web import SECURITY_HEADERS, StatusSource, WebUI
 
@@ -45,29 +50,12 @@ log = logging.getLogger(__name__)
 PLUGIN = "--plugin scanbutler.ocr_plugin"
 STATES = ("queued", "running", "done", "failed")
 _ID = re.compile(r"^[0-9a-f]{32}$")
-# File types by their first bytes; everything else is refused.
-_MAGIC = [
-    (b"%PDF-", "pdf"),
-    (b"\xff\xd8\xff", "jpg"),
-    (b"\x89PNG\r\n\x1a\n", "png"),
-    (b"II*\x00", "tif"),
-    (b"MM\x00*", "tif"),
-]
 CALLBACK_DELAYS = (2, 5)
 LEFTOVER_SECONDS = 3600
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def sniff(head: bytes) -> str | None:
-    for magic, kind in _MAGIC:
-        if head.startswith(magic):
-            return kind
-    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return "webp"
-    return None
 
 
 class Jobs:
@@ -326,11 +314,11 @@ def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
 
 
 def check_callback(url: str, own_port: int | None = None, resolve=None) -> None:
-    """CallbackRefused unless `url` is an http(s) URL Scanbutler may post to.
+    """CallbackRefused unless `url` is an http(s) URL Documentbutler may post to.
 
     Hosts in the LAN are the point (a program on the same NAS, by IP or by
     Docker service name). Refused: link-local (the cloud metadata address),
-    unspecified and multicast addresses, and Scanbutler's own port on
+    unspecified and multicast addresses, and Documentbutler's own port on
     loopback. Other loopback ports stay allowed: with host networking,
     localhost is the host. A name that doesn't resolve yet passes; it is
     checked again before each attempt to send. Blocks on DNS: call it in a thread.
@@ -528,7 +516,7 @@ def create_app(
     settings: Settings, jobs: Jobs | None = None, tokens: TokenStore | None = None, web: WebUI | None = None
 ) -> FastAPI:
     """The server's app: the API with `jobs` and `tokens`, the web interface with `web`."""
-    app = FastAPI(title="Scanbutler", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Documentbutler", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     # Logged once: WEB_TRUSTED_PROXIES=* fits most reverse proxies, but lets a
     # client that reaches the port directly pick its own address.
@@ -568,17 +556,22 @@ def create_app(
 
 
 def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore) -> None:
-    limit = settings.api_max_upload_mb * 2**20
+    uploads = Uploads(settings)
 
-    def caller(request: Request) -> str:
+    def program(request: Request) -> Token:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         try:
-            name = tokens.check(token.strip()) if scheme.lower() == "bearer" else None
+            known = tokens.find(token.strip()) if scheme.lower() == "bearer" else None
         except TokensUnreadable:
             raise HTTPException(503, "the API's token file can't be read; see the log") from None
-        if name is None:
+        if known is None:
             raise HTTPException(401, "a valid API token is needed", headers={"WWW-Authenticate": "Bearer"})
-        return name
+        return known
+
+    Program = Annotated[Token, Depends(program)]
+
+    def caller(known: Program) -> str:
+        return known.name
 
     Caller = Annotated[str, Depends(caller)]
 
@@ -601,45 +594,31 @@ def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore
                 await run_in_threadpool(check_callback, callback_url, settings.api_port)
             except CallbackRefused as exc:
                 raise HTTPException(422, str(exc)) from None
-        declared = request.headers.get("content-length")
-        if declared is not None:
-            if not declared.isdigit():
-                raise HTTPException(400, "invalid Content-Length")
-            if int(declared) > limit:
-                raise HTTPException(413, f"the file is larger than {settings.api_max_upload_mb} MB")
-        # File work runs in a thread: a slow disk must not hold up the event
-        # loop, and with it every other request.
         await run_in_threadpool(jobs.root.mkdir, parents=True, exist_ok=True)
         upload = jobs.root / f".upload-{secrets.token_hex(8)}"
-        size, head = 0, b""
         try:
-            out = await run_in_threadpool(upload.open, "wb")
-            try:
-                async for chunk in request.stream():
-                    if len(head) < 16:
-                        head += chunk[: 16 - len(head)]
-                    size += len(chunk)
-                    if size > limit:
-                        raise HTTPException(413, f"the file is larger than {settings.api_max_upload_mb} MB")
-                    await run_in_threadpool(out.write, chunk)
-            finally:
-                await run_in_threadpool(out.close)
-            kind = sniff(head)
-            if kind is None:
-                raise HTTPException(415, "send a PDF, JPEG, PNG, TIFF or WebP file")
+            size = await receive(request, upload, settings.api_max_upload_mb)
+            kind = await run_in_threadpool(kind_of, upload)
             if kind != "pdf":
-                try:
-                    await run_in_threadpool(images.check, upload)
-                except images.ImageRefused as exc:
-                    raise HTTPException(413, str(exc)) from None
-                except Exception:  # noqa: BLE001 - not an image Pillow can read
-                    raise HTTPException(422, "the file is not a readable image") from None
+                await run_in_threadpool(check_image, upload)
             filename = Path(filename.strip() or f"upload.{kind}").name[:200] or f"upload.{kind}"
             job = await run_in_threadpool(jobs.create, name, filename, kind, upload, callback_url)
         finally:
             await run_in_threadpool(upload.unlink, missing_ok=True)
         log.info("api job queued", extra={"job": job["id"], "owner": name, "kind": kind, "bytes": size})
         return JSONResponse(public(job), status_code=202, headers={"Location": f"/api/v1/jobs/{job['id']}"})
+
+    @app.post("/api/v1/documents", status_code=202)
+    async def document(request: Request, known: Program, target: str = "", filename: str = ""):
+        # Into an input's inbox: the document is handled like a scan and
+        # nothing is handed back. The token must name the target.
+        if not known.targets:
+            raise HTTPException(403, f"this token has no targets; allow some with: documentbutler token targets {known.name} LIST")
+        if target in TARGETS and target not in known.targets:
+            raise HTTPException(403, f"this token may only send to: {', '.join(known.targets)}")
+        stored = await uploads.accept(request, target, filename)
+        log.info("api document stored", extra={"owner": known.name, "target": target})
+        return stored
 
     @app.get("/api/v1/health")
     def health():
@@ -722,12 +701,13 @@ def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore
         return Response(status_code=204)
 
 
-def serve(settings: Settings, stop: threading.Event, reporter=None) -> list[threading.Thread]:
+def serve(settings: Settings, stop: threading.Event, reporter=None, ingress=None) -> list[threading.Thread]:
     """Start the HTTP server (API, web interface or both) and the API's job worker; returns their threads.
 
     The caller watches them: uvicorn ends its thread when it can't start
     (the port is taken), and the container must not look healthy then.
-    `reporter` (the watcher's QueueReporter) gives the web interface its counts.
+    `reporter` (the watcher's QueueReporter) gives the web interface its counts,
+    `ingress` (its Fetcher) the accounts documents are fetched from.
     """
     import uvicorn
 
@@ -739,7 +719,7 @@ def serve(settings: Settings, stop: threading.Event, reporter=None) -> list[thre
         tokens = TokenStore(root / "tokens.json")
         try:
             if not tokens.tokens():
-                log.warning("api has no token yet; create one with: scanbutler token add NAME")
+                log.warning("api has no token yet; create one with: documentbutler token add NAME")
         except TokensUnreadable:
             pass  # logged by the store; every request answers 503 until the file is fixed
         worker = threading.Thread(target=Worker(jobs, settings, stop, gates=reporter.gate if reporter else None).run, name="api-jobs", daemon=True)
@@ -748,7 +728,7 @@ def serve(settings: Settings, stop: threading.Event, reporter=None) -> list[thre
     if settings.web_ui_enabled:
         # A save on the settings page stops the service the way a SIGTERM does;
         # s6 starts it again (exit code 0), and it reads the new settings.
-        web = WebUI(settings, Accounts(settings.work_dir / "web"), StatusSource(reporter), restart=stop.set, verify=keycheck.verify)
+        web = WebUI(settings, Accounts(settings.work_dir / "web"), StatusSource(reporter), restart=stop.set, verify=keycheck.verify, ingress=ingress)
         web.warn_if_no_user()
     server = uvicorn.Server(
         uvicorn.Config(

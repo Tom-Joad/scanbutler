@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
-from . import boundaries, fileio, fill, metadata, pdfops, priority, retention
+from . import boundaries, einvoice, embedded, fileio, fill, metadata, pdfops, priority, retention
 from .config import Profile, Settings
 from .fileio import write_json
 from .naming import MAX_NAME_BYTES, build_stem, sanitize, shorten, unique_path
@@ -127,6 +127,7 @@ def build_plan(
     folder: PurePosixPath,
     decisions_path: Path | None = None,
     split: bool = True,
+    invoice: einvoice.Invoice | None = None,
 ) -> Plan:
     def is_blank(page: Page) -> bool:
         return page.is_blank(settings.blank_max_chars, settings.blank_max_ink)
@@ -167,18 +168,22 @@ def build_plan(
             owner.pages.sort(key=lambda p: p.index)
 
     log.info("naming documents", extra={"documents": len(segments)})
-    with ThreadPoolExecutor(max_workers=settings.llm_concurrency) as pool:
-        described = list(
-            pool.map(
-                priority.keep(lambda s: metadata.describe(
-                    [p for p in s.pages if not is_blank(p)] or s.pages,
-                    backend,
-                    settings.title_language,
-                    settings.metadata_max_chars,
-                )),
-                segments,
+    if invoice is not None and len(segments) == 1:
+        # The sender's own data is exact and free; no model is asked.
+        described = [_invoice_metadata(invoice, content, settings)]
+    else:
+        with ThreadPoolExecutor(max_workers=settings.llm_concurrency) as pool:
+            described = list(
+                pool.map(
+                    priority.keep(lambda s: metadata.describe(
+                        [p for p in s.pages if not is_blank(p)] or s.pages,
+                        backend,
+                        settings.title_language,
+                        settings.metadata_max_chars,
+                    )),
+                    segments,
+                )
             )
-        )
 
     documents = []
     for segment, meta in zip(segments, described):
@@ -210,6 +215,13 @@ def build_plan(
         documents=documents,
         dropped_pages=format_pages([p.index for p in blank]) if settings.drop_blank_pages else "",
     )
+
+
+def _invoice_metadata(invoice: einvoice.Invoice, pages: list[Page], settings: Settings) -> metadata.Metadata:
+    title = einvoice.title(invoice, settings.title_language, metadata.document_text(pages, settings.metadata_max_chars))
+    # A long seller is shortened in the title.
+    summary = title if invoice.seller in title else f"{title}, {invoice.seller}"
+    return metadata.Metadata(title=title, date=invoice.date, issuer=invoice.seller, summary=summary)
 
 
 def keep_name_plan(
@@ -244,6 +256,12 @@ def _retitle(plan: Plan, work: Path, settings: Settings, backend) -> None:
         return
     if plan.keep_name:
         raise RuntimeError("this file keeps its name (SCANNER_NAMING=off); set the title in plan.json by hand")
+    invoice = einvoice.find(work / SEARCHABLE) if not settings.profile(plan.profile).split else None
+    if invoice is not None and len(plan.documents) == 1:
+        meta = _invoice_metadata(invoice, _tesseract_pages(work), settings)
+        [doc] = missing
+        doc.title, doc.date, doc.issuer, doc.summary = meta.title, meta.date, meta.issuer, meta.summary
+        return
     if backend is None:
         raise RuntimeError("documents without a title need a provider's API, but no API key is configured")
     # The provider's page text is cached already, so this costs no OCR calls.
@@ -253,6 +271,21 @@ def _retitle(plan: Plan, work: Path, settings: Settings, backend) -> None:
         selected = [pages[i] for i in parse_pages(doc.pages, plan.page_count)]
         meta = metadata.describe(selected, chat, settings.title_language, settings.metadata_max_chars)
         doc.title, doc.date, doc.issuer, doc.summary = meta.title, meta.date, meta.issuer, meta.summary
+
+
+def _is_whole(plan: Plan, page_lists: list[list[int]]) -> bool:
+    """Whether the plan's one document is the entire input, blank pages aside.
+
+    Only then the files inside the input go with it: nothing says which of
+    several documents an invoice's XML belongs to.
+    """
+    if len(page_lists) != 1:
+        return False
+    try:
+        dropped = parse_pages(plan.dropped_pages, plan.page_count) if plan.dropped_pages.strip() else []
+    except ValueError:  # edited by hand
+        dropped = []
+    return set(page_lists[0]) | set(dropped) == set(range(plan.page_count))
 
 
 def write_outputs(plan: Plan, work: Path, settings: Settings) -> list[Path]:
@@ -272,6 +305,9 @@ def _write_outputs(plan: Plan, work: Path, settings: Settings) -> list[Path]:
 
     # Validate everything before touching a single file.
     page_lists = [parse_pages(doc.pages, plan.page_count) for doc in plan.documents]
+    whole = _is_whole(plan, page_lists)
+    if not whole and embedded.has_files(work / SEARCHABLE):
+        log.warning("embedded files left out", extra={"source": plan.source, "documents": len(plan.documents)})
 
     # A rebuild replaces what the previous run of this plan wrote, but only
     # files that still are what it wrote: unique_path hands out free names, so
@@ -301,7 +337,7 @@ def _write_outputs(plan: Plan, work: Path, settings: Settings) -> list[Path]:
         else:
             stem = build_stem(settings.filename_pattern, doc.title, doc.date, settings.no_date_label)
         target = unique_path(out_dir, stem, taken=set(written))
-        pdfops.write_document(work / SEARCHABLE, indices, target, doc.title or stem, doc.summary)
+        pdfops.write_document(work / SEARCHABLE, indices, target, doc.title or stem, doc.summary, whole=whole)
         written.append(target)
         plan.written_files.append(target.relative_to(output).as_posix())
         plan.written_sha256.append(sha256(target))
@@ -335,7 +371,7 @@ def write_review(plan: Plan, work: Path) -> None:
         "",
         f"1. Edit `{PLAN}` in this folder: change `pages` of the affected documents,",
         "   split or merge entries. Clear `title` to have title and date re-generated.",
-        "2. Run `scanbutler rebuild \"<this folder>\"` inside the container.",
+        "2. Run `documentbutler rebuild \"<this folder>\"` inside the container.",
         "   The files listed in `written_files` are replaced; nothing is OCR'd again.",
         "",
     ]
@@ -425,8 +461,12 @@ def _process_stack(
         plan.text_source = profile.text_source
         plan.save(plan_path)
     else:
-        chat = CachedChat(pick(backend, profile.chat), work / LLM_CACHE)
-        plan = build_plan(pages, settings, chat, source, digest, folder, work / DECISIONS, split=profile.split)
+        invoice = None if profile.split else einvoice.find(src)
+        # An e-invoice brings its own name, so its input needs no chat model.
+        chat = CachedChat(pick(backend, profile.chat), work / LLM_CACHE) if invoice is None else None
+        plan = build_plan(
+            pages, settings, chat, source, digest, folder, work / DECISIONS, split=profile.split, invoice=invoice
+        )
         plan.profile = profile.name
         plan.text_source = profile.text_source
         plan.save(plan_path)

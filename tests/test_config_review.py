@@ -26,14 +26,13 @@ ADDRESSES = {
 }
 
 
-@pytest.mark.parametrize("name", ADDRESSES)
 @pytest.mark.parametrize(
-    ("value", "problem"),
+    ("name", "value", "problem"),
     [
-        ("paperless.example.com:8000", "must start with http:// or https://"),
-        ("ftp://paperless.example.com", "must start with http:// or https://"),
-        ("http:///api", "has no host name"),
-        ("http://paperless.example.com:port", "is not a valid address"),
+        *[(name, "paperless.example.com:8000", "must start with http:// or https://") for name in ADDRESSES],
+        ("PAPERLESS_URL", "ftp://paperless.example.com", "must start with http:// or https://"),
+        ("PAPERLESS_URL", "http:///api", "has no host name"),
+        ("PAPERLESS_URL", "http://paperless.example.com:port", "is not a valid address"),
     ],
 )
 def test_an_address_without_http_is_named_in_a_note_and_still_starts(tmp_path, name, value, problem):

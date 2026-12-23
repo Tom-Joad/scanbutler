@@ -18,7 +18,7 @@ import pikepdf
 import pypdfium2 as pdfium
 from PIL import ImageFilter
 
-from . import fileio, images
+from . import embedded, fileio, images
 
 log = logging.getLogger(__name__)
 
@@ -396,11 +396,22 @@ def make_searchable(
         log.info("text layer skipped", extra={"file": src.name, "reason": "digitally signed", "has_text": has_text})
         fileio.copy(src, dst)
         return
+    # Files inside the PDF (the XML of an e-invoice) don't survive every step
+    # below. They are put back before `dst` appears: a `dst` counts as finished.
+    keep_files = embedded.has_files(src)
+    made = dst.with_name(dst.name + ".made.pdf") if keep_files else dst
     # Tagged PDFs only get the quick plain mode, and a piece would lose the tags.
     if chunk_pages and pages > chunk_pages and not tagged:
-        _searchable_in_chunks(src, dst, languages, extra_args, limits, pages, chunk_pages)
+        _searchable_in_chunks(src, made, languages, extra_args, limits, pages, chunk_pages)
     else:
-        _searchable(src, src.name, dst, languages, extra_args, limits, priority, pages, has_text, tagged, env)
+        _searchable(src, src.name, made, languages, extra_args, limits, priority, pages, has_text, tagged, env)
+    if keep_files:
+        embedded.restore(src, made, dst, pdfa=_makes_pdfa(extra_args))
+
+
+def _makes_pdfa(extra_args: str) -> bool:
+    """Whether OCRMYPDF_EXTRA_ARGS has ocrmypdf write PDF/A; by default it doesn't."""
+    return re.search(r"--output-type[ =]+pdfa", " ".join(shlex.split(extra_args))) is not None
 
 
 def _searchable_in_chunks(
@@ -627,14 +638,20 @@ def drop_pages(src: Path, page_indices: set[int], dst: Path) -> None:
     tmp.replace(dst)
 
 
-def write_document(src: Path, page_indices: list[int], dst: Path, title: str, subject: str) -> None:
-    """Copy the given 0-based pages of `src` into a new PDF at `dst`."""
+def write_document(src: Path, page_indices: list[int], dst: Path, title: str, subject: str, *, whole: bool = False) -> None:
+    """Copy the given 0-based pages of `src` into a new PDF at `dst`.
+
+    `whole`: these pages are all of the document, so the files inside `src`
+    (the XML of an e-invoice) belong to it as well.
+    """
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".tmp")
     with pikepdf.open(src) as pdf:
         out = pikepdf.new()
         for index in page_indices:
             out.pages.append(pdf.pages[index])
+        if whole:
+            embedded.carry(pdf, out)
         with out.open_metadata(set_pikepdf_as_editor=False) as meta:
             meta["dc:title"] = title
             if subject:

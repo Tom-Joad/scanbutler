@@ -73,12 +73,15 @@ def test_batch_round_trip_keeps_only_successful_results(counted):
     assert api.calls[-2:] == ["DELETE /v1/files/file-in", "DELETE /v1/files/file-out"]
 
 
-def test_rate_limit_is_retried():
+def test_rate_limit_is_retried(monkeypatch):
+    waits = []  # without the seconds of waiting
+    monkeypatch.setattr("scanbutler.provider.ApiClient._back_off", lambda self, attempt, retry_after, *_: waits.append((attempt, retry_after)))
     api = FakeApi(rate_limited_first=2)
     c = client(api)
 
     assert c.submit_batch("/v1/ocr", "ocr-model", [("a", c.ocr_body(b"%PDF"))])["job"] == "job-1"
     assert api.calls.count("POST /v1/files") == 3
+    assert waits == [(1, "0"), (2, "0")]
 
 
 def test_chat_json_works_with_a_reasoning_model():

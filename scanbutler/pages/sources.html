@@ -1,0 +1,173 @@
+<section>
+  <p class="eyebrow">Documentbutler · $version</p>
+  <h1>Sources</h1>
+  <p class="hint lead">Mail accounts and cloud folders Documentbutler fetches PDFs from. It only reads: nothing there is moved, deleted or marked as read.</p>
+  <p class="message" id="sources-message" role="status" tabindex="-1" hidden></p>
+</section>
+
+<section id="source-accounts" hidden>
+  <h2>Accounts</h2>
+  <ul class="source-list" id="source-list"></ul>
+  <p class="hint" id="no-sources" hidden>No account yet.</p>
+  <div class="setting-actions">
+    <button class="btn btn--secondary" id="source-new" type="button">New account</button>
+  </div>
+</section>
+
+<section class="source-editor" id="source-editor" hidden>
+  <h2 id="source-title" tabindex="-1">New account</h2>
+
+  <form class="source-signin" id="signin" autocomplete="off" hidden>
+    <h3>Sign in with Microsoft</h3>
+    <p id="signin-state" role="status"></p>
+    <div class="signin-code" id="signin-code" hidden>
+      <p>Open <a id="signin-link" target="_blank" rel="noopener noreferrer"></a> and enter this code:</p>
+      <p class="signin-digits" id="signin-digits"></p>
+      <p class="hint" id="signin-until"></p>
+    </div>
+    <div class="source-confirm" id="signin-start">
+      <label class="field">
+        <span class="label">Current password</span>
+        <input id="signin-password" type="password" autocomplete="current-password" maxlength="1024">
+      </label>
+      <button class="btn btn--outline" type="submit" id="signin-button">Sign in with Microsoft</button>
+    </div>
+  </form>
+
+  <form id="source-form" autocomplete="off" novalidate>
+    <div class="source-block">
+      <h3>Account</h3>
+      <div class="source-grid">
+        <div class="field" id="source-kind-field">
+          <label class="label" for="source-kind">Kind</label>
+          <select id="source-kind"></select>
+        </div>
+        <div class="field">
+          <label class="label" for="source-name">Name</label>
+          <input id="source-name" maxlength="100" placeholder="Such as Invoices">
+        </div>
+      </div>
+      <div class="source-grid" id="source-fields"></div>
+      <p class="care" id="source-moved" role="status" hidden></p>
+      <div class="setting-actions" data-step="full">
+        <button class="btn btn--outline" id="source-test" type="button">Test connection</button>
+      </div>
+      <p class="message" id="source-test-message" role="status" hidden></p>
+    </div>
+
+    <fieldset class="source-block" id="source-folder-block" data-step="full">
+      <legend><h3>Folders</h3></legend>
+      <p class="hint" id="source-folder-hint"></p>
+      <div class="source-folders" id="source-folders" role="group" aria-label="Folders" hidden></div>
+      <div class="source-line">
+        <button class="btn btn--outline" id="source-load" type="button">Load folders</button>
+        <div class="field">
+          <label class="label" for="source-folder">Or add one by name</label>
+          <div class="secret-line">
+            <input id="source-folder" maxlength="500" spellcheck="false">
+            <button class="ghost" id="source-folder-add" type="button">Add</button>
+          </div>
+        </div>
+      </div>
+    </fieldset>
+
+    <div class="source-block" data-step="full">
+      <h3>What is fetched</h3>
+      <fieldset class="fill-fieldset" id="source-whole">
+        <legend class="label">From each mail</legend>
+        <div class="fill-modes">
+          <label><input type="radio" name="whole" value="" checked> PDF attachments only</label>
+          <label><input type="radio" name="whole" value="1"> Whole mail: its text as a PDF, and the PDF attachments</label>
+        </div>
+      </fieldset>
+      <div class="source-grid">
+        <div class="field">
+          <label class="label" for="source-since">Start date</label>
+          <input id="source-since" type="datetime-local" aria-describedby="source-since-hint">
+          <p class="hint" id="source-since-hint"></p>
+        </div>
+        <div class="field">
+          <label class="label" for="source-interval">Fetch every (minutes)</label>
+          <input id="source-interval" type="number" min="1" max="1440" step="1" inputmode="numeric">
+        </div>
+        <div class="field">
+          <label class="label" for="source-limit">Documents per fetch, at most</label>
+          <input id="source-limit" type="number" min="1" max="500" step="1" inputmode="numeric" aria-describedby="source-limit-hint">
+          <p class="hint" id="source-limit-hint">The rest follows with the next fetch.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="source-block" data-step="full">
+      <h3>Where it goes</h3>
+      <p class="hint">The first rule that matches decides. Every condition you fill in must match; a text only has to appear somewhere. With <code>*</code> or <code>?</code> it is a pattern for the whole text. Changed rules apply to what arrives from then on.</p>
+      <table class="rules" id="rules" hidden>
+        <thead><tr>
+          <th scope="col">Rule</th><th scope="col">Folder</th><th scope="col">Sender</th><th scope="col">Subject</th>
+          <th scope="col">File name</th><th scope="col">Send to</th><th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr></thead>
+        <tbody id="rule-rows"></tbody>
+      </table>
+      <button class="btn btn--outline" id="rule-add" type="button">Add rule</button>
+      <div class="field source-default">
+        <label class="label" for="source-default">Everything else goes to</label>
+        <select id="source-default"></select>
+        <p class="care" id="source-nothing" role="status" hidden>Every document is skipped. Choose where they go, or add a rule.</p>
+      </div>
+      <details class="source-exclude">
+        <summary><span class="label">Excluded file names</span> <span class="meta" id="exclude-count"></span></summary>
+        <div class="field">
+          <label class="hint" for="source-exclude">Files with these names are never fetched, whatever the rules say. One per line, matched like a rule's file name. A new account starts with what shops attach to every order, such as terms and conditions.</label>
+          <textarea id="source-exclude" rows="10" spellcheck="false"></textarea>
+          <button class="ghost" id="exclude-reset" type="button">Reset to default</button>
+        </div>
+      </details>
+    </div>
+
+    <div class="source-block">
+      <h3 id="source-finish">Check and save</h3>
+      <label class="switch" data-step="full">
+        <input id="source-enabled" type="checkbox" role="switch">
+        <span class="switch-track"></span>
+        <span class="switch-state">Fetch on schedule</span>
+      </label>
+      <p class="hint" id="source-password-hint"></p>
+      <label class="field source-password">
+        <span class="label">Current password</span>
+        <input id="source-password" type="password" autocomplete="current-password" maxlength="1024">
+      </label>
+      <div class="setting-actions">
+        <button class="btn btn--secondary" id="source-save" type="submit">Save</button>
+        <button class="btn btn--outline" id="source-preview" type="button" data-step="full">Preview</button>
+        <button class="ghost" id="source-cancel" type="button">Cancel</button>
+      </div>
+      <p class="message" id="source-form-message" role="status" hidden></p>
+      <div id="preview" tabindex="-1" hidden>
+        <h3>Preview</h3>
+        <p class="hint" id="preview-hint"></p>
+        <table class="usage preview" id="preview-table">
+          <thead><tr id="preview-head"></tr></thead>
+          <tbody id="preview-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </form>
+
+  <form class="source-block" id="source-delete" autocomplete="off" hidden>
+    <h3>Delete the account</h3>
+    <button class="btn btn--outline" id="delete-open" type="button">Delete this account</button>
+    <div class="source-confirm" id="delete-confirm" hidden>
+      <p>Fetched documents stay where they are. Documentbutler forgets the login and which mails and files it fetched, so the same account set up again starts over.</p>
+      <label class="field">
+        <span class="label">Current password</span>
+        <input id="delete-password" type="password" autocomplete="current-password" maxlength="1024">
+      </label>
+      <div class="setting-actions">
+        <button class="btn btn--secondary" type="submit" id="delete-button">Delete for good</button>
+        <button class="ghost" type="button" id="delete-cancel">Keep it</button>
+      </div>
+      <p class="message" id="delete-message" role="status" hidden></p>
+    </div>
+  </form>
+</section>
+<script src="/static/sources.js?v=$version" defer></script>

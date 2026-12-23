@@ -1,0 +1,31 @@
+<section>
+  <p class="eyebrow">Documentbutler · $version</p>
+  <h1>Upload</h1>
+  <p class="hint lead" id="upload-lead">PDF, JPEG, PNG, TIFF or WebP. Images become a PDF. Documentbutler handles them like scans.</p>
+</section>
+
+<section class="upload" id="upload" hidden>
+  <label class="field upload-target">
+    <span class="label">Send to</span>
+    <select id="upload-target"></select>
+  </label>
+  <div class="dropzone" id="dropzone">
+    <p class="dropzone-text">Drop files here</p>
+    <div class="dropzone-buttons">
+      <input class="file-input" id="upload-files" type="file" multiple accept="application/pdf,image/jpeg,image/png,image/tiff,image/webp">
+      <label class="btn btn--outline" for="upload-files">Choose files</label>
+      <input class="file-input camera" id="upload-camera" type="file" accept="image/*" capture="environment">
+      <label class="btn btn--outline camera" for="upload-camera">Take photo</label>
+    </div>
+    <p class="hint" id="upload-limit"></p>
+  </div>
+  <label class="switch" id="upload-combine-row" hidden>
+    <input type="checkbox" id="upload-combine">
+    <span class="switch-track" aria-hidden="true"></span>
+    <span>Combine images into one document</span>
+  </label>
+  <ol class="upload-list" id="upload-list" hidden></ol>
+  <button class="btn btn--secondary" id="upload-send" type="button" hidden>Upload</button>
+</section>
+<p class="message" id="upload-message" role="status" hidden></p>
+<script src="/static/upload.js?v=$version" defer></script>

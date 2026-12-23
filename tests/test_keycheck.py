@@ -79,7 +79,7 @@ def test_claude_ok_sends_the_key_version_and_user_agent(monkeypatch, tmp_path, c
     assert [r.url.path for r in seen] == ["/v1/models/claude-haiku-5-5"]
     assert seen[0].headers["x-api-key"] == KEY
     assert seen[0].headers["anthropic-version"] == "2023-06-01"
-    assert seen[0].headers["user-agent"].startswith("Scanbutler/")
+    assert seen[0].headers["user-agent"].startswith("Documentbutler/")
     assert events(caplog) == [("INFO", "api_key_ok", {"provider": "claude", "model": "claude-haiku-5-5"})]
 
 
@@ -244,7 +244,7 @@ def test_mistral_ok_matches_ids_and_aliases(monkeypatch, tmp_path, caplog):
     assert run(mistral_settings(monkeypatch, tmp_path), handler, caplog)
     assert [r.url.path for r in seen] == ["/v1/models"]
     assert seen[0].headers["authorization"] == f"Bearer {KEY}"
-    assert seen[0].headers["user-agent"].startswith("Scanbutler/")
+    assert seen[0].headers["user-agent"].startswith("Documentbutler/")
     assert events(caplog) == [
         ("INFO", "api_key_ok", {"provider": "mistral", "model": "mistral-ocr-latest"}),
         ("INFO", "api_key_ok", {"provider": "mistral", "model": "mistral-large-4-0"}),

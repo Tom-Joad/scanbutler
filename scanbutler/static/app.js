@@ -1,6 +1,6 @@
 "use strict";
 
-// Scanbutler's web interface: the login, status, log, settings and account pages. Text from
+// Documentbutler's web interface: the login, status, log, settings and account pages. Text from
 // the server goes in with textContent only, never as HTML.
 
 const $ = (selector) => document.querySelector(selector);
@@ -28,12 +28,12 @@ async function api(method, path, body) {
 }
 
 function describe(data, response) {
-  if (response.status === 429) {
+  const detail = data && data.detail;
+  if (response.status === 429 && (response.headers.has("Retry-After") || typeof detail !== "string")) {
     const wait = Number(response.headers.get("Retry-After") || 0);
     const minutes = Math.ceil(wait / 60);
     return wait > 60 ? `Too many attempts. Try again in ${minutes} minutes.` : "Too many attempts. Try again in a moment.";
   }
-  const detail = data && data.detail;
   if (typeof detail === "string") return detail.charAt(0).toUpperCase() + detail.slice(1) + ".";
   if (Array.isArray(detail)) return "Check the fields and try again.";
   return `The server answered ${response.status}.`;
@@ -84,7 +84,7 @@ const credentialList = (list) => (list || []).map((c) => ({ ...c, id: b64url.dec
 // opened at the address passkeys are registered for.
 function passkeyObstacle(origin) {
   if (!origin) {
-    return "Passkeys need WEB_PUBLIC_URL: the https address of Scanbutler behind a reverse proxy, such as https://scanbutler.example.com.";
+    return "Passkeys need WEB_PUBLIC_URL: the https address of Documentbutler behind a reverse proxy, such as https://documentbutler.example.com.";
   }
   if (location.origin !== origin) return `Passkeys work at ${origin}; this page is open at ${location.origin}.`;
   if (!window.PublicKeyCredential || !window.isSecureContext) return "This browser offers no passkeys here.";
@@ -255,8 +255,24 @@ function renderUsage(usage) {
   scroll.append(table);
   body.replaceChildren(
     scroll,
-    element("p", "meta", `Tokens counted by Scanbutler itself since ${usage.month_start}; multiply by your provider's prices for the cost.`),
+    element("p", "meta", `Tokens counted by Documentbutler itself since ${usage.month_start}; multiply by your provider's prices for the cost.`),
   );
+}
+
+// The admin's mail accounts and cloud folders; the server sends them to nobody else.
+const SOURCE_STATES = { ok: "OK", paused: "Paused", error: "Error", off: "Off", waiting: "Not fetched yet", fetching: "Fetching" };
+
+function sourceHead(row) {
+  const head = element("div", "input-head");
+  head.append(element("h3", "", row.name), element("span", `state is-${row.state}`, SOURCE_STATES[row.state] || row.state));
+  return head;
+}
+
+function renderSource(row) {
+  const item = element("li");
+  item.append(sourceHead(row), element("p", "meta", row.last_fetch ? `Last fetch ${when(row.last_fetch)}` : "No fetch yet"));
+  if (row.error) item.append(element("p", "what", row.error));
+  return item;
 }
 
 async function refreshStatus() {
@@ -270,6 +286,9 @@ async function refreshStatus() {
     $("#no-inputs").hidden = data.profiles.length > 0;
     $("#errors").replaceChildren(...data.errors.map(renderError));
     $("#no-errors").hidden = data.errors.length > 0;
+    const sources = data.sources || [];
+    $("#sources").hidden = !sources.length;
+    $("#sources-body").replaceChildren(...sources.map(renderSource));
     $("#usage").hidden = data.usage == null;
     if (data.usage != null) renderUsage(data.usage);
     $("#updated").textContent = `Updated ${when(new Date().toISOString())} · every 10 seconds`;
@@ -710,7 +729,7 @@ function renderSection(section, state) {
       if (result.restart) {
         waitForRestart(state.boot);
       } else {
-        settingsMessage(result.needs_restart ? "Saved. The new settings take effect when Scanbutler starts next." : "Saved. It applies to the next document.");
+        settingsMessage(result.needs_restart ? "Saved. The new settings take effect when Documentbutler starts next." : "Saved. It applies to the next document.");
         loadSettings();
       }
     } catch (err) {
@@ -757,7 +776,7 @@ function waitForRestart(oldBoot) {
       if (state.boot !== oldBoot) {
         $("#restart-notice").hidden = true;
         renderSettings(state);
-        settingsMessage("Saved. Scanbutler restarted with the new settings.");
+        settingsMessage("Saved. Documentbutler restarted with the new settings.");
         return;
       }
     } catch (err) {
@@ -766,7 +785,7 @@ function waitForRestart(oldBoot) {
     }
     if (Date.now() - started > RESTART_WAIT_MS) {
       $("#restart-text").textContent =
-        "Scanbutler has not answered for three minutes. The container log says why; reload this page once it runs again.";
+        "Documentbutler has not answered for three minutes. The container log says why; reload this page once it runs again.";
       return;
     }
     setTimeout(poll, 2000);
@@ -822,7 +841,7 @@ async function downloadLog() {
     const name = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "");
     const link = element("a");
     link.href = URL.createObjectURL(await response.blob());
-    link.download = name ? name[1] : "scanbutler.log";
+    link.download = name ? name[1] : "documentbutler.log";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   } catch (err) {
@@ -873,7 +892,7 @@ function logPage() {
       const data = await api("GET", `/api/log?since=${boot === null ? 0 : last}`);
       say($("#log-message"), "");
       if (boot !== null && data.boot !== boot) {
-        // Scanbutler started again, and its numbering with it: the next load starts over.
+        // Documentbutler started again, and its numbering with it: the next load starts over.
         boot = null;
         entries = [];
         draw();
@@ -915,7 +934,7 @@ function logPage() {
   document.addEventListener("visibilitychange", load);
 }
 
-// ---- Fill: documents already in Paperless, as `scanbutler fill` -----------
+// ---- Fill: documents already in Paperless, as `documentbutler fill` -----------
 
 const FILL_POLL_MS = 5000;
 const FILL_COUNTS = [

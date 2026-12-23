@@ -5,8 +5,8 @@ FROM ghcr.io/linuxserver/baseimage-alpine:3.25@sha256:75fb495be405060eed0ce21361
 
 # image.source is what makes a GHCR package inherit the repository's
 # visibility instead of staying private on its own.
-LABEL org.opencontainers.image.source="https://github.com/Tom-Joad/scanbutler" \
-      org.opencontainers.image.title="Scanbutler" \
+LABEL org.opencontainers.image.source="https://github.com/Tom-Joad/documentbutler" \
+      org.opencontainers.image.title="Documentbutler" \
       org.opencontainers.image.description="Turn scanned paper into named, searchable PDFs: split stacks by content, name scanner files, feed Paperless-ngx" \
       org.opencontainers.image.licenses="MIT"
 
@@ -21,8 +21,15 @@ ENV PYTHONUNBUFFERED=1 \
 # ocrmypdf's --clean. The upgrade picks up Alpine security fixes newer than
 # the pinned base image. The app needs no cron, so the base image's cron
 # service is dropped.
+# WeasyPrint draws mails as PDFs with Pango and HarfBuzz, which its wheel
+# loads from the system, and the fonts mailrender.py names:
+# Liberation has the metrics of Arial, Times and Courier, DejaVu the symbols
+# it lacks (arrows, check marks), Noto the emoji. Building the font cache here
+# spares every mail the scan of the fonts when /config can't be written.
 RUN apk upgrade --no-cache \
  && apk add --no-cache python3 tesseract-ocr ghostscript unpaper \
+      pango harfbuzz-subset fontconfig font-liberation font-dejavu font-noto-emoji \
+ && fc-cache --system-only --force \
  && rm -f /etc/s6-overlay/user-bundles.d/user/contents.d/svc-cron
 
 # Tesseract's models come from tessdata_best: noticeably better on poor
@@ -54,12 +61,12 @@ RUN python3 -m venv /lsiopy \
  && /lsiopy/bin/pip uninstall --yes pip
 
 COPY scanbutler /app/scanbutler
-# s6 services (init-scanbutler-config, svc-scanbutler) and the wrappers.
+# s6 services (init-scanbutler-config, svc-scanbutler) and the commands.
 COPY root/ /
-RUN chmod +x /usr/local/bin/scanbutler \
+RUN chmod +x /usr/local/bin/documentbutler \
       /etc/s6-overlay/s6-rc.d/init-scanbutler-config/run \
       /etc/s6-overlay/s6-rc.d/svc-scanbutler/run /etc/s6-overlay/s6-rc.d/svc-scanbutler/finish \
- && printf 'Scanbutler version: %s\n' "$(python3 -c 'import scanbutler; print(scanbutler.__version__)')" > /build_version
+ && printf 'Documentbutler version: %s\n' "$(python3 -c 'import scanbutler; print(scanbutler.__version__)')" > /build_version
 
 # Plans, caches, the upload ledger and temporary page images; the input and
 # output folders (stacks/, scanner/, paperless/).

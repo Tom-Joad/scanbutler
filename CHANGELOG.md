@@ -5,6 +5,48 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [2.8.0] - 2026-12-23
+
+Scanbutler is now called Documentbutler. Existing installations keep working
+without a change; see
+[Upgrading from Scanbutler](README.md#upgrading-from-scanbutler).
+
+### Added
+- Documentbutler fetches PDFs from mailboxes (IMAP, POP, Exchange Online,
+  Outlook.com, your own Exchange server) and cloud folders (Google Drive,
+  Nextcloud, OneDrive) into the Scanner and Paperless inputs, by rules you
+  set. It only reads there. The admin sets the accounts up on the new Sources
+  page. IMAP and POP were tested with a Dovecot server, Exchange Online with
+  a real mailbox, the others only against simulated servers so far.
+- The text of a mail can be saved as a PDF. Nothing linked in the mail is
+  loaded.
+- An upload page in the web interface, also for photos from a phone. Several
+  images can become one document.
+- `POST /api/v1/documents` puts a file into an input's inbox. The token needs
+  targets: `documentbutler token add NAME --targets ...` or
+  `documentbutler token targets NAME ...`. Existing tokens have none and work as
+  before.
+- The scanner input names ZUGFeRD and Factur-X invoices from their own data:
+  type, seller, number and date.
+
+### Changed
+- New names: the image is `ghcr.io/tom-joad/documentbutler`, the command
+  `documentbutler`, the Unraid template `documentbutler.xml`. The image
+  `ghcr.io/tom-joad/scanbutler` still gets every release, and the command
+  `scanbutler` still works. Folders, settings and the Paperless tags
+  (`scanbutler-unfilled`, `scanbutler-backfill`) keep their names.
+- The service and the container in `docker-compose.yml` are called
+  `documentbutler`. If you use that file unchanged, run `docker compose down`
+  before you update it.
+- `API_MAX_UPLOAD_MB` also limits the upload page.
+- The image contains Pango, HarfBuzz's subset library and fonts (Liberation,
+  DejaVu, Noto Color Emoji) for drawing mails.
+
+### Fixed
+- The XML of a ZUGFeRD or Factur-X invoice, and other files inside a PDF, are
+  kept when the text layer is added or blank pages are left out. A stack that
+  is split still loses them.
+
 ## [2.7.0] - 2026-12-22
 
 ### Security
@@ -1282,6 +1324,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.8.0]: https://github.com/Tom-Joad/documentbutler/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.4...v2.7.0
 [2.6.4]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.3...v2.6.4
 [2.6.3]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.2...v2.6.3

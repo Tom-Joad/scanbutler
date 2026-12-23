@@ -31,7 +31,7 @@ from webauthn.helpers.structs import (
 
 from .accounts import AccountError, Accounts
 
-RP_NAME = "Scanbutler"
+RP_NAME = "Documentbutler"
 CHALLENGE_SECONDS = 300
 # Login options are handed out without a login. Beyond this many, the oldest
 # make room: a flood of requests can't lock everyone out of passkey login,

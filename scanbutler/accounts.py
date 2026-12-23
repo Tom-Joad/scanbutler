@@ -1,6 +1,6 @@
 """Users, passwords and login sessions of the web interface.
 
-Users are made with `docker exec <container> scanbutler user add NAME`;
+Users are made with `docker exec <container> documentbutler user add NAME`;
 there is no page that creates the first one. Everything lives in two small
 JSON files under WORK_DIR/web (mode 600): users.json with the password
 hashes and passkeys, sessions.json with the SHA-256 of each session token,

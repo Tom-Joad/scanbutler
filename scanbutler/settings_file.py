@@ -3,7 +3,7 @@
 A container variable always wins: the file only fills in the variables that
 are unset or empty in the container's environment. `apply()` merges it into
 the process environment before the settings are read, so the service, the
-`docker exec scanbutler ...` commands and the API's OCR processes (they get
+`docker exec documentbutler ...` commands and the API's OCR processes (they get
 a copy of the environment) all read the same values; config.py stays
 environment-based.
 
@@ -225,9 +225,9 @@ FIELDS: tuple[Field, ...] = (
     Field("QUEUE_WEBHOOK_CHECK_SECONDS", "notifications", NUMBER, "Count every", "Seconds between counts of the queue.", "10"),
     Field("QUEUE_WEBHOOK_HEARTBEAT_SECONDS", "notifications", NUMBER, "Resend every", "Seconds after which the counts are sent again without a change.", "300"),
     # ---- HTTP API ----
-    Field("API_ENABLED", "api", BOOL, "HTTP API", "Other programs send a file and get a searchable PDF back. Tokens: docker exec scanbutler scanbutler token add NAME.", "false"),
+    Field("API_ENABLED", "api", BOOL, "HTTP API", "Other programs send a file and get a searchable PDF back. Tokens: docker exec documentbutler documentbutler token add NAME.", "false"),
     Field("API_TEXT_SOURCE", "api", CHOICE, "API provider", "Who reads the pages next to Tesseract. Required when more than one provider is set up.", "the provider that is set up", PROVIDERS),
-    Field("API_MAX_UPLOAD_MB", "api", NUMBER, "Largest file", "Megabytes.", "100"),
+    Field("API_MAX_UPLOAD_MB", "api", NUMBER, "Largest file", "Megabytes. The upload page has the same limit, also with the API off.", "100"),
     Field("API_RESULT_HOURS", "api", NUMBER, "Keep results", "Hours a finished job is kept (at least 1).", "24"),
     # ---- Maintenance ----
     Field("WORK_RETENTION_DAYS", "maintenance", NUMBER, "Keep work folders", "Days after which a processed file's work folder is deleted; rebuild works until then. 0 keeps everything.", "30"),
@@ -283,7 +283,7 @@ def read(path: Path) -> dict[str, str]:
         raise SettingsFileError(f'{path} needs {{"version": {FORMAT_VERSION}, "settings": {{...}}}}')
     version = data.get("version")
     if not isinstance(version, int) or version > FORMAT_VERSION:
-        raise SettingsFileError(f"{path} has version {version!r}; this Scanbutler reads version {FORMAT_VERSION}")
+        raise SettingsFileError(f"{path} has version {version!r}; this Documentbutler reads version {FORMAT_VERSION}")
     values = {}
     for name, value in data["settings"].items():
         if name not in ENV_FIELDS:

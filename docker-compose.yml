@@ -1,16 +1,16 @@
 services:
-  scanbutler:
-    image: ghcr.io/tom-joad/scanbutler:latest
+  documentbutler:
+    image: ghcr.io/tom-joad/documentbutler:latest
     # Or build from this checkout instead:
     # build: .
-    container_name: scanbutler
+    container_name: documentbutler
     restart: unless-stopped
 
     env_file:
       - .env
 
     # linuxserver.io conventions: the container starts as root, gives the
-    # abc user these IDs and runs Scanbutler as abc. Use the owner of the
+    # abc user these IDs and runs Documentbutler as abc. Use the owner of the
     # data folder (Unraid: nobody:users = 99:100). Don't set `user:`.
     environment:
       PUID: ${PUID:-1000}

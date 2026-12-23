@@ -1,4 +1,4 @@
-/* Scanbutler's web interface on the Tom Joad Media base: paper ground, an
+/* Documentbutler's web interface on the Tom Joad Media base: paper ground, an
    ink bar, square edges, tracked caps for labels. Red stays for the
    wordmark's stop, the eyebrow and the one primary button (log in). */
 
@@ -74,6 +74,10 @@ main > section + section {
 
 h1 {
   margin: 0;
+}
+
+h1 + .hint {
+  margin-top: var(--space-14);
 }
 
 h2 {
@@ -384,6 +388,11 @@ pre {
 }
 
 @media (max-width: 560px) {
+  /* The links take two lines here. */
+  .bar nav {
+    row-gap: var(--space-4);
+  }
+
   main {
     padding-top: var(--space-34);
   }
@@ -861,6 +870,7 @@ table.usage td:first-child {
 }
 
 .fill-modes input {
+  flex: none;
   width: 20px;
   height: 20px;
   accent-color: var(--ink);
@@ -921,4 +931,613 @@ table.usage td:first-child {
 .fill-preview tr.is-changed td:last-child {
   color: var(--text-strong);
   font-weight: 600;
+}
+
+/* Upload page: the target, the drop zone, one line per file. */
+
+.upload {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-26);
+}
+
+.upload-target {
+  max-width: 440px;
+}
+
+.upload-target select {
+  width: 100%;
+  min-height: 48px;
+}
+
+.dropzone {
+  padding: var(--space-34) var(--space-22);
+  border: var(--stroke-structural) dashed var(--border-structural);
+  text-align: center;
+}
+
+.dropzone.is-over {
+  background: var(--sand);
+  border-style: solid;
+}
+
+.dropzone p {
+  max-width: none;
+}
+
+.dropzone-text {
+  font: var(--text-tile-title);
+  text-transform: uppercase;
+  color: var(--text-strong);
+}
+
+.dropzone .hint {
+  margin: var(--space-14) 0 0;
+}
+
+.dropzone-buttons {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-14);
+}
+
+/* The label is the button; the input stays reachable by keyboard. */
+.file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  opacity: 0;
+}
+
+.file-input:focus-visible + .btn {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.camera {
+  display: none;
+}
+
+.upload-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: var(--stroke-structural) solid var(--border-structural);
+}
+
+.upload-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-22);
+  padding: var(--space-14) 0;
+  border-bottom: var(--stroke-hairline) solid var(--border-hairline);
+}
+
+.upload-file {
+  flex: 1;
+  min-width: 0;
+}
+
+.upload-list p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.upload-list .file {
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.upload-list .what {
+  margin-top: var(--space-6);
+  font-size: 15px;
+}
+
+.upload-list .what.is-error {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.upload-list progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: var(--space-10);
+  appearance: none;
+  border: 0;
+  background: var(--sand);
+}
+
+.upload-list progress::-webkit-progress-bar {
+  background: var(--sand);
+}
+
+.upload-list progress::-webkit-progress-value {
+  background: var(--ink);
+}
+
+.upload-list progress::-moz-progress-bar {
+  background: var(--ink);
+}
+
+.upload-actions {
+  display: flex;
+  gap: var(--space-18);
+}
+
+#upload-send {
+  align-self: flex-start;
+}
+
+/* Phones and tablets: a camera button, nothing to drag. */
+@media (pointer: coarse) {
+  .camera {
+    display: inline-block;
+  }
+
+  .dropzone-text {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .dropzone {
+    padding: var(--space-22) var(--space-18);
+  }
+
+  .dropzone-buttons .btn,
+  #upload-send {
+    width: 100%;
+    text-align: center;
+  }
+
+  .upload-list li {
+    flex-wrap: wrap;
+  }
+
+  .upload-file {
+    flex-basis: 100%;
+  }
+}
+
+/* Sources page: the accounts, and the editor in blocks. The list is on the status page too. */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#sources-message,
+#source-title,
+#preview {
+  scroll-margin-top: 120px;
+}
+
+#sources-message:focus,
+#source-title:focus,
+#preview:focus {
+  outline: 0; /* focused by the page, to be read out; not a control */
+}
+
+.source-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: var(--stroke-structural) solid var(--border-structural);
+}
+
+.source-list > li {
+  padding: var(--space-18) 0;
+  border-bottom: var(--stroke-hairline) solid var(--border-hairline);
+}
+
+.source-list p {
+  margin: var(--space-4) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.source-list .input-head {
+  margin: 0;
+  flex-wrap: wrap;
+  gap: var(--space-6) var(--space-14);
+}
+
+.source-list h3 {
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+
+.source-list .state.is-error,
+.source-list .state.is-paused {
+  padding: 3px var(--space-6);
+  color: var(--paper-bright);
+  background: var(--ink);
+}
+
+.source-list .what {
+  margin-top: var(--space-6);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-22);
+  margin-top: var(--space-4);
+}
+
+.source-notes {
+  margin-top: var(--space-10);
+}
+
+.source-editor summary,
+.source-notes summary {
+  cursor: pointer;
+}
+
+.source-editor summary .label,
+.source-notes summary .label {
+  color: var(--text-strong);
+}
+
+.source-notes ul {
+  margin: var(--space-6) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source-notes li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-12);
+  padding: var(--space-6) 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.source-notes .meta {
+  margin: 0;
+  align-self: center;
+}
+
+.source-editor h3 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.source-block,
+.source-signin {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-18);
+  min-width: 0;
+  margin: 0 0 var(--space-34);
+  padding: var(--space-22) 0 0;
+  border: 0;
+  border-top: var(--stroke-structural) solid var(--border-structural);
+}
+
+.source-signin {
+  gap: var(--space-14);
+  padding: var(--space-20) var(--space-22);
+  background: var(--sand);
+}
+
+/* A legend sits on its fieldset's border, not in the flow. */
+.source-block > legend {
+  float: left;
+  padding: 0;
+}
+
+.source-block .hint,
+.source-block .care,
+.source-block .meta,
+.source-signin p,
+.source-confirm p {
+  margin: 0;
+}
+
+.source-block > .btn,
+.source-block .field > .ghost {
+  align-self: flex-start;
+}
+
+.source-block .setting-actions,
+.source-block .message {
+  margin: 0;
+}
+
+.source-block .fill-fieldset > legend {
+  padding: 0;
+  margin-bottom: var(--space-10);
+}
+
+#preview-hint {
+  margin-top: var(--space-10);
+}
+
+.source-block .care {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.source-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-18) var(--space-26);
+}
+
+.source-grid .is-wide {
+  grid-column: 1 / -1;
+}
+
+.source-grid details[open] > summary {
+  margin-bottom: var(--space-10);
+}
+
+.source-editor .field select,
+.source-editor .field textarea {
+  width: 100%;
+  min-height: 48px;
+}
+
+.source-editor .field textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.source-default,
+.source-password,
+.source-confirm {
+  max-width: 440px;
+}
+
+.source-confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-14);
+}
+
+.source-confirm > .btn {
+  align-self: flex-start;
+}
+
+.source-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0 var(--space-26);
+  max-height: 340px;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-14);
+  border: var(--stroke-hairline) solid var(--border-structural);
+}
+
+.source-folders label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-6) 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.source-folders input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.source-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-14) var(--space-26);
+}
+
+.source-line .field {
+  flex: 1 1 260px;
+  max-width: 440px;
+}
+
+.source-exclude .field {
+  max-width: 640px;
+  margin-top: var(--space-10);
+}
+
+.source-exclude .meta {
+  display: inline;
+}
+
+.signin-code {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+
+.signin-code a {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.signin-digits {
+  font: 700 34px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  color: var(--text-strong);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.source-signin .is-strong {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+/* Stone on sand is under 4.5:1. */
+.source-signin .hint,
+.source-signin .label {
+  color: var(--text-body);
+}
+
+.rules {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.rules th {
+  font: var(--text-nav);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--text-muted);
+  padding: 0 var(--space-10) var(--space-6) 0;
+}
+
+.rules td {
+  padding: var(--space-6) var(--space-10) var(--space-6) 0;
+  border-top: var(--stroke-hairline) solid var(--border-hairline);
+}
+
+.rules input,
+.rules select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px; /* smaller, and a phone zooms in on focus */
+}
+
+.rules td[data-label="Send to"] {
+  min-width: 140px;
+}
+
+.rules .rule-number {
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.rules .rule-actions {
+  width: 1%;
+  white-space: nowrap;
+  padding-right: 0;
+}
+
+.rule-actions .ghost + .ghost {
+  margin-left: var(--space-14);
+}
+
+.source-editor .ghost:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+table.preview {
+  margin-top: var(--space-14);
+}
+
+table.preview td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+  color: var(--text-strong);
+  border-top: var(--stroke-hairline) solid var(--border-hairline);
+}
+
+table.preview td:first-child {
+  white-space: nowrap;
+}
+
+table.preview .is-left td {
+  color: var(--text-muted);
+}
+
+/* Narrow: a rule or a previewed file becomes a card with a label before each value. */
+@media (max-width: 900px) {
+  .rules,
+  .rules tbody,
+  table.preview,
+  table.preview tbody {
+    display: block;
+  }
+
+  .rules thead,
+  table.preview thead {
+    display: none;
+  }
+
+  .rules tr,
+  table.preview tr {
+    display: block;
+    padding: var(--space-14) 0;
+    border-top: var(--stroke-hairline) solid var(--border-structural);
+  }
+
+  .rules td,
+  table.preview td,
+  table.preview td:first-child {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-10);
+    padding: var(--space-4) 0;
+    border: 0;
+    white-space: normal;
+  }
+
+  .rules td::before,
+  table.preview td::before {
+    content: attr(data-label);
+    font: var(--text-meta);
+    color: var(--text-muted);
+  }
+
+  table.preview td {
+    align-items: baseline;
+    font-size: 15px;
+  }
+
+  table.preview td:empty {
+    display: none;
+  }
+
+  .rules .rule-number {
+    display: block;
+  }
+
+  .rules .rule-number::before {
+    content: "Rule ";
+    font: inherit;
+    color: inherit;
+  }
+
+  .rules .rule-actions {
+    display: flex;
+    width: auto;
+    gap: var(--space-22);
+  }
+
+  .rules .rule-actions::before {
+    content: none;
+  }
+
+  .rule-actions .ghost + .ghost {
+    margin-left: 0;
+  }
 }

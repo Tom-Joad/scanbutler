@@ -18,7 +18,9 @@ permissions:
 env:
   # Spelled out rather than derived from github.repository_owner: container
   # registries reject upper case in an image name, and the owner has it.
-  IMAGE: ghcr.io/tom-joad/scanbutler
+  IMAGE: ghcr.io/tom-joad/documentbutler
+  # The name until 2.7.0. It gets every release too, for the containers that use it.
+  OLD_IMAGE: ghcr.io/tom-joad/scanbutler
   # No update pings from pip (no telemetry from CI).
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
@@ -44,16 +46,24 @@ jobs:
         with:
           python-version: "3.14" # as in the image (Alpine 3.25)
 
+      # What the image gets from Alpine: the tests run OCR and draw mails.
+      - name: System packages
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends
+          tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd ghostscript unpaper
+          libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
+          fonts-liberation fonts-dejavu-core fonts-noto-color-emoji
+
       - name: Install
         run: pip install -r requirements-dev.txt
 
       - name: Run tests
-        run: pytest -q
+        run: pytest -q -n auto
 
       - name: Scan dependencies for known vulnerabilities
         # Accepted exception (owner, 2026-12-22): CVE-2026-137940 in pillow
         # 13.0.0 (ImageMath division or modulo by -1 on mode I images) has no
-        # fixed release yet, and Scanbutler doesn't use ImageMath. Remove the
+        # fixed release yet, and Documentbutler doesn't use ImageMath. Remove the
         # ignore once pillow ships a fix; review by 2027-01-15.
         run: >-
           pip-audit --progress-spinner off --requirement requirements.txt
@@ -61,17 +71,17 @@ jobs:
 
       - name: Shellcheck
         run: |
-          shellcheck root/usr/local/bin/scanbutler \
+          shellcheck root/usr/local/bin/documentbutler \
             root/etc/s6-overlay/s6-rc.d/*/run root/etc/s6-overlay/s6-rc.d/*/finish tests/smoke.sh
 
       - name: Unraid template
-        run: python3 -c "import xml.dom.minidom as m; m.parse('unraid/scanbutler.xml')"
+        run: python3 -c "import xml.dom.minidom as m; m.parse('unraid/documentbutler.xml')"
 
       - name: Build the image
-        run: docker build --tag scanbutler:test .
+        run: docker build --tag documentbutler:test .
 
       - name: Smoke test
-        run: tests/smoke.sh scanbutler:test
+        run: tests/smoke.sh documentbutler:test
 
       # Claude Code's local settings list approved commands, tokens and all.
       # Deleting the file later is not enough (history, forks), so it must
@@ -147,13 +157,17 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.IMAGE }}
+          images: |
+            ${{ env.IMAGE }}
+            ${{ env.OLD_IMAGE }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.rank.outputs.minor }}
             type=sha
+            type=raw,value=dev,enable=${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' }}
           # `latest` only for the newest release tag (step above): a manual
-          # run on main publishes `sha-…` and nothing users pull.
+          # run on main publishes `sha-…` and nothing users pull. One on the
+          # branch `dev` moves the tag `dev`, for trying out what comes next.
           flavor: |
             latest=${{ steps.rank.outputs.latest }}
 
@@ -175,8 +189,9 @@ jobs:
       - name: Sign image (keyless, GitHub OIDC)
         env:
           IMAGE: ${{ env.IMAGE }}
+          OLD_IMAGE: ${{ env.OLD_IMAGE }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+        run: cosign sign --yes "${IMAGE}@${DIGEST}" "${OLD_IMAGE}@${DIGEST}"
 
   scan:
     # Read-only: the action's SHA pin doesn't pin the Trivy binary it

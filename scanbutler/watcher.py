@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 
 from . import logging_setup, priority, retention
 from .config import Profile, Settings
+from .ingress.fetcher import Fetcher
 from .pdfops import looks_complete
 from .naming import MAX_NAME_BYTES, readable, shorten, unique_path
 from .notify import QueueReporter
@@ -487,11 +488,16 @@ def run_all(settings: Settings, backend, held: Mapping[str, str] | None = None) 
     ]
     for worker in workers:
         worker.start()
+    # Mail accounts and cloud folders; idle until the first account is set up.
+    ingress = Fetcher.create(settings, stop)
+    helper = threading.Thread(target=ingress.run, name="ingress", daemon=True)
+    helper.start()
+    helpers.append(helper)
     services: list[threading.Thread] = []
     if settings.http_enabled:
         from .api import serve
 
-        services = serve(settings, stop, reporter)
+        services = serve(settings, stop, reporter, ingress)
 
     # Old work folders go at start and then every few hours, in a thread of
     # their own: a cleanup on a slow disk must not hold up the heartbeat.

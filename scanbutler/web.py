@@ -3,7 +3,7 @@
 It runs on the HTTP API's server and port (api.py). Every page and every
 JSON route needs a login, except the login page itself, /health and
 GET /api/status, which shows counts only, like the queue webhook. Users are
-made with `docker exec <container> scanbutler user add NAME` (accounts.py).
+made with `docker exec <container> documentbutler user add NAME` (accounts.py).
 
 Every request that changes something carries the header `X-Scanbutler: 1`;
 a form or a script on another site can't set it, which is what stops
@@ -28,6 +28,7 @@ from string import Template
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
@@ -35,6 +36,10 @@ from pydantic import BaseModel, Field, StringConstraints
 from . import __version__, backfill, fill, keycheck, logging_setup, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
 from .config import ConfigError, Profile, Settings
+from .ingress import routes as ingress_routes
+from .ingress.deliver import active_targets
+from .ingress.fetcher import Fetcher
+from .ingress.upload import LABELS, Uploads
 from .naming import readable
 from .paperless import PaperlessUnavailable
 from .provider import ApiError, pick
@@ -72,6 +77,8 @@ SECURITY_HEADERS = {
 # The navigation: (page id, address, label, admin only).
 NAV = (
     ("status", "/", "Status", False),
+    ("upload", "/upload", "Upload", False),
+    ("sources", "/sources", "Sources", True),
     ("log", "/log", "Log", True),
     ("fill", "/fill", "Fill", True),
     ("settings", "/settings", "Settings", False),
@@ -213,7 +220,7 @@ Short = Annotated[str, Field(max_length=200)]
 
 
 class FillRequest(BaseModel):
-    """The documents and changes of a fill run, as `scanbutler fill` takes them."""
+    """The documents and changes of a fill run, as `documentbutler fill` takes them."""
 
     profile: Short
     ids: Short = ""
@@ -281,12 +288,14 @@ def render(page: Page, signed_in: User | None, **values: str) -> str:
     )
 
 
-LOGIN = Page("login", "Log in · Scanbutler", "login.html")
-STATUS = Page("status", "Status · Scanbutler", "status.html")
-SETTINGS = Page("settings", "Settings · Scanbutler", "settings.html")
-ACCOUNT = Page("account", "Account · Scanbutler", "account.html")
-LOG = Page("log", "Log · Scanbutler", "log.html", admin_only=True)
-FILL = Page("fill", "Fill · Scanbutler", "fill.html", admin_only=True)
+LOGIN = Page("login", "Log in · Documentbutler", "login.html")
+STATUS = Page("status", "Status · Documentbutler", "status.html")
+UPLOAD = Page("upload", "Upload · Documentbutler", "upload.html")
+SETTINGS = Page("settings", "Settings · Documentbutler", "settings.html")
+ACCOUNT = Page("account", "Account · Documentbutler", "account.html")
+SOURCES = Page("sources", "Sources · Documentbutler", "sources.html", admin_only=True)
+LOG = Page("log", "Log · Documentbutler", "log.html", admin_only=True)
+FILL = Page("fill", "Fill · Documentbutler", "fill.html", admin_only=True)
 
 
 class WebUI:
@@ -300,6 +309,7 @@ class WebUI:
         stored: settings_file.SettingsFile | None = None,
         restart: Callable[[], None] | None = None,
         verify: Callable[[Settings], list[str]] | None = None,
+        ingress: Fetcher | None = None,
     ) -> None:
         self.settings = settings
         self.accounts = accounts
@@ -312,6 +322,8 @@ class WebUI:
         )
         self.restart = restart
         self.verify = verify
+        # The accounts documents are fetched from (None: without the watcher).
+        self.ingress = ingress
         # Changes with every start: the page reloads once it sees a new one.
         self.boot = secrets.token_hex(8)
         self._saving = threading.Lock()
@@ -320,6 +332,7 @@ class WebUI:
         # Passkey login options per client address: they need no password.
         self.options_throttle = LoginThrottle(per_client=30)
         self.fill_jobs = backfill.Jobs(settings)
+        self.uploads = Uploads(settings)
 
     def warn_if_no_user(self) -> None:
         try:
@@ -327,7 +340,7 @@ class WebUI:
         except StoreUnreadable:
             return  # logged by the store
         if not users:
-            log.warning("no_user_yet", extra={"hint": "create one: docker exec -it scanbutler scanbutler user add NAME"})
+            log.warning("no_user_yet", extra={"hint": "create one: docker exec -it documentbutler documentbutler user add NAME"})
 
     # The parts every route shares.
 
@@ -421,7 +434,7 @@ class WebUI:
             ],
         }
 
-    def details(self) -> dict:
+    def details(self, user: User) -> dict:
         state = self.status.snapshot()
         paused = self.status.paused_profiles()
         return {
@@ -434,6 +447,8 @@ class WebUI:
             "errors": self.status.errors(),
             # As in the queue webhook; None while nothing is counted (the page then leaves the block out).
             "usage": state.get("usage"),
+            # The admin's mail accounts and cloud folders: their names and errors are nobody else's business.
+            **({"sources": ingress_routes.rows_for_status_page(self.ingress)} if user.admin else {}),
         }
 
     def settings_json(self, user: User) -> dict:
@@ -588,6 +603,11 @@ class WebUI:
         async def _unreadable(_: Request, exc: StoreUnreadable) -> JSONResponse:
             return JSONResponse({"detail": "the web interface's user files can't be read; see the log"}, status_code=503)
 
+        @app.exception_handler(RequestValidationError)
+        async def _malformed(_: Request, exc: RequestValidationError) -> JSONResponse:
+            # Without FastAPI's "input": it would send back what was posted, passwords included.
+            return JSONResponse({"detail": [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]}, status_code=422)
+
         app.mount("/static", StaticFiles(directory=STATIC), name="static")
         app.include_router(self.router())
 
@@ -623,6 +643,10 @@ class WebUI:
         def status_page(request: Request):
             return page_for(request, STATUS)
 
+        @router.get("/upload", response_class=HTMLResponse)
+        def upload_page(request: Request):
+            return page_for(request, UPLOAD)
+
         @router.get("/settings", response_class=HTMLResponse)
         def settings_page(request: Request):
             return page_for(request, SETTINGS)
@@ -630,6 +654,10 @@ class WebUI:
         @router.get("/account", response_class=HTMLResponse)
         def account_page(request: Request):
             return page_for(request, ACCOUNT)
+
+        @router.get("/sources", response_class=HTMLResponse)
+        def sources_page(request: Request):
+            return page_for(request, SOURCES)
 
         @router.get("/log", response_class=HTMLResponse)
         def log_page(request: Request):
@@ -708,7 +736,21 @@ class WebUI:
 
         @router.get("/api/status/details")
         def status_details(user: CurrentUser) -> dict:
-            return self.details()
+            return self.details(user)
+
+        # ---- documents from the browser (ingress/upload.py) --------------
+
+        @router.get("/api/upload")
+        def upload_choices(_: CurrentUser) -> dict:
+            targets = [{"id": name, "label": LABELS[name]} for name in active_targets(self.settings)]
+            return {"targets": targets, "max_mb": self.settings.api_max_upload_mb}
+
+        @router.post("/api/upload", status_code=202)
+        async def upload(user: CurrentUser, request: Request, target: str = "", filename: str = "", parts: str = "") -> dict:
+            # `parts`: the sizes of several images sent as one body, to become one document.
+            stored = await self.uploads.accept(request, target, filename, parts)
+            log.info("web document stored", extra={"user_id": user.id, "target": target})
+            return stored
 
         def admin(user: CurrentUser) -> User:
             # The log names files and documents, and a fill run overwrites
@@ -718,6 +760,9 @@ class WebUI:
             return user
 
         Admin = Annotated[User, Depends(admin)]
+
+        # Mail accounts and cloud folders.
+        ingress_routes.add_routes(router, self, admin)
 
         @router.get("/api/log")
         def log_lines(_: Admin, since: Annotated[int, Query(ge=0)] = 0) -> dict:
@@ -730,7 +775,7 @@ class WebUI:
             return Response(
                 logging_setup.BUFFER.text(),
                 media_type="application/x-ndjson",
-                headers={"Content-Disposition": f'attachment; filename="scanbutler-{stamp}.log"'},
+                headers={"Content-Disposition": f'attachment; filename="documentbutler-{stamp}.log"'},
             )
 
         # ---- filling in documents already in Paperless (backfill.py) ------
