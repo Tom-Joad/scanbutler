@@ -79,20 +79,18 @@ def test_damaged_and_hostile_xml_is_no_invoice(tmp_path, xml):
 
 def test_a_decompression_bomb_is_not_unpacked(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(einvoice, "MAX_XML_BYTES", 100_000)
-    pdf = pikepdf.new()
-    pdf.add_blank_page()
-    for name, data, filters in [
-        ("factur-x.xml", zlib.compress(b" " * 50_000_000), Name.FlateDecode),
-        ("xrechnung.xml", zlib.compress(zlib.compress(b" " * 50_000_000)), Array([Name.FlateDecode, Name.FlateDecode])),
-    ]:
-        spec = embed(pdf, name, b"")
-        spec.EF.F.write(data, filter=filters)
-        pdf.Root.AF = Array([*pdf.Root.get("/AF", []), spec])
-    pdf.save(tmp_path / "bomb.pdf", stream_decode_level=pikepdf.StreamDecodeLevel.none)
+    make_einvoice(tmp_path / "bomb.pdf", b" " * 50_000_000)
 
     assert einvoice.find(tmp_path / "bomb.pdf") is None
-    errors = [record.error for record in caplog.records]
-    assert len(errors) == 2 and "larger than 100000 bytes" in errors[0] and "packed as" in errors[1]
+    assert [record.error for record in caplog.records] == ["larger than 100000 bytes"]
+
+
+def test_unusual_packing_is_refused():
+    pdf = pikepdf.new()
+    stream = pdf.make_stream(b"")
+    stream.write(zlib.compress(zlib.compress(b" " * 1000)), filter=Array([Name.FlateDecode, Name.FlateDecode]))
+    with pytest.raises(ValueError, match="packed as"):
+        embedded.read_limited(stream, 100_000)
 
 
 def test_a_file_list_that_contains_itself_ends(tmp_path):
