@@ -269,7 +269,7 @@ def test_fetch_pause_resume(app, client, fetcher, box):
 def test_unreadable_record(client, fetcher, monkeypatch):
     create(client)
 
-    def broken(_):
+    def broken(*_):
         raise sqlite3.OperationalError("disk I/O error in /secret/path")
 
     monkeypatch.setattr(fetcher.state, "status", broken)

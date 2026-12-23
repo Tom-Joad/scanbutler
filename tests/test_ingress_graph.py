@@ -496,13 +496,13 @@ def test_device_login_waits_slows_down_and_returns_the_secret(clock):
     pending, slow = (httpx.Response(400, json={"error": error}) for error in ("authorization_pending", "slow_down"))
     granted = httpx.Response(200, json={"access_token": "a", "refresh_token": "new", "expires_in": 1})
     microsoft.token_answers = [httpx.Response(200, json=DEVICE), pending, slow, granted]
-    login = graph.start_login(account, transport=transport)
+    login = graph_auth.start_login(account, transport=transport)
     assert (login.user_code, login.interval, login.expires_at.tzinfo) == ("ABCD1234", 5, UTC)
     assert microsoft.seen[0].url.path == "/consumers/oauth2/v2.0/devicecode"
 
     def poll(seconds):
         clock[0] += seconds
-        return graph.poll_login(account, "dev", transport=transport), len(microsoft.seen)
+        return graph_auth.poll_login(account, "dev", transport=transport), len(microsoft.seen)
 
     assert poll(1) == (None, 1), "too early, Microsoft isn't asked"
     assert poll(5) == (None, 2)
@@ -525,14 +525,14 @@ def test_device_login_ends(answer, text):
     microsoft = Microsoft()
     microsoft.token_answers = [answer]
     with pytest.raises(AuthFailed, match=text):
-        graph.poll_login(personal(), "unknown-after-restart", transport=httpx.MockTransport(microsoft))
+        graph_auth.poll_login(personal(), "unknown-after-restart", transport=httpx.MockTransport(microsoft))
 
 
 def test_device_login_refuses_a_strange_link():
     microsoft = Microsoft()
     microsoft.token_answers = [httpx.Response(200, json=DEVICE | {"verification_uri": "javascript:alert(1)"})]
     with pytest.raises(SourceError):
-        graph.start_login(personal("onedrive"), transport=httpx.MockTransport(microsoft))
+        graph_auth.start_login(personal("onedrive"), transport=httpx.MockTransport(microsoft))
 
 
 def test_fields_mark_addresses_and_secrets():

@@ -15,10 +15,10 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _BUSY = re.compile(r"too many|try again|temporar|lock|in use|busy|unavailable|limit exceeded|rate limit", re.IGNORECASE)
 
 
-def fields(port: int, starttls: str, starttls_port: int, port_hint: str = "") -> tuple[Field, ...]:
+def fields(port: int, starttls: str, starttls_port: int) -> tuple[Field, ...]:
     return (
         Field("host", "Server", "For example mail.example.com", address=True, identity=True),
-        Field("port", "Port", port_hint or f"{port} for TLS, usually {starttls_port} for {starttls}", address=True, default=str(port)),
+        Field("port", "Port", f"{port} for TLS, usually {starttls_port} for {starttls}", address=True, default=str(port)),
         Field(
             "encryption",
             "Encryption",

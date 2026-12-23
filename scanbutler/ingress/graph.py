@@ -21,7 +21,8 @@ from urllib.parse import quote
 
 import httpx
 
-from .graph_auth import MAX_ANSWER_BYTES, DeviceLogin, Reply, Tokens, error_code, new_client, poll_login, send, start_login
+from .cloudhttp import Answer, iso_date
+from .graph_auth import MAX_ANSWER_BYTES, Tokens, error_code, new_client, send
 from .model import (
     MAX_FILE_BYTES,
     Account,
@@ -38,12 +39,6 @@ from .model import (
     is_pdf,
     mail_id,
 )
-
-__all__ = [
-    "ONLINE_FIELDS", "OUTLOOK_FIELDS", "ONEDRIVE_FIELDS",
-    "ExchangeOnlineSource", "OutlookSource", "OneDriveSource",
-    "DeviceLogin", "start_login", "poll_login",
-]  # fmt: skip
 
 log = logging.getLogger(__name__)
 
@@ -90,14 +85,6 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _time(value: Any) -> datetime | None:
-    try:
-        found = datetime.fromisoformat(_text(value))
-        return (found if found.tzinfo else found.replace(tzinfo=UTC)).astimezone(UTC)
-    except (ValueError, OverflowError):
-        return None
-
-
 def _segment(value: str) -> str:
     """An id or name as one part of an address."""
     if value in ("", ".", ".."):
@@ -122,7 +109,7 @@ class _Graph:
     def _own(self, url: httpx.URL) -> bool:
         return url.scheme == "https" and url.host == HOST and url.port is None and not url.userinfo and url.path.startswith("/v1.0/")
 
-    def _get(self, url: httpx.URL, params: dict[str, str] | None = None, limit: int = MAX_ANSWER_BYTES) -> Reply:
+    def _get(self, url: httpx.URL, params: dict[str, str] | None = None, limit: int = MAX_ANSWER_BYTES) -> Answer:
         if not self._own(url):
             raise SourceError("Microsoft's answer points to an unexpected address")
         for renew in (False, True):
@@ -133,7 +120,7 @@ class _Graph:
                 return reply
         raise AuthFailed(f"Microsoft refuses the access token (HTTP 401). {self._denied}")
 
-    def _check(self, reply: Reply, missing: SourceError) -> Reply:
+    def _check(self, reply: Answer, missing: SourceError) -> Answer:
         if reply.status == 200:
             return reply
         error = reply.json().get("error")
@@ -186,9 +173,9 @@ class _Graph:
             reply = self._get(url, limit=MAX_FILE_BYTES) if own else send(self._http, "GET", url, limit=MAX_FILE_BYTES)
             if reply.status not in (301, 302, 303, 307, 308):
                 if own:
-                    return self._check(reply, missing).content
+                    return self._check(reply, missing).body
                 if reply.status == 200:
-                    return reply.content
+                    return reply.body
                 if reply.status == 401:  # the download server's trouble, not this file's or the sign-in's
                     raise Unavailable("Microsoft's download server refuses its own link (HTTP 401)")
                 raise missing if reply.status in (404, 410) else ItemError(f"The download failed (HTTP {reply.status})")
@@ -303,14 +290,14 @@ class _MailSource:
         address = f"{self._root()}/mailFolders/{_segment(identifier)}/messages"
         for message in self._graph.pages(address, query, SourceError(f'The folder "{path[:200]}" is no longer there')):
             if found := _text(message.get("id")):
-                yield Ref(_key(found), path, _time(message.get("receivedDateTime")), found)
+                yield Ref(_key(found), path, iso_date(message.get("receivedDateTime")), found)
 
     def load(self, ref: Ref) -> Item:
         address = f"{self._root()}/messages/{_segment(ref.data or ref.key)}"
         gone = ItemError("The mail is no longer there")
         fields = "subject,from,toRecipients,internetMessageId,sentDateTime,receivedDateTime"
         mail = self._graph.json(address, {"$select": fields}, gone)
-        date = _time(mail.get("receivedDateTime")) or ref.date
+        date = iso_date(mail.get("receivedDateTime")) or ref.date
         if date is None:
             raise ItemError("Microsoft names no date for the mail")
         # All five belong to the base type, so contentBytes stays out of the list.
@@ -334,7 +321,7 @@ class _MailSource:
             if files[-1].content_type.lower().startswith("image/"):
                 images.append(f"{address}/attachments/{_segment(entry['id'])}")
         sender, subject = _address(mail.get("from")), _text(mail.get("subject"))
-        sent = _time(mail.get("sentDateTime"))
+        sent = iso_date(mail.get("sentDateTime"))
         recipients = mail.get("toRecipients")
         return Item(
             ref=ref,
@@ -483,7 +470,7 @@ class OneDriveSource:
 
     def load(self, ref: Ref) -> Item:
         # The listing said everything already.
-        dates = [date for date in (_time(ref.data.get("createdDateTime")), _time(ref.data.get("lastModifiedDateTime"))) if date]
+        dates = [date for date in (iso_date(ref.data.get("createdDateTime")), iso_date(ref.data.get("lastModifiedDateTime"))) if date]
         if not dates:
             raise ItemError("Microsoft names no date for the file")
         return Item(ref=ref, date=max(dates), attachments=(self._attachment(ref.data),))

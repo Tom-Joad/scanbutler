@@ -7,7 +7,6 @@ a refresh token keeps the access. Access tokens stay in memory only.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 import re
@@ -21,6 +20,7 @@ from typing import Any
 
 import httpx
 
+from .cloudhttp import Answer
 from .model import TIMEOUT, Account, AuthFailed, ItemError, SaveSecret, SourceError, Unavailable
 
 log = logging.getLogger(__name__)
@@ -70,21 +70,6 @@ def tenant(account: Account) -> str:
 # ---- requests ---------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class Reply:
-    status: int
-    headers: Mapping[str, str]
-    content: bytes
-
-    def json(self) -> dict[str, Any]:
-        """The answer's JSON object; empty for anything else."""
-        try:
-            found = json.loads(self.content)
-        except (ValueError, RecursionError):
-            return {}
-        return found if isinstance(found, dict) else {}
-
-
 def new_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
     # Redirects are never followed by httpx: the token must not travel along.
     return httpx.Client(transport=transport, timeout=TIMEOUT, follow_redirects=False)
@@ -106,7 +91,7 @@ def retry_after(headers: Mapping[str, str]) -> float | None:
     return max(0.0, seconds) if math.isfinite(seconds) else None
 
 
-def send(http: httpx.Client, method: str, url: str | httpx.URL, *, limit: int = MAX_ANSWER_BYTES, **options: Any) -> Reply:
+def send(http: httpx.Client, method: str, url: str | httpx.URL, *, limit: int = MAX_ANSWER_BYTES, **options: Any) -> Answer:
     """One request, its answer read up to `limit` bytes.
 
     A busy server's short wait is slept through once; otherwise, and when the
@@ -119,7 +104,7 @@ def send(http: httpx.Client, method: str, url: str | httpx.URL, *, limit: int = 
                     if napped or wait is None or wait > MAX_NAP:
                         raise Unavailable(f"Microsoft is busy or has a problem (HTTP {response.status_code})", wait)
                 else:
-                    return Reply(response.status_code, response.headers, _read(response, limit))
+                    return Answer(response.status_code, response.headers, _read(response, limit))
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             # The type only: the text may contain the address, which can hold a download token.
             raise Unavailable(f"Microsoft can't be reached ({type(exc).__name__})") from None
@@ -168,14 +153,14 @@ def _sts_code(answer: dict[str, Any]) -> int | None:
     return int(found[1]) if found else None
 
 
-def _refused(reply: Reply, otherwise: str) -> AuthFailed:
+def _refused(reply: Answer, otherwise: str) -> AuthFailed:
     answer = reply.json()
     number = _sts_code(answer)
     code = f"AADSTS{number}" if number else error_code(answer.get("error"))
     return AuthFailed(f"{_REASONS.get(number or 0, otherwise)} ({code})")
 
 
-def _login_post(http: httpx.Client, account: Account, endpoint: str, form: dict[str, str]) -> Reply:
+def _login_post(http: httpx.Client, account: Account, endpoint: str, form: dict[str, str]) -> Answer:
     reply = send(http, "POST", f"{LOGIN}/{tenant(account)}/oauth2/v2.0/{endpoint}", data={"client_id": client_id(account), **form})
     if reply.status >= 500 or (reply.status != 200 and reply.json().get("error") == "temporarily_unavailable"):
         raise Unavailable("Microsoft's sign-in is temporarily unavailable")

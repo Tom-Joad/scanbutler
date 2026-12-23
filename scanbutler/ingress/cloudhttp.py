@@ -5,9 +5,9 @@ from __future__ import annotations
 import io
 import json
 import re
-import ssl
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import tls
-from .model import TIMEOUT, ItemError, SourceError, Unavailable
+from .model import TIMEOUT, AuthFailed, ItemError, SourceError, Unavailable
 
 # An error page is only looked at for its reason.
 _MAX_ERROR_BYTES = 64 * 2**10
@@ -52,12 +52,8 @@ class Answer:
 
 def make_client(ca_pem: str = "", auth: httpx.Auth | None = None, transport: httpx.BaseTransport | None = None) -> httpx.Client:
     """`transport` is for tests."""
-    try:
-        verify = tls.context(ca_pem)
-    except (ssl.SSLError, ValueError):
-        raise SourceError("the CA certificate can't be read: it has to be in PEM format") from None
     return httpx.Client(
-        verify=verify,
+        verify=tls.context(ca_pem),
         auth=auth,
         transport=transport,
         # The login must not travel to wherever a server points.
@@ -101,6 +97,20 @@ def send(client: httpx.Client, server: str, method: str, url: str, limit: int, *
     return Answer(response.status_code, response.headers, body.getvalue())
 
 
+@contextmanager
+def one_file() -> Iterator[None]:
+    """Around a download: what may be about this file only becomes an ItemError."""
+    try:
+        yield
+    except Failed as exc:
+        raise ItemError(str(exc)) from None  # the listing worked a moment ago
+    except (AuthFailed, Unavailable, ItemError):
+        raise
+    except SourceError as exc:
+        # The file may be protected, or gone by now.
+        raise ItemError(f"the file can't be downloaded: {exc}") from None
+
+
 def _target(response: httpx.Response) -> str:
     """Only the server's name: the rest of a login page's address may carry a token."""
     try:
@@ -129,6 +139,14 @@ def http_date(value: str) -> datetime | None:
         parsed = parsedate_to_datetime(value)
         return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
     except (ValueError, TypeError, IndexError, OverflowError):
+        return None
+
+
+def iso_date(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value)
+        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+    except (ValueError, TypeError, OverflowError):
         return None
 
 

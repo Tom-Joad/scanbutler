@@ -226,11 +226,12 @@ class State:
         with self._use() as db:
             db.execute("UPDATE accounts SET paused = '', error = '' WHERE id = ?", (account,))
 
-    def status(self, account: str) -> dict:
+    def status(self, account: str, notes: bool = True) -> dict:
+        """`notes`: with what was left out; with many of them that takes a while."""
         with self._use(write=False) as db:
             row = db.execute("SELECT * FROM accounts WHERE id = ?", (account,)).fetchone()
             # Mails without a PDF can be many; they mustn't push out what failed.
-            notes = db.execute(
+            left_out = notes and db.execute(
                 "SELECT at, name, note FROM items WHERE account = ? AND note != '' ORDER BY note = ?, at DESC, rowid DESC LIMIT ?",
                 (account, NO_PDF, NOTES_SHOWN),
             ).fetchall()
@@ -242,7 +243,7 @@ class State:
             "fetched": row["fetched"] if row else 0,
             "skipped": row["skipped"] if row else 0,
             "baseline": bool(row and row["baseline"]),
-            "notes": [dict(note) for note in notes],
+            "notes": [dict(note) for note in left_out or ()],
         }
 
     def forget(self, account: str) -> None:
@@ -270,13 +271,13 @@ class State:
         Only then: a rule may skip a mail in one folder and take its copy in another.
         """
         with self._use(write=False) as db:
-            return (
-                db.execute(
-                    "SELECT 1 FROM items WHERE account = ? AND outcome = ? AND (key = ? OR (message_id = ? AND ? != ''))",
-                    (account, DONE, key, message_id, message_id),
-                ).fetchone()
-                is not None
+            # Two lookups: with an OR, SQLite reads all of the account's items.
+            found = db.execute(
+                "SELECT 1 FROM items WHERE account = ? AND key = ? AND outcome = ? UNION ALL "
+                "SELECT 1 FROM items WHERE account = ? AND message_id = ? AND message_id != '' AND outcome = ? LIMIT 1",
+                (account, key, DONE, account, message_id, DONE),
             )
+            return found.fetchone() is not None
 
     def settle(
         self, account: str, key: str, outcome: str, message_id: str = "", name: str = "", note: str = "", place: str = ""

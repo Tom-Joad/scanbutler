@@ -106,10 +106,6 @@ class Account:
     rules: list[Rule] = field(default_factory=list)
     exclude: list[str] = field(default_factory=list)  # file names never fetched, matched like Rule.filename
 
-    @property
-    def mail(self) -> bool:
-        return self.kind in MAIL_KINDS
-
 
 # ---- what a source returns -----------------------------------------------
 

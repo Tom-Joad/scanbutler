@@ -18,6 +18,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -177,7 +178,7 @@ class Fetcher:
                 self._failures.pop(account.id, None)
                 self._due[account.id] = now + (self._remaining(account) if first else 0)
             at = max(self._due[account.id], self._refused_until.get(account.id, 0))
-            if account.enabled and at <= now and self.state.status(account.id)["paused"] != revision:
+            if account.enabled and at <= now and self.state.status(account.id, notes=False)["paused"] != revision:
                 due.append((at, account, revision))
         for _, account, revision in sorted(due, key=lambda entry: entry[0]):
             with self._lock:
@@ -195,7 +196,7 @@ class Fetcher:
 
     def _remaining(self, account: Account) -> float:
         """Seconds of the interval left from before a restart."""
-        last = self.state.status(account.id)["last_fetch"]
+        last = self.state.status(account.id, notes=False)["last_fetch"]
         if not last:
             return 0
         interval = account.interval_minutes * 60
@@ -209,7 +210,7 @@ class Fetcher:
         account, revision = entry
         if not account.enabled:
             raise Refused("This account is switched off")
-        if self.state.status(account_id)["paused"] == revision:
+        if self.state.status(account_id, notes=False)["paused"] == revision:
             raise Refused("This account is paused because its login was refused; correct or resume it first")
         wait = self._refused_until.get(account_id, 0) - time.monotonic()
         if wait > 0:
@@ -336,7 +337,7 @@ class Fetcher:
             current = [pending]
 
             def journal(tmp: Path, path: Path) -> None:
-                current[0] = Pending(tmp, path, *_rest(pending))
+                current[0] = replace(pending, tmp=tmp, path=path)
                 self.state.journal(current[0])
 
             try:
@@ -371,17 +372,23 @@ class Fetcher:
 
     # ---- for the web interface -------------------------------------------
 
-    def test(self, raw: dict) -> list[str]:
-        """Log in with the account as entered, saved or not; its folders. Refused or a SourceError says what is wrong."""
+    @contextmanager
+    def _trying(self, raw: dict) -> Iterator[tuple[Account, Source]]:
+        """The account as entered and its source; an unexpected error is logged and becomes a SourceError."""
         account = self.store.candidate(raw, self.settings)
         try:
             with self._source(account) as source, _foreseen():
-                return list(source.folders())
-        except SourceError:
+                yield account, source
+        except (SourceError, StateLost):
             raise
         except Exception as exc:  # noqa: BLE001 - for the page
-            log.error("ingress test failed", extra={"kind": account.kind, **_where(exc)})
+            log.error("ingress test or preview failed", extra={"kind": account.kind, **_where(exc)})
             raise SourceError(f"Unexpected error ({type(exc).__name__}); see the log") from exc
+
+    def test(self, raw: dict) -> list[str]:
+        """Log in with the account as entered, saved or not; its folders. Refused or a SourceError says what is wrong."""
+        with self._trying(raw) as (_, source):
+            return list(source.folders())
 
     def preview(self, raw: dict, limit: int = 50) -> list[dict]:
         """What the account as entered would fetch and where it would go: one row per PDF, newest first.
@@ -390,15 +397,8 @@ class Fetcher:
         an account that starts now shows something; `before_start` marks what
         it wouldn't fetch. Ends after PREVIEW_SECONDS with what it has by then.
         """
-        account = self.store.candidate(raw, self.settings)
-        try:
-            with self._source(account) as source, _foreseen():
-                return self._preview(account, source, limit)
-        except (SourceError, StateLost):
-            raise
-        except Exception as exc:  # noqa: BLE001 - for the page
-            log.error("ingress preview failed", extra={"kind": account.kind, **_where(exc)})
-            raise SourceError(f"Unexpected error ({type(exc).__name__}); see the log") from exc
+        with self._trying(raw) as (account, source):
+            return self._preview(account, source, limit)
 
     def _preview(self, account: Account, source: Source, limit: int) -> list[dict]:
         deadline = time.monotonic() + PREVIEW_SECONDS
@@ -454,11 +454,11 @@ class Fetcher:
             "before_start": _aware(date) < start,
         }
 
-    def status(self) -> list[dict]:
+    def status(self, notes: bool = True) -> list[dict]:
         """Every account for the status page; `state` is off, paused, fetching, error, waiting (never fetched yet) or ok."""
         rows = []
         for account, revision in self.store.entries():
-            row = self.state.status(account.id)
+            row = self.state.status(account.id, notes)
             paused = row.pop("paused") == revision
             running = account.id in self._running
             if not account.enabled:
@@ -482,10 +482,6 @@ class Fetcher:
 def _place(ref: Ref) -> str:
     """The item together with its folder: a rule may skip it in one and take it in another."""
     return _key(f"{ref.key}\0{ref.folder}")
-
-
-def _rest(pending: Pending) -> tuple[str, str, str, str, str]:
-    return pending.account, pending.key, pending.part, pending.target, pending.sha256
 
 
 class _Run:
@@ -590,6 +586,7 @@ class _Run:
                     raise NotPdf(f"larger than {MAX_FILE_BYTES // 2**20} MB")
                 self.check()  # reading can take minutes
                 self.delivered += self.fetcher.put(account, key, part, target, name, data)
+                del data  # before the next file is read
                 self.taken += 1
                 done.add(part)
             except ItemError as exc:

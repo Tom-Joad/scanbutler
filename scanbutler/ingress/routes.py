@@ -195,7 +195,7 @@ def rows_for_status_page(fetcher: Fetcher | None) -> list[dict] | None:
     if fetcher is None:
         return []
     try:
-        return [{key: row[key] for key in ("name", "state", "last_fetch", "error")} for row in fetcher.status()]
+        return [{key: row[key] for key in ("name", "state", "last_fetch", "error")} for row in fetcher.status(notes=False)]
     except (StateLost, sqlite3.Error) as exc:
         log.warning("ingress state not readable", extra={"error": type(exc).__name__})
         return None

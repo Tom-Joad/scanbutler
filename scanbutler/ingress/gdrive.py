@@ -12,7 +12,7 @@ import logging
 import re
 import time
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,7 +21,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from .cloudhttp import Answer, Failed, TooLarge, latest, make_client, send
+from .cloudhttp import Answer, TooLarge, iso_date, latest, make_client, one_file, send
 from .model import MAX_FILE_BYTES, Account, Attachment, AuthFailed, Field, Item, ItemError, Ref, SaveSecret, SourceError, Unavailable
 
 log = logging.getLogger(__name__)
@@ -283,15 +283,8 @@ class GoogleDriveSource:
         if (_size(entry) or 0) > MAX_FILE_BYTES:
             raise ItemError(f"larger than {MAX_FILE_BYTES // 2**20} MB")
         self._login()  # its trouble isn't this file's
-        try:
+        with one_file():
             return self._get(f"{FILES_URL}/{entry['id']}", {"alt": "media"}, MAX_FILE_BYTES).body
-        except Failed as exc:
-            raise ItemError(str(exc)) from None  # the listing worked a moment ago
-        except (AuthFailed, Unavailable, ItemError):
-            raise
-        except SourceError as exc:
-            # Only this file: its owner may forbid downloads, or it is gone by now.
-            raise ItemError(f"the file can't be downloaded: {exc}") from None
 
 
 def _reasons(answer: Answer) -> set[str]:
@@ -318,12 +311,4 @@ def _size(entry: dict[str, Any]) -> int | None:
 
 
 def _date(entry: dict[str, Any]) -> datetime:
-    return latest(*(_time(entry.get(name)) for name in ("createdTime", "modifiedTime")))
-
-
-def _time(value: Any) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(value)
-        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
-    except (ValueError, TypeError, OverflowError):
-        return None
+    return latest(*(iso_date(entry.get(name)) for name in ("createdTime", "modifiedTime")))

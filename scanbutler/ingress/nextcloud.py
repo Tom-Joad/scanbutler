@@ -14,8 +14,9 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 from lxml import etree
 
-from .cloudhttp import Answer, Failed, TooLarge, http_date, latest, make_client, send
-from .model import MAX_FILE_BYTES, Account, Attachment, AuthFailed, Field, Item, ItemError, Ref, SaveSecret, SourceError, Unavailable
+from ..embedded import parse_xml
+from .cloudhttp import Answer, TooLarge, http_date, latest, make_client, one_file, send
+from .model import MAX_FILE_BYTES, Account, Attachment, AuthFailed, Field, Item, ItemError, Ref, SaveSecret, SourceError
 
 log = logging.getLogger(__name__)
 
@@ -124,7 +125,10 @@ class NextcloudSource:
             answer = self._send("PROPFIND", url, _LIST_BYTES, content=body.encode(), headers=headers)
         except TooLarge:
             raise SourceError("the folder holds too many files") from None
-        root = parse_xml(answer.body) if answer.status == 207 else None
+        try:
+            root = parse_xml(answer.body) if answer.status == 207 else None
+        except ValueError:
+            root = None
         if root is None or root.tag != "{DAV:}multistatus":
             raise SourceError("the server didn't answer like a Nextcloud; check its address")
         return root.findall("d:response", _NS)
@@ -248,25 +252,8 @@ class NextcloudSource:
             raise ItemError(f"larger than {MAX_FILE_BYTES // 2**20} MB")
         # Built from the checked path, never the address the server gave.
         url = self._home() + "".join("/" + quote(part, safe="") for part in entry.path)
-        try:
+        with one_file():
             return self._send("GET", url, MAX_FILE_BYTES).body
-        except Failed as exc:
-            raise ItemError(str(exc)) from None  # the listing worked a moment ago
-        except (AuthFailed, Unavailable, ItemError):
-            raise
-        except SourceError as exc:
-            # Only this file: an access rule may protect it, or it is gone by now.
-            raise ItemError(f"the file can't be downloaded: {exc}") from None
-
-
-def parse_xml(data: bytes) -> etree._Element | None:
-    """The root element, None when it can't be read. A document type is refused: entities come with it."""
-    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, dtd_validation=False, huge_tree=False)
-    try:
-        root = etree.fromstring(data, parser)
-    except (etree.XMLSyntaxError, ValueError):
-        return None
-    return root if root is not None and root.getroottree().docinfo.internalDTD is None else None
 
 
 def _props(response: etree._Element) -> dict[str, etree._Element]:

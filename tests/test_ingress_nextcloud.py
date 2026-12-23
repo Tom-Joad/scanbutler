@@ -10,7 +10,7 @@ import pytest
 
 from scanbutler.ingress import nextcloud
 from scanbutler.ingress.model import Account, AuthFailed, ItemError, SourceError, Unavailable
-from scanbutler.ingress.nextcloud import NextcloudSource, parse_xml, server_url
+from scanbutler.ingress.nextcloud import NextcloudSource, server_url
 
 SINCE = datetime(2026, 1, 1, tzinfo=timezone.utc)
 UID = "jane doe@example.com"
@@ -226,14 +226,12 @@ def test_file_errors(monkeypatch):
     assert len(cloud.requests) == asked
 
 
-def test_xml_with_a_document_type_is_refused(tmp_path):
-    secret = tmp_path / "secret"
-    secret.write_text("secret")
-    assert parse_xml(f'<!DOCTYPE a [<!ENTITY x SYSTEM "file://{secret}">]><a>&x;</a>'.encode()) is None
-    assert parse_xml(b'<!DOCTYPE a [<!ENTITY x "xx"><!ENTITY y "&x;&x;">]><a>&y;</a>') is None
-    assert parse_xml(b'<!DOCTYPE a SYSTEM "http://evil.example.com/a.dtd"><a/>') is None
-    assert parse_xml(b"") is None and parse_xml(b"<a>") is None
-    assert parse_xml(b"<a/>").tag == "a"
+def test_xml_with_a_document_type_is_refused():
+    for body in (b'<!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>', b"", b"<a>"):
+        cloud = FakeNextcloud()
+        cloud.every = httpx.Response(207, content=body)
+        with pytest.raises(SourceError, match="didn't answer like a Nextcloud"):
+            source(cloud).folders()
 
 
 def test_large_list_is_refused(monkeypatch):

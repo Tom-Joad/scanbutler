@@ -21,7 +21,6 @@
   const isHeic = (file) => /^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name);
   const waiting = () => items.filter((item) => item.state === "ready" || item.state === "failed");
   const size = (bytes) => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
-  const files = (n) => `${n} ${n === 1 ? "file" : "files"}`;
 
   // Private windows may refuse the storage; the choice is then just not kept.
   function remembered(value) {
@@ -107,7 +106,7 @@
     });
     send.hidden = !open.length && !sending;
     send.disabled = sending;
-    send.textContent = sending ? "Uploading" : `Upload ${files(open.length)}`;
+    send.textContent = sending ? "Uploading" : `Upload ${plural(open.length, "file")}`;
   }
 
   // XMLHttpRequest, because fetch doesn't report the progress of an upload.
@@ -185,9 +184,8 @@
       }
     }
     sending = false;
-    const documents = (n) => `${n} ${n === 1 ? "document" : "documents"}`;
-    if (failed) say(message, `${documents(failed)} could not be sent; the list says why.${stored ? ` ${documents(stored)} sent to ${label}.` : ""}`);
-    else say(message, `${documents(stored)} sent to ${label}.`, false);
+    if (failed) say(message, `${plural(failed, "document")} could not be sent; the list says why.${stored ? ` ${plural(stored, "document")} sent to ${label}.` : ""}`);
+    else say(message, `${plural(stored, "document")} sent to ${label}.`, false);
     render();
   }
 
