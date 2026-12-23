@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pikepdf
 
@@ -79,14 +80,21 @@ def test_jobs_are_split_by_upload_size(tmp_path):
     assert sorted(len(lines) for lines in backend.jobs.values()) == [1, 1, 1]  # one chunk per job
 
 
+def without_id(pdf: bytes) -> bytes:
+    """The PDF without its /ID, which changes with the clock."""
+    stripped, count = re.subn(rb"/ID \[[^]]*\]", b"", pdf)
+    assert count == 1
+    return stripped
+
+
 def test_the_backend_gets_each_chunk_as_before(tmp_path):
     backend = FakeBackend(TEXTS)
 
     ocr(tmp_path, backend)
 
-    sent = {cid: body["pdf"] for cid, body in backend.jobs["job-0"]}
+    sent = {cid: without_id(body["pdf"]) for cid, body in backend.jobs["job-0"]}
     with pikepdf.open(tmp_path / "stack.pdf") as pdf:
-        assert sent == {f"chunk-{s:05d}": _chunk_bytes(pdf, s, min(s + 3, len(TEXTS))) for s in (0, 3, 6)}
+        assert sent == {f"chunk-{s:05d}": without_id(_chunk_bytes(pdf, s, min(s + 3, len(TEXTS)))) for s in (0, 3, 6)}
 
 
 def test_direct_mode_sends_the_same_bytes(tmp_path):
@@ -94,13 +102,13 @@ def test_direct_mode_sends_the_same_bytes(tmp_path):
 
     class Recording(FakeBackend):
         def ocr_pdf(self, pdf_bytes):
-            seen.append(pdf_bytes)
+            seen.append(without_id(pdf_bytes))
             return super().ocr_pdf(pdf_bytes)
 
     ocr(tmp_path, Recording(TEXTS), batch=None)
 
     with pikepdf.open(tmp_path / "stack.pdf") as pdf:
-        assert sorted(seen) == sorted(_chunk_bytes(pdf, s, min(s + 3, len(TEXTS))) for s in (0, 3, 6))
+        assert sorted(seen) == sorted(without_id(_chunk_bytes(pdf, s, min(s + 3, len(TEXTS)))) for s in (0, 3, 6))
 
 
 def test_state_from_another_chunk_size_is_not_replayed(tmp_path):

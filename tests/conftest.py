@@ -209,3 +209,11 @@ def ocr_runs_allowed():
     from scanbutler import pdfops
 
     pdfops._ending.clear()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Captured output may hold a file name that is no UTF-8; pytest-xdist can't send that to its main process."""
+    report = yield
+    report.sections = [(title, text.encode("utf-8", "backslashreplace").decode()) for title, text in report.sections]
+    return report

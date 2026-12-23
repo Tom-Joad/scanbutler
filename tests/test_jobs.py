@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from scanbutler.config import Settings, auto_jobs
+from scanbutler.pdfops import JobBudget
 
 GB = 2**30
 
@@ -107,3 +108,10 @@ def test_reasoning_effort_defaults_to_low_for_large_4_only(monkeypatch, model, e
             monkeypatch.setenv(name, value)
     settings = Settings.from_env()
     assert (settings.llm_model, settings.reasoning_effort) == expected
+
+
+def test_ocr_jobs_come_back_after_each_run():
+    budget = JobBudget(4)
+    for _ in range(3):
+        with budget.reserve(4) as granted:
+            assert granted == 4

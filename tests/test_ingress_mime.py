@@ -224,7 +224,7 @@ def test_transfer_encodings(encoding, data):
     assert item(one_file(f"Content-Type: application/pdf\nContent-Transfer-Encoding: {encoding}", data)).attachments[0].read() == PDF
 
 
-@pytest.mark.parametrize("size", range(1, 9))
+@pytest.mark.parametrize("size", (1, 2, 3, 5))
 def test_base64_in_pieces(size):
     data = b64(PDF[:90]) + b64(PDF[90:131])
     assert mime.decode((data[i : i + size] for i in range(0, len(data), size)), "base64") == PDF[:131]

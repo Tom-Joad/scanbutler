@@ -38,8 +38,11 @@ def test_a_timeout_kills_the_workers_too(tmp_path):
         f"open({str(pidfile)!r}, 'w').write(str(child.pid))\n"
         "time.sleep(60)\n"
     )
+    started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         pdfops.run_group([sys.executable, "-c", script], timeout=1.5)
+    # A worker left running holds the pipes: the call would end with it, a minute later.
+    assert time.monotonic() - started < 30
     child = int(pidfile.read_text())
     wait_until(lambda: not alive(child))
 
@@ -82,7 +85,7 @@ def test_the_service_stops_when_one_thread_ends(settings, monkeypatch, caplog, t
         name = getattr(self, "profile", None)
         name = name.name if name else "queue-webhook"
         if name != dead:
-            release.wait(5)  # the others keep running
+            release.wait(0.5)  # the others keep running
 
     monkeypatch.setattr(InboxWatcher, "run", run)
     monkeypatch.setattr(watcher.QueueReporter, "run", run)

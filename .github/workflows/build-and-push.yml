@@ -56,7 +56,7 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Run tests
-        run: pytest -q
+        run: pytest -q -n auto
 
       - name: Scan dependencies for known vulnerabilities
         # Accepted exception (owner, 2026-12-22): CVE-2026-137940 in pillow

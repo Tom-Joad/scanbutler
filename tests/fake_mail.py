@@ -77,6 +77,8 @@ class FakeServer:
     def _serve(self, sock):
         try:
             sock.settimeout(20)
+            # Otherwise each answer sent in several parts waits 40 ms.
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             if self.implicit_tls:
                 sock = self.tls.wrap_socket(sock, server_side=True)
             self.session_class(self, sock, self.implicit_tls).run()

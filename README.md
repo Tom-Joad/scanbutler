@@ -2144,7 +2144,7 @@ virtual environment the same way:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -q
+.venv/bin/pytest -q -n auto
 docker build -t scanbutler:dev .
 ```
 

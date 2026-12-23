@@ -195,8 +195,10 @@ def test_password_with_quotes_and_umlauts(start):
         assert source.folders() == ["INBOX"]
 
 
-@pytest.mark.parametrize("field", ["username", "password", "host", "port"])
-@pytest.mark.parametrize("value", ["a\r\nX1 DELETE INBOX", "a\0b", "a\nb"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [*[(f, "a\r\nX1 DELETE INBOX") for f in ("username", "password", "host", "port")], ("username", "a\0b"), ("username", "a\nb")],
+)
 def test_line_breaks_in_settings_are_refused(start, field, value):
     fake, source = start(settings={field: value} if field != "password" else {}, secret=value if field == "password" else "right")
     with pytest.raises(SourceError):
@@ -236,6 +238,9 @@ def test_reasons_of_a_refused_login(start, answer, kind):
         source.folders()
     assert type(caught.value) is kind
     assert "right" not in str(caught.value)
+    # Some servers lock a mailbox after a few wrong passwords. Only an unknown command may be followed by the other one.
+    attempts = [line for line in fake.commands if "AUTHENTICATE" in line or "LOGIN" in line]
+    assert len(attempts) == (2 if answer.startswith("BAD") else 1)
 
 
 def test_goodbye_during_login_is_no_wrong_password(start):

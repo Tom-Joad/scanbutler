@@ -540,3 +540,10 @@ def test_fields_mark_addresses_and_secrets():
     assert [field.name for field in graph.ONLINE_FIELDS if field.secret] == ["client_secret"]
     assert all(field.address for field in graph.OUTLOOK_FIELDS + graph.ONEDRIVE_FIELDS)
     assert "s3cret" not in repr(online()) and json.dumps(online().settings)
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+def test_an_outage_of_the_sign_in_service_does_not_pause_the_account(status):
+    source = graph.OutlookSource(personal(), lambda *_: None, transport=httpx.MockTransport(lambda _: httpx.Response(status)))
+    with pytest.raises(Unavailable):  # AuthFailed would pause it
+        source.folders()

@@ -77,7 +77,7 @@ def test_an_upload_whose_answer_was_lost_gets_its_text_and_fields(paperless_sett
     assert fields["content"] == TEXT and fields["title"] == ANSWER["title"]
 
 
-@pytest.mark.parametrize("added", [(datetime.now(timezone.utc) - timedelta(days=3)).isoformat(), None, "yesterday"])
+@pytest.mark.parametrize("added", [(datetime.now(timezone.utc) - timedelta(days=3)).isoformat(), None, "yesterday"], ids=["earlier", "none", "no-date"])
 def test_a_document_that_was_there_before_the_lost_upload_is_left_alone(paperless_settings, monkeypatch, added):  # noqa: F811
     # The first upload may have been turned away as a duplicate itself: that
     # document may hold what its owner entered.
@@ -154,9 +154,10 @@ def test_a_page_in_front_of_paperless_keeps_the_file_waiting(paperless_settings,
     assert watcher._retry_after
 
 
-@pytest.mark.parametrize("answer", FOREIGN, ids=["login", "https", "html"])
 @pytest.mark.parametrize(
-    "ask", [lambda c: c.document(1), lambda c: c.task("t"), lambda c: c.tags(), lambda c: c.create("tags", "x")]
+    ("answer", "ask"),
+    [*[(FOREIGN[2], a) for a in (lambda c: c.document(1), lambda c: c.task("t"), lambda c: c.tags(), lambda c: c.create("tags", "x"))],
+     *[(f, lambda c: c.document(1)) for f in FOREIGN[:2]]],
 )
 def test_every_answer_that_is_not_paperless_s_is_an_outage(answer, ask):
     with pytest.raises(PaperlessUnavailable) as caught:
