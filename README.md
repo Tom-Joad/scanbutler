@@ -5,7 +5,11 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Turn scanned paper into searchable PDFs, one per document, named after their
-content. It runs as a Docker container that watches up to three folders.
+content. It runs as a Docker container. Documents reach it through up to three
+watched folders, from [mailboxes and cloud
+folders](#mailboxes-and-cloud-folders),
+by upload in the browser or [from other programs](#handing-in-documents); see
+[Ways in](#ways-in).
 
 **Stacks.** Drop a scan of a whole pile of paper, with hundreds of pages and
 no separator sheets. The container finds where each document begins from the
@@ -52,7 +56,7 @@ Titles are written in the language of each document unless you set
 `TITLE_LANGUAGE`.
 
 A small [web interface](#web-interface) with a login shows the queue, a
-pause and the latest failed files, and changes most settings.
+pause and the latest failed files, takes uploads, and changes most settings.
 
 Under the hood:
 
@@ -77,6 +81,7 @@ Under the hood:
 - [Supported architectures and tags](#supported-architectures-and-tags)
 - [System requirements](#system-requirements)
 - [Quick start](#quick-start)
+- [Ways in](#ways-in)
 - [How it works](#how-it-works)
 - [Reviewing and correcting splits](#reviewing-and-correcting-splits)
 - [Configuration](#configuration)
@@ -88,6 +93,8 @@ Under the hood:
 - [Choosing the text source](#choosing-the-text-source)
 - [OCR only, without an API key](#ocr-only-without-an-api-key)
 - [Paperless-ngx input](#paperless-ngx-input)
+- [Mailboxes and cloud folders](#mailboxes-and-cloud-folders)
+- [E-invoices (ZUGFeRD, Factur-X)](#e-invoices-zugferd-factur-x)
 - [Web interface](#web-interface)
 - [HTTP API](#http-api)
 - [Rate limits and cost](#rate-limits-and-cost)
@@ -145,7 +152,7 @@ Images are built by GitHub Actions for every version tag (and manual workflow ru
 | CPU | 64-bit x86 (amd64) or ARM (arm64) | 4 or more cores |
 | Disk, work folder | a few GB free | several GB free for 500-page stacks |
 | Software | Docker 20.10 or newer | |
-| Network | HTTPS to `api.anthropic.com`, `api.mistral.ai` or the server in `OPENAI_API_BASE`, depending on the provider; optionally Paperless and Home Assistant on the LAN | |
+| Network | HTTPS to `api.anthropic.com`, `api.mistral.ai` or the server in `OPENAI_API_BASE`, depending on the provider; optionally Paperless and Home Assistant on the LAN, and the servers of your [mail and cloud accounts](#mailboxes-and-cloud-folders) | |
 
 The container adapts to its memory. With `OCRMYPDF_JOBS=auto`, the default,
 it runs as many OCR pages in parallel as its memory limit allows: 1 GB as a
@@ -263,6 +270,21 @@ For the [web interface](#web-interface), create a user, then open
 docker compose exec scanbutler scanbutler user add anna
 ```
 
+## Ways in
+
+| Way | Goes to | What you need |
+|---|---|---|
+| Folder: copy a file into `inbox/`, or let the scanner save there | every input | nothing |
+| [Mailbox](#mailboxes-and-cloud-folders): PDF attachments, and the mail's text if you want it | Scanner, Paperless | an account on the **Sources** page |
+| [Cloud folder](#mailboxes-and-cloud-folders): Google Drive, Nextcloud, OneDrive | Scanner, Paperless | an account on the **Sources** page |
+| [Upload page](#upload-page), also with a phone's camera | Scanner, Paperless | a user of the web interface |
+| [HTTP API](#handing-in-documents) | Scanner, Paperless | `API_ENABLED=true` and a token with a target |
+
+"Paperless" means either Paperless input. Stacks only come through the folder:
+that input would split the file. Everything that arrives lands in the input's
+`inbox/` and is processed from there like a scan. The API can also
+[return a searchable PDF](#http-api) without any of these inputs.
+
 ## How it works
 
 1. **OCR** (stacks by default). Pages go to Claude in chunks of 5 through
@@ -316,7 +338,9 @@ docker compose exec scanbutler scanbutler user add anna
 4. **Naming.** Each document gets a short title of 1 to 6 words, naming its
    type and the detail that sets it apart, plus the date it is about. For
    reports and lab results, that is the examination or sampling date. For
-   letters, it is the issue date.
+   letters, it is the issue date. An [e-invoice](#e-invoices-zugferd-factur-x)
+   in
+   the scanner input is named from its own data instead.
 5. **Text layer.** ocrmypdf adds Tesseract's text, choosing the mode per
    file:
    - **Pure scans** (no text at all): `--force-ocr`. Pages are deskewed, the
@@ -562,7 +586,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `API_ENABLED` | `false` | `true` adds the API to the HTTP server (port 8080 in the container) |
 | `API_TEXT_SOURCE` | the provider that is set up | `mistral`, `claude` or `openai`: who reads the pages next to Tesseract. Required when more than one provider is set up |
 | `API_PORT` | `8080` | Port of the HTTP server (web interface and API) inside the container (1-65535); change it only together with the published port |
-| `API_MAX_UPLOAD_MB` | `100` | Largest file the API accepts |
+| `API_MAX_UPLOAD_MB` | `100` | Largest file the API and the [upload page](#upload-page) accept, also when the API is off |
 | `API_RESULT_HOURS` | `24` | Hours a finished job and its results are kept (at least 1) |
 
 **Throughput, webhook and logging**
@@ -1467,6 +1491,104 @@ kind may then see and change it.
   their names.
 - Storage paths and custom fields keep their owners.
 
+## Mailboxes and cloud folders
+
+Scanbutler can fetch PDFs from mail accounts and cloud folders and put them
+into the inbox of the Scanner input or a Paperless input. It only reads:
+nothing at the source is moved, deleted or marked as read. The admin (the
+first user) sets the accounts up on the **Sources** page of the [web
+interface](#web-interface), with a connection test and a choice of folders.
+
+| Account | Sign-in | Guide |
+|---|---|---|
+| IMAP or POP, such as Gmail | password or app password | [Mailboxes over IMAP and POP](docs/mail-accounts.md#mailboxes-over-imap-and-pop) |
+| Exchange Online (Microsoft 365) | an app registration limited to one mailbox | [Exchange Online](docs/mail-accounts.md#exchange-online-microsoft-365) |
+| Outlook.com | a code entered in the browser | [Outlook.com](docs/mail-accounts.md#outlookcom-personal-account) |
+| Exchange server of your own | user name and password | [Exchange server](docs/mail-accounts.md#exchange-server-on-premises) |
+| Google Drive | a service account that the folder is shared with | [Google Drive](docs/cloud-folders.md#google-drive) |
+| Nextcloud | app password | [Nextcloud](docs/cloud-folders.md#nextcloud) |
+| OneDrive | a code entered in the browser | [OneDrive](docs/cloud-folders.md#onedrive) |
+
+**Not tested against real servers.** All of these were tested only against
+simulated servers so far: your own Exchange server, Microsoft Graph (Exchange
+Online, Outlook.com, OneDrive), Google Drive, Nextcloud, IMAP and POP.
+
+- **What is fetched**: PDF attachments, or PDF files in the picked folders,
+  that arrived after the start date. The start date is the moment the account
+  was set up unless you choose an earlier one. For mail accounts the text of
+  the mail can be saved as a PDF too.
+- **Where it goes**: the list of excluded file names is checked first, then
+  your rules from top to bottom; the first rule whose conditions all match
+  decides. Everything else goes to the default target, which can be "skip". A
+  condition is a text that has to appear somewhere, upper and lower case being
+  equal. With `*` or `?` it is a pattern for the whole text. New accounts come
+  with a list of excluded names for what shops attach to every order, such as
+  terms and conditions.
+- **Once only**: every mail and file is fetched once, also after a restart.
+  The same PDF goes to the same input only once, even when several accounts
+  receive it. Moving the start date back looks at older mails again but
+  doesn't repeat what was delivered.
+- **Schedule**: every 10 minutes by default (1 to 1440), at most 50 documents
+  per fetch by default (1 to 500); the rest follows with the next fetch.
+- **Errors**: when a login is refused, the account pauses until you correct or
+  resume it, so the mailbox isn't locked. When a server can't be reached, it
+  is tried again at growing intervals of up to an hour, or your own interval
+  if that is longer. A mail or file that can't be read is left out after three
+  fetches and listed with the reason.
+
+Where the passwords are kept is under [Privacy](#privacy). What was fetched is
+recorded in `WORK_DIR/ingress/state.sqlite3`. If you delete that file,
+everything since each account's start date is fetched again. If it is damaged,
+Scanbutler sets it aside and goes on with what arrives from then on.
+
+### The mail's text as a PDF
+
+The PDF starts with sender, recipients, date (in the container's time zone,
+`TZ`), subject and the names of the attachments. The mail follows as it looks
+on a wide screen. Mails wider than the page are scaled down to A4.
+
+- **Nothing is loaded from the internet.** Pictures that are part of the mail
+  are shown; linked ones, such as tracking pixels, are not, so the sender
+  doesn't learn that the mail was read. Their alternative text is shown if
+  they have one. SVG pictures are left out.
+- Scripts and form fields are removed. Links to web pages, mail addresses and
+  phone numbers still work.
+- A mail that can't be drawn within 60 seconds is written as
+  plain text instead. Plain text is cut after 500,000 characters, with a note.
+- Latin, Greek and Cyrillic text and emoji are shown. The image has no fonts
+  for Chinese, Japanese and Korean.
+
+## E-invoices (ZUGFeRD, Factur-X)
+
+A ZUGFeRD or Factur-X invoice is a PDF with the same invoice as XML inside.
+Scanbutler keeps that XML, and every other file inside the PDF, when it adds
+the text layer, leaves out blank pages or uploads to Paperless-ngx:
+
+- **Scanner and Paperless inputs:** always. The XML stays an associated file
+  of the PDF, and the metadata that announces the invoice stays too.
+- **Stacks:** only if the stack turns out to be a single document. If it is
+  split, the files are left out, because nothing says which document they
+  belong to; the log says so.
+
+The result no longer claims to be PDF/A: the text layer changes the file.
+If you need PDF/A-3 in Paperless, set `OCRMYPDF_EXTRA_ARGS=--output-type
+pdfa-3`;
+the files of the scanner input are put together anew and never claim it.
+
+The scanner input also names an e-invoice from its XML, without asking a
+model: `Rechnung Muster GmbH 4711 2026-10-01.pdf`, with
+`Gutschrift` for a credit note. A long company name is cut after a word, at
+40 characters at most.
+The word follows `TITLE_LANGUAGE` (English, German, French, Italian, Spanish,
+Dutch; English for any other). By default it follows the language of the page.
+Reading the page may still use your provider, see `SCANNER_TEXT_SOURCE`. With
+`SCANNER_NAMING=off` the file keeps its name.
+
+Scanbutler reads the seller, number, date and type of the invoice (UN/CEFACT
+CII, ZUGFeRD 1.0 to 2.x). It does not check whether the invoice is valid or
+whether the XML and the page agree. If the XML can't be read, the file is
+processed like any other.
+
 ## Web interface
 
 The container serves a web interface on the same port as the HTTP API
@@ -1598,6 +1720,31 @@ because the provider's error text can say more than a count.
 The user files live in `/config/web/` (`users.json`, `sessions.json`, mode
 600). Only hashes of passwords and session tokens are stored there.
 
+### Upload page
+
+The page **Upload** of the web interface puts files into an input's inbox,
+where Scanbutler handles them like a scan. Every user of the web interface can
+use it.
+
+- **Send to** lists the inputs that are switched on: Paperless, Paperless 2
+  and Scan. Stacks are left out, because that input would split the file. The
+  browser remembers your last choice.
+- Drop files on the page or choose them. On a phone or tablet, **Take photo**
+  opens the camera.
+- PDF, JPEG, PNG, TIFF and WebP are accepted. Images become a PDF, turned
+  upright.
+- With two or more images, **Combine images into one document** makes one PDF
+  of them in the order shown. **Move up** changes the order. Up to 100 images
+  can be combined.
+- Two files with the same name are both kept; the second gets a number.
+
+HEIC photos can't be read. If an iPhone's photo is refused as HEIC, set
+Settings, Camera, Formats to Most Compatible; new photos are then JPEG.
+
+A document can be up to `API_MAX_UPLOAD_MB` in size (default 100 MB). The
+limit also applies when the API is off. A reverse proxy may have its own,
+smaller limit, such as `client_max_body_size` in nginx.
+
 ### Settings page
 
 **Settings** changes most of what the tables under
@@ -1713,6 +1860,9 @@ docker exec scanbutler scanbutler token list
 docker exec scanbutler scanbutler token remove recipe-app
 ```
 
+To [hand in documents](#handing-in-documents), a token also needs
+[targets](#token-targets).
+
 Only a hash of each token is stored (`/config/api/tokens.json`). Changes
 apply without a restart. A program sees only the jobs it created.
 
@@ -1752,6 +1902,61 @@ curl -H "Authorization: Bearer $TOKEN" -o recipe.pdf http://NAS-IP:8484/api/v1/j
 
 The API speaks plain HTTP. Keep the port inside your network, or put a
 reverse proxy with HTTPS in front of it.
+
+### Handing in documents
+
+`POST /api/v1/documents` puts a file into an input's inbox, where it is
+handled like a scan. The token has to name the target:
+
+```sh
+docker exec scanbutler scanbutler token add my-program --targets scanner,paperless
+```
+
+```sh
+curl -X POST "http://NAS-IP:8484/api/v1/documents?target=scanner&filename=Letter.pdf" \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-binary @Letter.pdf
+```
+
+The request body is the file itself. `target` is `scanner`, `paperless` or
+`paperless-2`. The answer is a 202 with the name the document got in the
+inbox:
+
+```json
+{"target": "scanner", "name": "Letter.pdf"}
+```
+
+There is no job and no result to fetch. If you want the searchable PDF back,
+use `/api/v1/jobs`.
+
+| Status | Meaning |
+|---|---|
+| 401 | No valid token |
+| 403 | The token has no targets, or not this one |
+| 409 | The input is switched off |
+| 413 | The file is larger than `API_MAX_UPLOAD_MB`, or the image has too many pixels |
+| 415 | Not a PDF, JPEG, PNG, TIFF or WebP file |
+| 422 | Unknown target, an empty file or a damaged image |
+| 503, 507 | The document could not be written; 507 means the disk is full |
+
+After an error, or when the connection breaks off during the upload, nothing
+is put into the inbox.
+
+### Token targets
+
+```sh
+docker exec scanbutler scanbutler token list
+docker exec scanbutler scanbutler token targets my-program paperless
+docker exec scanbutler scanbutler token targets my-program none
+```
+
+`token list` shows each token's name, creation time and targets. A change
+takes effect without a restart. Tokens from earlier versions have no targets
+until you set some. Every token can still use `/api/v1/jobs`, whatever its
+targets are.
+
+If you go back to version 2.7 or earlier, your tokens keep working. Adding or
+removing a token there drops the targets of all tokens.
 
 ## Rate limits and cost
 
@@ -1866,6 +2071,18 @@ to it besides the requests themselves.
 - Settings made on the settings page are kept in `/config/settings.json`,
   keys and tokens included, in plain text like container variables and
   readable by the container's user only.
+- [Mail and cloud accounts](#mailboxes-and-cloud-folders) are kept in
+  `/config/ingress/accounts.json` (`WORK_DIR/ingress/`) with their passwords,
+  keys and tokens in plain text, readable by the container's user only (mode
+  600). Protect backups of that folder. `state.sqlite3` next to it records
+  what was fetched.
+- For these accounts Scanbutler contacts only the server you enter, or
+  Microsoft (`login.microsoftonline.com`, `graph.microsoft.com` and the
+  download addresses OneDrive names) or Google (`oauth2.googleapis.com`,
+  `www.googleapis.com`). Pictures and other content linked in a mail are never
+  loaded, so its sender doesn't learn that it was read. What was fetched is then
+  processed like any scan, which includes sending its text to your provider
+  where the input does that.
 - `/config/usage.json` holds token and page counts per provider, model and
   day; nothing about the documents.
 - Languages beyond the built-in ones are downloaded from GitHub (or
@@ -1879,7 +2096,9 @@ A Docker template and step-by-step instructions are in
 ## Development
 
 CI runs the tests on the runner (`pip install -r requirements-dev.txt`,
-then `pytest -q`) and the smoke test against the built image. Locally, use a
+then `pytest -q`) and the smoke test against the built image. The tests also
+need Tesseract, Ghostscript, Pango and a few fonts; the workflow's
+"System packages" step has the list for Ubuntu. Locally, use a
 virtual environment the same way:
 
 ```bash
@@ -1920,7 +2139,8 @@ add a test for new behaviour, and add a line to the changelog.
 ## Disclaimer
 
 This is an independent project, not affiliated with or endorsed by Mistral
-AI, Anthropic, OpenAI, Paperless-ngx or any scanner manufacturer. Product names belong to their
+AI, Anthropic, OpenAI, Microsoft, Google, Nextcloud, Paperless-ngx or any
+scanner manufacturer. Product names belong to their
 owners.
 
 Splitting and naming are automated and can be wrong. Check `review.md` and

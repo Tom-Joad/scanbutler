@@ -21,8 +21,15 @@ ENV PYTHONUNBUFFERED=1 \
 # ocrmypdf's --clean. The upgrade picks up Alpine security fixes newer than
 # the pinned base image. The app needs no cron, so the base image's cron
 # service is dropped.
+# WeasyPrint draws mails as PDFs with Pango and HarfBuzz, which its wheel
+# loads from the system, and the fonts mailrender.py names:
+# Liberation has the metrics of Arial, Times and Courier, DejaVu the symbols
+# it lacks (arrows, check marks), Noto the emoji. Building the font cache here
+# spares every mail the scan of the fonts when /config can't be written.
 RUN apk upgrade --no-cache \
  && apk add --no-cache python3 tesseract-ocr ghostscript unpaper \
+      pango harfbuzz-subset fontconfig font-liberation font-dejavu font-noto-emoji \
+ && fc-cache --system-only --force \
  && rm -f /etc/s6-overlay/user-bundles.d/user/contents.d/svc-cron
 
 # Tesseract's models come from tessdata_best: noticeably better on poor

@@ -18,7 +18,8 @@
     the text layer comes from a fresh Tesseract pass. A web interface with a login (users are
     made with docker exec -it scanbutler scanbutler user add NAME) shows the queue, pauses and failed
     files and has a settings page (a field left empty here can be set there; a field with a value here wins); the container log has the details, and a review.md per stack in the Config folder lists
-    uncertain splits. Optional extras: a third
+    uncertain splits. Documents can also be uploaded in the browser or fetched from mailboxes and
+    cloud folders (set up on the web interface's Sources page). Optional extras: a third
     input that only adds the text layer and uploads to Paperless-ngx, queue reports to a webhook
     such as Home Assistant, and an HTTP API that lets other programs send a file and get back a
     searchable PDF whose text layer also holds handwriting. Needs an Anthropic API key (or a Mistral or OpenAI key, or a compatible server).

@@ -219,7 +219,9 @@ def build_plan(
 
 def _invoice_metadata(invoice: einvoice.Invoice, pages: list[Page], settings: Settings) -> metadata.Metadata:
     title = einvoice.title(invoice, settings.title_language, metadata.document_text(pages, settings.metadata_max_chars))
-    return metadata.Metadata(title=title, date=invoice.date, issuer=invoice.seller, summary=f"{title}, {invoice.seller}")
+    # A long seller is shortened in the title.
+    summary = title if invoice.seller in title else f"{title}, {invoice.seller}"
+    return metadata.Metadata(title=title, date=invoice.date, issuer=invoice.seller, summary=summary)
 
 
 def keep_name_plan(

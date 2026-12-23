@@ -27,6 +27,8 @@ MAX_XML_BYTES = 20 * 2**20
 # Files of a PDF that are looked at for the XML.
 _MAX_FILES = 1000
 _MAX_FIELD = 200
+# Characters of the seller in the title: the number and the date have to fit into the file name too.
+_MAX_SELLER = 40
 # UNTDID 1001 types that give money back.
 _CREDIT_NOTES = frozenset({"81", "83", "261", "381", "396", "532"})
 _SPACES = re.compile(r"\s+")
@@ -166,7 +168,7 @@ def _date(node: etree._Element | None) -> str:
 
 
 def title(invoice: Invoice, language: str, page_text: str) -> str:
-    """ "Rechnung 4711" or "Credit note 4711", in the language TITLE_LANGUAGE asks for.
+    """ "Rechnung Muster GmbH 4711" or "Credit note Muster GmbH 4711", in the language TITLE_LANGUAGE asks for.
 
     By default that is the document's own, told by a few words on the page.
     English when it is neither known nor to be told.
@@ -177,4 +179,12 @@ def title(invoice: Invoice, language: str, page_text: str) -> str:
         counts = [len(pattern.findall(page_text)) for pattern in _ON_THE_PAGE]
         chosen = _WORDS[counts.index(max(counts))]
     _, name, credit = chosen or _WORDS[0]
-    return f"{credit if invoice.credit_note else name} {invoice.number}"
+    return f"{credit if invoice.credit_note else name} {_short(invoice.seller)} {invoice.number}"
+
+
+def _short(seller: str) -> str:
+    """A long name ends after the last whole word that fits, without a dangling "&" or comma."""
+    if len(seller) <= _MAX_SELLER:
+        return seller
+    words = seller[: _MAX_SELLER + 1].rpartition(" ")[0] or seller[:_MAX_SELLER]
+    return words.rstrip(" &+,;-/(") or words

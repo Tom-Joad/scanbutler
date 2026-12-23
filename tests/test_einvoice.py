@@ -12,6 +12,7 @@ import pytest
 from pikepdf import Array, Dictionary, Name, String
 
 from scanbutler import einvoice, embedded, pdfops
+from scanbutler.naming import build_stem
 from scanbutler.pipeline import PLAN, process_for_paperless, process_stack, rebuild
 
 from .conftest import FakeBackend, make_pdf, make_scan
@@ -118,21 +119,40 @@ def test_control_characters_and_length_of_the_fields():
 @pytest.mark.parametrize(
     "language,code,page,title",
     [
-        ("German", "380", "", "Rechnung 7"),
-        ("Deutsch", "381", "", "Gutschrift 7"),
-        ("de-AT", "384", "", "Rechnung 7"),
-        ("English", "380", "Rechnung", "Invoice 7"),
-        ("english (UK)", "381", "", "Credit note 7"),
-        ("French", "381", "", "Avoir 7"),
-        ("Klingon", "380", "Rechnung Betrag", "Invoice 7"),
-        ("the language of the document", "380", "RECHNUNG Nr. 7, Betrag 42 EUR", "Rechnung 7"),
-        ("the language of the document", "381", "Credit note, amount due", "Credit note 7"),
-        ("the language of the document", "380", "Facture, montant TVA", "Facture 7"),
-        ("the language of the document", "380", "", "Invoice 7"),
+        ("German", "380", "", "Rechnung Muster AG 7"),
+        ("Deutsch", "381", "", "Gutschrift Muster AG 7"),
+        ("de-AT", "384", "", "Rechnung Muster AG 7"),
+        ("English", "380", "Rechnung", "Invoice Muster AG 7"),
+        ("english (UK)", "381", "", "Credit note Muster AG 7"),
+        ("French", "381", "", "Avoir Muster AG 7"),
+        ("Klingon", "380", "Rechnung Betrag", "Invoice Muster AG 7"),
+        ("the language of the document", "380", "RECHNUNG Nr. 7, Betrag 42 EUR", "Rechnung Muster AG 7"),
+        ("the language of the document", "381", "Credit note, amount due", "Credit note Muster AG 7"),
+        ("the language of the document", "380", "Facture, montant TVA", "Facture Muster AG 7"),
+        ("the language of the document", "380", "", "Invoice Muster AG 7"),
     ],
 )
 def test_title_follows_the_title_language(language, code, page, title):
-    assert einvoice.title(einvoice.Invoice("S", "7", "2026-01-01", code), language, page) == title
+    assert einvoice.title(einvoice.Invoice("Muster AG", "7", "2026-01-01", code), language, page) == title
+
+
+@pytest.mark.parametrize(
+    "seller,short",
+    [
+        ("Muster & Söhne GmbH", "Muster & Söhne GmbH"),
+        ("x" * 40, "x" * 40),
+        ("Vereinigte Schraubenwerke Musterstadt an der Beispiel GmbH & Co. KG", "Vereinigte Schraubenwerke Musterstadt an"),
+        ("Schraubenhandel Beispiel und Partner & Söhne", "Schraubenhandel Beispiel und Partner"),
+        ("x" * 60, "x" * 40),
+    ],
+)
+def test_a_long_seller_is_cut_after_a_word(seller, short):
+    assert einvoice.title(einvoice.Invoice(seller, "7", "2026-01-01", "380"), "English", "") == f"Invoice {short} 7"
+
+
+def test_the_number_and_the_date_always_fit_into_the_name():
+    title = einvoice.title(einvoice.Invoice("Ж" * 200, "RE-2026-0815", "2026-10-01", "380"), "German", "")
+    assert build_stem("{title} {date}", title, "2026-10-01", "undated").endswith("Ж RE-2026-0815 2026-10-01")
 
 
 # ---- through the pipeline ------------------------------------------------
@@ -162,17 +182,18 @@ def test_scanner_names_an_einvoice_from_its_data(settings, scanner, tmp_path, oc
     work = process_stack(src, PurePosixPath("Office"), settings, None, scanner)  # no provider at all
 
     [out] = (scanner.output / "Office").glob("*.pdf")
-    assert out.name == "Rechnung RE-2026-0815 2026-10-01.pdf"
+    assert out.name == "Rechnung Muster & Söhne GmbH RE-2026-0815 2026-10-01.pdf"
     _assert_kept(out, xml)
     assert files(out)["Lieferschein.pdf"] == b"%PDF-"
     with pikepdf.open(out) as pdf:
-        assert str(pdf.docinfo["/Title"]) == "Rechnung RE-2026-0815"
+        assert str(pdf.docinfo["/Title"]) == "Rechnung Muster & Söhne GmbH RE-2026-0815"
         assert "/OutputIntents" not in pdf.Root
-        assert pdf.open_metadata()["dc:title"] == "Rechnung RE-2026-0815"
+        assert pdf.open_metadata()["dc:title"] == "Rechnung Muster & Söhne GmbH RE-2026-0815"
         # One file, listed twice, not two copies.
         assert pdf.Root.AF[1].objgen == pdf.attachments["factur-x.xml"].obj.objgen
     assert einvoice.find(out) is not None
     [document] = json.loads((work / PLAN).read_text(encoding="utf-8"))["documents"]
+    assert document["summary"] == "Rechnung Muster & Söhne GmbH RE-2026-0815"
     assert document["issuer"] == "Muster & Söhne GmbH" and document["date"] == "2026-10-01"
 
 
@@ -184,7 +205,7 @@ def test_a_cleared_title_is_made_from_the_data_again(settings, scanner, tmp_path
     plan["documents"][0].update(title="", date=None)
     (work / PLAN).write_text(json.dumps(plan), encoding="utf-8")
 
-    assert [p.name for p in rebuild(work, settings, None)] == ["Rechnung RE-2026-0815 2026-10-01.pdf"]
+    assert [p.name for p in rebuild(work, settings, None)] == ["Rechnung Muster & Söhne GmbH RE-2026-0815 2026-10-01.pdf"]
 
 
 def test_unusable_data_leaves_the_naming_to_the_model(settings, scanner, tmp_path):
