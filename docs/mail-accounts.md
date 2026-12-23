@@ -87,7 +87,8 @@ center](https://entra.microsoft.com)
 **Don't add or consent to the application permission `Mail.Read` in Entra.**
 It would open every mailbox of the organisation. Permissions from Entra and
 from Exchange add up, so the restriction in step 2 would have no effect. If it
-is there already, remove it.
+is there already, remove it. The delegated permission `User.Read`, which Entra
+adds to every new app, isn't needed either and can be removed.
 
 **2. Give the app access to this one mailbox** in PowerShell (Microsoft's page
 on it: [Role Based Access Control for
@@ -104,6 +105,13 @@ New-ManagementScope -Name "Scanbutler mailbox" -RecipientRestrictionFilter "Prim
 New-ManagementRoleAssignment -App <object ID of the enterprise application> -Role "Application Mail.Read" -CustomResourceScope "Scanbutler mailbox"
 ```
 
+- If Windows refuses to load the module because scripts are disabled, allow
+  them for this window first:
+  `Set-ExecutionPolicy RemoteSigned -Scope Process`.
+- If an error asks for `Enable-OrganizationCustomization`, run that once and
+  try again later. Organisations that never had roles or scopes of their own
+  can need it.
+
 Check it with this mailbox and with another one:
 
 ```powershell
@@ -115,7 +123,9 @@ Test-ServicePrincipalAuthorization -Identity "Scanbutler" -Resource "someone.els
 looks at Exchange only: it doesn't show a `Mail.Read` granted in Entra.
 
 The test sees changes at once, but Microsoft Graph takes 30 minutes to 2
-hours. Until then Scanbutler reports that the access is denied.
+hours. Until then Scanbutler reports that the access is denied. Every try
+keeps the old answer alive for longer, so wait 30 minutes before you test the
+connection.
 
 **3. In Scanbutler**, enter the tenant ID, the client ID, the secret's value
 and the mailbox address.
