@@ -21,8 +21,8 @@ if TYPE_CHECKING:
     from .ews_client import Client
 
 FIELDS: tuple[Field, ...] = (
-    Field("server", "Server", "Host name such as mail.example.com, or the full EWS address starting with https://", address=True),
-    Field("mailbox", "Mailbox", "Email address of the mailbox to read, such as invoices@example.com", address=True),
+    Field("server", "Server", "Host name such as mail.example.com, or the full EWS address starting with https://", address=True, identity=True),
+    Field("mailbox", "Mailbox", "Email address of the mailbox to read, such as invoices@example.com", address=True, identity=True),
     Field("username", "User name", "DOMAIN\\user or user@example.com. For someone else's mailbox it needs full access to it", address=True),
     Field("password", "Password", secret=True),
     Field(

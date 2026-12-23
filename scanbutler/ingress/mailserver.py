@@ -17,7 +17,7 @@ _BUSY = re.compile(r"too many|try again|temporar|lock|in use|busy|unavailable|li
 
 def fields(port: int, starttls: str, starttls_port: int, port_hint: str = "") -> tuple[Field, ...]:
     return (
-        Field("host", "Server", "For example mail.example.com", address=True),
+        Field("host", "Server", "For example mail.example.com", address=True, identity=True),
         Field("port", "Port", port_hint or f"{port} for TLS, usually {starttls_port} for {starttls}", address=True, default=str(port)),
         Field(
             "encryption",
@@ -27,7 +27,7 @@ def fields(port: int, starttls: str, starttls_port: int, port_hint: str = "") ->
             choices=(("tls", "TLS"), ("starttls", starttls)),
             default="tls",
         ),
-        Field("username", "User name", "Often the whole mail address", address=True),
+        Field("username", "User name", "Often the whole mail address", address=True, identity=True),
         Field("password", "Password", "An app password where the provider has them", secret=True),
         Field(
             "ca_certificate",

@@ -164,7 +164,11 @@ class State:
             row = db.execute("SELECT value FROM meta WHERE name = 'reset_at'").fetchone()
             if row is None:
                 return
-            db.executemany("INSERT OR IGNORE INTO accounts (id, floor) VALUES (?, ?)", [(i, row["value"]) for i in account_ids])
+            # A fetch that was running may have noted its error already.
+            db.executemany(
+                "INSERT INTO accounts (id, floor) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET floor = excluded.floor",
+                [(i, row["value"]) for i in account_ids],
+            )
             db.execute("DELETE FROM meta WHERE name = 'reset_at'")
 
     # ---- accounts ----
@@ -255,9 +259,10 @@ class State:
 
     # ---- items ----
 
-    def known(self, account: str, key: str) -> bool:
+    def known(self, account: str, key: str, place: str = "") -> bool:
+        """`place`: the item in the folder it is in now, see settle()."""
         with self._use(write=False) as db:
-            return db.execute("SELECT 1 FROM items WHERE account = ? AND key = ?", (account, key)).fetchone() is not None
+            return db.execute("SELECT 1 FROM items WHERE account = ? AND key IN (?, ?)", (account, key, place or key)).fetchone() is not None
 
     def delivered(self, account: str, key: str, message_id: str) -> bool:
         """Whether this mail or file delivered something before, maybe from another folder.
@@ -273,10 +278,16 @@ class State:
                 is not None
             )
 
-    def settle(self, account: str, key: str, outcome: str, message_id: str = "", name: str = "", note: str = "") -> None:
-        """Record an item for good; `name` and `note` tell the status page what was left out and why."""
+    def settle(
+        self, account: str, key: str, outcome: str, message_id: str = "", name: str = "", note: str = "", place: str = ""
+    ) -> None:
+        """Record an item for good; `name` and `note` tell the status page what was left out and why.
+
+        A skipped one is recorded under its `place`: moved to another folder, it is looked at again.
+        """
+        recorded = place or key if outcome == SKIPPED else key
         with self._use() as db:
-            db.execute("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?, ?, ?, ?)", (account, key, message_id, outcome, name, note, _now()))
+            db.execute("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?, ?, ?, ?)", (account, recorded, message_id, outcome, name, note, _now()))
             db.execute("DELETE FROM parts WHERE account = ? AND key = ?", (account, key))
             db.execute("DELETE FROM attempts WHERE account = ? AND key = ?", (account, key))
             if note:

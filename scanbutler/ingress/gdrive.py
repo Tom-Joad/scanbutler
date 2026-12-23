@@ -21,7 +21,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from .cloudhttp import Answer, TooLarge, latest, make_client, send
+from .cloudhttp import Answer, Failed, TooLarge, latest, make_client, send
 from .model import MAX_FILE_BYTES, Account, Attachment, AuthFailed, Field, Item, ItemError, Ref, SaveSecret, SourceError, Unavailable
 
 log = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ FIELDS = (
         "folder",
         "Folder",
         "The folder's address in the browser, or its ID. Share the folder with the service account's email address first",
+        identity=True,
     ),
 )
 
@@ -281,8 +282,11 @@ class GoogleDriveSource:
     def _read(self, entry: dict[str, Any]) -> bytes:
         if (_size(entry) or 0) > MAX_FILE_BYTES:
             raise ItemError(f"larger than {MAX_FILE_BYTES // 2**20} MB")
+        self._login()  # its trouble isn't this file's
         try:
             return self._get(f"{FILES_URL}/{entry['id']}", {"alt": "media"}, MAX_FILE_BYTES).body
+        except Failed as exc:
+            raise ItemError(str(exc)) from None  # the listing worked a moment ago
         except (AuthFailed, Unavailable, ItemError):
             raise
         except SourceError as exc:

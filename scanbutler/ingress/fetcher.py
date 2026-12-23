@@ -313,7 +313,7 @@ class Fetcher:
         self._finish_pending(account)
         since = datetime.fromisoformat(account.since)
         progress = self.state.begin(
-            account.id, since, json.dumps(sources.address(account), sort_keys=True), json.dumps(sorted(account.folders))
+            account.id, since, json.dumps(sources.identity(account), sort_keys=True), json.dumps(sorted(account.folders))
         )
 
         def check() -> None:
@@ -479,6 +479,11 @@ class Fetcher:
         return rows
 
 
+def _place(ref: Ref) -> str:
+    """The item together with its folder: a rule may skip it in one and take it in another."""
+    return _key(f"{ref.key}\0{ref.folder}")
+
+
 def _rest(pending: Pending) -> tuple[str, str, str, str, str]:
     return pending.account, pending.key, pending.part, pending.target, pending.sha256
 
@@ -501,15 +506,16 @@ class _Run:
     def all_of(self, source: Source) -> bool:
         """Work through the listing; True when everything in it is settled."""
         complete = True
-        seen = set()
+        failed = set()  # one try per fetch
         with _foreseen():
             for ref in source.refs(self.start):
                 self.check()
                 key = _key(ref.key)
-                if key in seen or (ref.date and _aware(ref.date) < self.start) or self.state.known(self.account.id, key):
+                if key in failed or (ref.date and _aware(ref.date) < self.start) or self.state.known(self.account.id, key, _place(ref)):
                     continue
-                seen.add(key)
-                complete = self._try(source, ref, key) and complete
+                if not self._try(source, ref, key):
+                    failed.add(key)
+                    complete = False
         return complete
 
     def _try(self, source: Source, ref: Ref, key: str) -> bool:
@@ -595,7 +601,7 @@ class _Run:
             if not notes and not done and self._lacks_pdf(item):
                 notes = [(item.subject, NO_PDF)]
             name, note = notes[0] if notes else ("", "")
-            self.state.settle(account.id, key, DONE if done else SKIPPED, item.message_id, _printable(name, 200), note)
+            self.state.settle(account.id, key, DONE if done else SKIPPED, item.message_id, _printable(name, 200), note, _place(item.ref))
         return errors
 
     def _lacks_pdf(self, item: Item) -> bool:

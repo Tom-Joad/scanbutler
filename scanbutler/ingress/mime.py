@@ -179,7 +179,8 @@ class Headers:
 
 
 Params = list[tuple[str, str]]
-_PARAM = re.compile(r"""[;\s]\s*([^=;\s"]+)\s*=\s*("(?:[^"\\]|\\.)*"|[^;]*)""")
+# Starts only where whitespace begins and never gives any back: a header full of it would take minutes otherwise.
+_PARAM = re.compile(r"""(?:;|(?<![;\s])\s)\s*+([^=;\s"]++)\s*+=\s*+("(?:[^"\\]|\\.)*"|[^;]*)""")
 
 
 def parse_value(value: str) -> tuple[str, Params]:

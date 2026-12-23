@@ -20,6 +20,27 @@ def item(raw, received=None):
     return mime.parse_item(raw, REF, received)
 
 
+@pytest.mark.parametrize("filler", [" ", "\t", "a", ";", '"', "\\", "; a", ' "', "=", '="', "*", "'", "=?", "%"])
+def test_a_hostile_header_costs_no_time(filler):
+    value = (filler * 65536)[:65536]
+    started = time.monotonic()
+    for shape in (f"text/plain;{value}x", f'text/plain; name="{value}', f"text/plain; name={value}x=y"):
+        item(crlf(f"From: a@example.com\nSubject: {value}\nContent-Disposition: {shape}\nContent-Type: {shape}\n\n") + b"x")
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize(
+    ("value", "params"),
+    [
+        ('a;x=1; y = "2  3" z=4', [("x", "1"), ("y", "2  3"), ("z", "4")]),
+        ("a  x=1", [("x", "1")]),
+        ("a; junk x=1;;y=2", [("x", "1"), ("y", "2")]),
+    ],
+)
+def test_parameters(value, params):
+    assert mime.parse_value(value) == ("a", params)
+
+
 def names(raw):
     return [a.name for a in item(raw).attachments]
 

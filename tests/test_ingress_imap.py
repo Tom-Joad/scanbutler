@@ -161,6 +161,13 @@ def test_folders(start, capabilities):
     ]
 
 
+def test_what_the_server_can_do_after_the_login_counts(start):
+    fake, source = start(folders=dict(FOLDERS))
+    fake.capabilities, fake.after_login = "IMAP4rev1 AUTH=PLAIN", "SPECIAL-USE LIST-EXTENDED"
+    source.folders()
+    assert any("RETURN (SPECIAL-USE)" in line for line in fake.commands)
+
+
 def test_picked_folders(start):
     folders = {name: Folder(mails={7: (mail(subject=repr(name)), DAY)}) for name in FOLDERS}
     folders[b"Papierkorb/2025"].flags = ""

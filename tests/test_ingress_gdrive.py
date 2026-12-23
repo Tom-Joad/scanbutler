@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from scanbutler.ingress import cloudhttp, gdrive
 from scanbutler.ingress.gdrive import GoogleDriveSource, folder_id, quote
+from scanbutler.ingress.cloudhttp import Failed
 from scanbutler.ingress.model import Account, AuthFailed, ItemError, SourceError, Unavailable
 
 SINCE = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -216,7 +217,7 @@ def test_unshared_folder_is_named_with_the_address_to_share_it_with():
         (error(403, "rateLimitExceeded"), Unavailable),
         (error(403, "userRateLimitExceeded"), Unavailable),
         (error(429, "rateLimitExceeded"), Unavailable),
-        (error(503, "backendError"), Unavailable),
+        (error(503, "backendError"), Failed),
         (error(403, "accessNotConfigured"), SourceError),
         (error(403, "insufficientFilePermissions"), SourceError),
         (httpx.Response(403, content=b"<html>"), SourceError),
@@ -249,7 +250,7 @@ def test_refused_token_is_renewed_once():
     [
         (httpx.Response(400, json={"error": "invalid_grant", "error_description": "secret"}), AuthFailed),
         (httpx.Response(401, json={"error": "invalid_client"}), AuthFailed),
-        (httpx.Response(500), Unavailable),
+        (httpx.Response(500), Failed),
         (httpx.Response(200, json={"access_token": "a\r\nb"}), SourceError),
     ],
 )
@@ -265,7 +266,7 @@ def test_file_that_cannot_be_downloaded_is_only_its_own_problem():
     drive = FakeDrive(pdf("file-000001", "a.pdf"))
     src = source(drive)
     read = src.load(next(src.refs(SINCE))).attachments[0].read
-    for answer, kind in ((error(403, "cannotDownloadFile"), ItemError), (error(404, "notFound"), ItemError), (error(503, "x"), Unavailable)):
+    for answer, kind in ((error(403, "cannotDownloadFile"), ItemError), (error(404, "notFound"), ItemError), (error(503, "x"), ItemError), (error(429, "x"), Unavailable)):
         drive.answers = [answer]
         with pytest.raises(kind):
             read()

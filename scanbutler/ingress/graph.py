@@ -55,7 +55,7 @@ ONLINE_FIELDS = (
     Field("tenant", "Tenant", "Directory (tenant) ID, or a domain such as example.onmicrosoft.com", address=True),
     _CLIENT_ID,
     Field("client_secret", "Client secret", "The secret's value, not its ID", secret=True),
-    Field("mailbox", "Mailbox", "Address of the mailbox to read, such as scans@example.com", address=True),
+    Field("mailbox", "Mailbox", "Address of the mailbox to read, such as scans@example.com", address=True, identity=True),
 )
 OUTLOOK_FIELDS = (_CLIENT_ID,)
 ONEDRIVE_FIELDS = (

@@ -30,6 +30,7 @@ class FakeImap(FakeServer):
         self.user, self.password = user, password
         self.folders = folders if folders is not None else {b"INBOX": Folder()}
         self.capabilities = "IMAP4rev1 AUTH=PLAIN SPECIAL-USE LIST-EXTENDED"
+        self.after_login = ""  # what the server tells only then, as Dovecot does
         self.greeting = "* OK ready"
         self.answers = {}
         self.sent = 0
@@ -76,6 +77,8 @@ class ImapSession(Session):
         name, _, rest = command.partition(" ")
         if name == "CAPABILITY":
             extra = "" if self.secure else " STARTTLS"
+            if self.logged_in:
+                extra += f" {self.server.after_login}".rstrip()
             self.send(f"* CAPABILITY {self.server.capabilities}{extra}\r\n".encode())
         elif name == "STARTTLS":
             self.done(tag)

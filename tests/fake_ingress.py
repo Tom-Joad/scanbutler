@@ -8,11 +8,12 @@ from scanbutler.ingress.model import Attachment, Field, Item, MailBody, Ref, mai
 from scanbutler.ingress.sources import Kind
 
 FIELDS = (
-    Field("server", "Server", address=True),
-    Field("user", "User", address=True),
+    Field("server", "Server", address=True, identity=True),
+    Field("user", "User", address=True, identity=True),
     Field("mode", "Mode", required=False, choices=(("a", "A"), ("b", "B")), default="a"),
     Field("password", "Password", secret=True),
     Field("extra", "Second password", secret=True, required=False),
+    Field("gate", "Gate", address=True, required=False),
 )
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)

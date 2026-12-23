@@ -67,6 +67,8 @@ class Field:
     required: bool = True
     # Where the secrets are sent (server, port, user): changing it needs the secrets again.
     address: bool = False
+    # Which mailbox or storage it is: with another value, everything there is new.
+    identity: bool = False
     choices: tuple[tuple[str, str], ...] = ()  # (value, label)
     default: str = ""
     multiline: bool = False

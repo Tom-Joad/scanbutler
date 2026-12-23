@@ -277,10 +277,10 @@ class Client:
 
         # One request for a page at a time, so the folders' lists can take turns on the one connection.
         lists = [self._list(path, folder, since) for path, folder in chosen.values()]
-        seen: set[str] = set()
+        seen: set[tuple[str, str]] = set()
         for ref in heapq.merge(*lists, key=lambda ref: ref.date or since):
-            if ref.key not in seen:  # a copy, or a page that moved on while reading
-                seen.add(ref.key)
+            if (ref.key, ref.folder) not in seen:  # a copy, or a page that moved on while reading
+                seen.add((ref.key, ref.folder))
                 yield ref
 
     def _list(self, path: str, folder: Any, since: datetime) -> Iterator[Ref]:

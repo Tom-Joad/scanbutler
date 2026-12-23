@@ -62,8 +62,13 @@ def connect(account: Account, save_secret: SaveSecret) -> Source:
 
 
 def address(account: Account) -> dict[str, str]:
-    """The settings that say where the account's secrets go: another address is another mailbox."""
+    """The settings that say where the account's secrets go."""
     return {f.name: account.settings.get(f.name, "") for f in fields(account.kind) if f.address and not f.secret}
+
+
+def identity(account: Account) -> dict[str, str]:
+    """The settings that say which mailbox or storage it is; a new certificate or port doesn't change that."""
+    return {f.name: account.settings.get(f.name, "") for f in fields(account.kind) if f.identity}
 
 
 def describe() -> list[dict]:

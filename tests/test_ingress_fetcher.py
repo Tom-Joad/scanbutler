@@ -125,6 +125,33 @@ def test_a_mail_without_a_pdf_is_noted_in_a_picked_folder(fetcher, box, change, 
     assert [(n["name"], n["note"]) for n in status["notes"]] == ([("Your bill is online", "no PDF attached")] if noted else [])
 
 
+def test_a_skipped_mail_moved_to_another_folder_is_looked_at_again(fetcher, box):
+    account = add(fetcher, folders=["INBOX", "Bills"], rules=[{"target": "paperless", "folder": "Bills"}], default_target=SKIP)
+    box.add("1", ("bill.pdf", pdf("bill")))
+    fetch(fetcher, account)
+    fetch(fetcher, account)
+    assert box.loaded == ["1"] and inbox(fetcher, "paperless") == []
+    box.items.clear()
+    box.add("1", ("bill.pdf", pdf("bill")), folder="Bills")
+    fetch(fetcher, account)
+    assert inbox(fetcher, "paperless") == ["bill.pdf"]
+    box.items.clear()
+    box.add("1", ("bill.pdf", pdf("bill")))  # delivered: wherever it goes
+    fetch(fetcher, account)
+    assert box.loaded == ["1", "1"]
+
+
+def test_another_port_or_certificate_is_the_same_mailbox_another_user_is_not(fetcher, box):
+    account = add(fetcher)
+    box.add("1", ("a.pdf", pdf("a")))
+    fetch(fetcher, account)
+    own = {"server": "mail.example.com", "user": "me", "gate": "2"}
+    for settings, loads in ((own, 1), (own | {"user": "you"}, 2)):
+        add(fetcher, id=account, settings=settings)
+        fetch(fetcher, account)
+        assert len(box.loaded) == loads
+
+
 def test_nothing_older_than_the_start_whatever_the_source_lists(fetcher, box):
     account = add(fetcher, since=ago(hours=1).isoformat())
     box.add("old", ("old.pdf", pdf("old")), date=ago(hours=2))

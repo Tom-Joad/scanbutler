@@ -108,8 +108,7 @@ class ImapSource:
             raise server.connect_error(exc) from None
         try:
             self._login(client, server)
-            client.capability()  # some servers tell what they can do only now
-            typ, data = client.response("CAPABILITY")
+            _, data = client.capability()  # some servers tell what they can do only now
             if data and data[-1]:
                 client.capabilities = tuple(data[-1].decode("ascii", "replace").upper().split())
         except SourceError:

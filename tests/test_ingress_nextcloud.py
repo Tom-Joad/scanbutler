@@ -212,6 +212,8 @@ def test_file_errors(monkeypatch):
         (httpx.Response(403), ItemError),
         (httpx.Response(404), ItemError),
         (httpx.Response(423), Unavailable),
+        (httpx.Response(500), ItemError),
+        (httpx.Response(503, headers={"Retry-After": "120"}), Unavailable),
         (httpx.Response(401), AuthFailed),
         (httpx.Response(200, content=b"x" * (2**20 + 1)), ItemError),
     ):

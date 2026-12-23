@@ -14,14 +14,14 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 from lxml import etree
 
-from .cloudhttp import Answer, TooLarge, http_date, latest, make_client, send
+from .cloudhttp import Answer, Failed, TooLarge, http_date, latest, make_client, send
 from .model import MAX_FILE_BYTES, Account, Attachment, AuthFailed, Field, Item, ItemError, Ref, SaveSecret, SourceError, Unavailable
 
 log = logging.getLogger(__name__)
 
 FIELDS = (
-    Field("url", "Server address", "Such as https://cloud.example.com", address=True),
-    Field("user", "User name", "As you type it to log in", address=True),
+    Field("url", "Server address", "Such as https://cloud.example.com", address=True, identity=True),
+    Field("user", "User name", "As you type it to log in", address=True, identity=True),
     Field("password", "App password", "From Nextcloud's personal settings, Security, Devices & sessions; not your normal password", secret=True),
     Field(
         "ca_certificate",
@@ -250,6 +250,8 @@ class NextcloudSource:
         url = self._home() + "".join("/" + quote(part, safe="") for part in entry.path)
         try:
             return self._send("GET", url, MAX_FILE_BYTES).body
+        except Failed as exc:
+            raise ItemError(str(exc)) from None  # the listing worked a moment ago
         except (AuthFailed, Unavailable, ItemError):
             raise
         except SourceError as exc:

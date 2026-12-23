@@ -31,6 +31,10 @@ class TooLarge(ItemError):
     """The answer is larger than allowed; the rest of it wasn't read."""
 
 
+class Failed(Unavailable):
+    """An internal error (HTTP 5xx) without a time to come back: may be about this one request only."""
+
+
 @dataclass(frozen=True)
 class Answer:
     status: int
@@ -91,7 +95,9 @@ def send(client: httpx.Client, server: str, method: str, url: str, limit: int, *
     if 300 <= response.status_code < 400:
         raise SourceError(f"{server} redirects{_target(response)} (HTTP {response.status_code}); enter the address it redirects to")
     if response.status_code in _BUSY or response.status_code >= 500:
-        raise Unavailable(f"{server} is busy or down (HTTP {response.status_code})", retry_after(response.headers))
+        wait = retry_after(response.headers)
+        kind = Failed if response.status_code >= 500 and wait is None else Unavailable
+        raise kind(f"{server} is busy or down (HTTP {response.status_code})", wait)
     return Answer(response.status_code, response.headers, body.getvalue())
 
 

@@ -111,6 +111,7 @@ def test_a_damaged_database_starts_anew_from_now(state, caplog):
         begin(state)
 
     again = State(state.path)  # also after a restart in between
+    again.stopped(A, "the connection was lost")  # a fetch that was still running
     again.claim_reset([A])
     assert begin(again).start >= NOW
     assert begin(again, account=B).start == ago(days=30)  # one set up later
