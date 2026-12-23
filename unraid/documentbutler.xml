@@ -11,18 +11,20 @@
   <Icon>https://raw.githubusercontent.com/Tom-Joad/unraid-templates/main/icons/documentbutler.png</Icon>
   <TemplateURL>https://raw.githubusercontent.com/Tom-Joad/documentbutler/main/unraid/documentbutler.xml</TemplateURL>
   <Overview>
-    Turns scanned paper into searchable PDFs, one per document, named by topic and date. The
-    Stacks input splits large scans (hundreds of pages, no separator sheets) into documents by
-    content. The Scanner input takes files from a document scanner, one document per file, and
-    gives them the same OCR and naming. Uses Claude (Anthropic) for OCR (batch API) and naming, or Mistral, or OpenAI and compatible servers (Ollama, LM Studio, OpenRouter and others);
-    the text layer comes from a fresh Tesseract pass. A web interface with a login (users are
-    made with docker exec -it documentbutler documentbutler user add NAME) shows the queue, pauses and failed
-    files and has a settings page (a field left empty here can be set there; a field with a value here wins); the container log has the details, and a review.md per stack in the Config folder lists
-    uncertain splits. Documents can also be uploaded in the browser or fetched from mailboxes and
-    cloud folders (set up on the web interface's Sources page). Optional extras: a third
-    input that only adds the text layer and uploads to Paperless-ngx, queue reports to a webhook
-    such as Home Assistant, and an HTTP API that lets other programs send a file and get back a
-    searchable PDF whose text layer also holds handwriting. Needs an Anthropic API key (or a Mistral or OpenAI key, or a compatible server).
+    Gets your paper and your mail into Paperless-ngx. Takes scans from a network folder and PDF
+    attachments from a mailbox (Microsoft 365, IMAP and others; it only reads there), makes them
+    searchable, drops blank pages and uploads them. If you like, it fills in title, date, tags and
+    correspondent. Files can also be uploaded in the browser or with the phone, and come from cloud
+    folders or other programs (HTTP API). A second inbox uploads for a second Paperless user.
+    Without Paperless, it names scans by their content and saves them to a folder, and it splits a
+    large scan of many documents into single files.
+    The text layer comes from Tesseract and is free. Filling in, naming and splitting need an API key
+    for Claude (Anthropic), Mistral or OpenAI, or a compatible server such as Ollama or LM Studio.
+    Optional: queue reports to a webhook such as Home Assistant, and an HTTP API that returns a
+    searchable PDF whose text layer also holds handwriting.
+    The web interface shows the queue and failed files and has pages for the settings and the mail
+    accounts. Create its first user with docker exec -it documentbutler documentbutler user add NAME.
+    A field left empty here can be set in the web interface; a field with a value here wins.
   </Overview>
   <Category>Productivity: Tools:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>

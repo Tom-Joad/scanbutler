@@ -180,7 +180,7 @@ def test_the_readme_lists_every_setting_on_the_page():
 
 def test_unraid_leaves_the_settings_of_the_page_empty():
     # Unraid passes every field as a variable: one with a value would lock the field on the page.
-    template = repo_file("unraid/scanbutler.xml")
+    template = repo_file("unraid/documentbutler.xml")
     for tag in re.findall(r"<Config [^>]*Type=\"Variable\"[^>]*?(?:/>|>[^<]*</Config>)", template):
         target = re.search(r'Target="([^"]+)"', tag).group(1)
         if target in settings_file.ENV_FIELDS:
