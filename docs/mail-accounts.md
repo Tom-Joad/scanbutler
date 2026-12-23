@@ -108,6 +108,10 @@ New-ManagementRoleAssignment -App <object ID of the enterprise application> -Rol
 - If Windows refuses to load the module because scripts are disabled, allow
   them for this window first:
   `Set-ExecutionPolicy RemoteSigned -Scope Process`.
+- If `Install-Module` stops with `CommandAlreadyAvailable` (seen with Windows
+  PowerShell 5.1), run
+  `Install-Module ExchangeOnlineManagement -Scope CurrentUser -Force -AllowClobber`
+  and open a new window.
 - If an error asks for `Enable-OrganizationCustomization`, run that once and
   try again later. Organisations that never had roles or scopes of their own
   can need it.
