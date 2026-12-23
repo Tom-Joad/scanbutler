@@ -1,4 +1,4 @@
-"""Filling in documents that are already in Paperless (`scanbutler fill --apply`).
+"""Filling in documents that are already in Paperless (`documentbutler fill --apply`).
 
 The documents go to Claude as message batches, half the price of direct
 requests, in chunks of CHUNK. A document done gets the run's progress tag,

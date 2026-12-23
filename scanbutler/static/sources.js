@@ -689,7 +689,7 @@
     } catch (err) {
       return say(message, `The page could not be loaded: ${err.message}`);
     }
-    if (!page.available) return say(message, "Fetching isn't running here: this web interface was started without the part of Scanbutler that watches the inboxes.", false);
+    if (!page.available) return say(message, "Fetching isn't running here: this web interface was started without the part of Documentbutler that watches the inboxes.", false);
     return start();
   })();
 })();

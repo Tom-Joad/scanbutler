@@ -1,8 +1,8 @@
 # Cloud folders
 
-How to give Scanbutler access to a cloud folder. What it does with the files,
-and how rules and targets work, is in the README under
-[Mailboxes and cloud folders](../README.md#mailboxes-and-cloud-folders).
+How to give Documentbutler access to a cloud folder. What it does with the
+files, and how rules and targets work, is in the README under [Mailboxes and
+cloud folders](../README.md#mailboxes-and-cloud-folders).
 
 - [Google Drive](#google-drive)
 - [Nextcloud](#nextcloud)
@@ -14,7 +14,7 @@ open an issue without names or addresses.
 
 ## Google Drive
 
-Scanbutler reads one Drive folder with a service account, a Google login for
+Documentbutler reads one Drive folder with a service account, a Google login for
 programs. It can only read, and only what you share with it.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a
@@ -26,7 +26,7 @@ programs. It can only read, and only what you share with it.
    download this file only once. Treat it like a password.
 4. In Google Drive, share the folder with the service account's email address
    (it ends in `.iam.gserviceaccount.com`) as **Viewer**.
-5. In Scanbutler, paste the whole content of the JSON file and the folder's
+5. In Documentbutler, paste the whole content of the JSON file and the folder's
    address from the browser (`https://drive.google.com/drive/folders/...`).
 
 If Google refuses to create the key, your organisation forbids it with the
@@ -42,19 +42,19 @@ A `/` in a folder's name is shown as `∕`.
 1. In Nextcloud, open Personal settings, Security, and create an **app
    password** in the list of devices. Your normal password doesn't work with
    two-factor login, and you can revoke an app password on its own.
-2. In Scanbutler, enter the server's address (`https://` only, with the path
+2. In Documentbutler, enter the server's address (`https://` only, with the path
    if Nextcloud runs below one, such as `https://example.com/nextcloud`), your
    user name and the app password.
 3. If the server's certificate comes from your own authority, paste that
    authority's certificate (PEM).
 
-Scanbutler doesn't follow redirects: enter the address the server ends up at.
+Documentbutler doesn't follow redirects: enter the address the server ends up at.
 End-to-end encrypted folders can't be read. After several failed logins
 Nextcloud slows down or blocks the address they came from for a while.
 
 ## Google Drive and Nextcloud
 
-- Without a picked folder, Scanbutler reads the PDFs directly in the Drive
+- Without a picked folder, Documentbutler reads the PDFs directly in the Drive
   folder or in your Nextcloud's top folder, not those in its subfolders. Pick
   subfolders one by one; the list goes five levels deep and stops at about 500
   folders.
@@ -69,18 +69,18 @@ Nextcloud slows down or blocks the address they came from for a while.
 
 Register an app as for
 [Outlook.com](mail-accounts.md#outlookcom-personal-account) and sign in the
-same way. Scanbutler asks for the permission to read your files
+same way. Documentbutler asks for the permission to read your files
 (`Files.Read`).
 
 - **Personal OneDrive:** supported account types **Personal accounts only**;
-  leave the tenant empty in Scanbutler.
+  leave the tenant empty in Documentbutler.
 - **Work or school:** register the app in your organisation with **Single
   tenant only** and enter the directory (tenant) ID. An organisation can block
   the sign-in with a code (Conditional Access; Microsoft offers a ready-made
   policy "Block device code flow"). An administrator then has to allow it for
   this app or account.
 
-Scanbutler fetches the PDF files that lie directly in the picked folders.
+Documentbutler fetches the PDF files that lie directly in the picked folders.
 Files in their subfolders aren't fetched, pick those folders too. With no
 folder picked, it is the files at the top of your OneDrive. The list shows
 folders down to three levels, 300 at most. Folders other people share with you

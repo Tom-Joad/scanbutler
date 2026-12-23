@@ -5,8 +5,8 @@ FROM ghcr.io/linuxserver/baseimage-alpine:3.25@sha256:75fb495be405060eed0ce21361
 
 # image.source is what makes a GHCR package inherit the repository's
 # visibility instead of staying private on its own.
-LABEL org.opencontainers.image.source="https://github.com/Tom-Joad/scanbutler" \
-      org.opencontainers.image.title="Scanbutler" \
+LABEL org.opencontainers.image.source="https://github.com/Tom-Joad/documentbutler" \
+      org.opencontainers.image.title="Documentbutler" \
       org.opencontainers.image.description="Turn scanned paper into named, searchable PDFs: split stacks by content, name scanner files, feed Paperless-ngx" \
       org.opencontainers.image.licenses="MIT"
 
@@ -61,12 +61,12 @@ RUN python3 -m venv /lsiopy \
  && /lsiopy/bin/pip uninstall --yes pip
 
 COPY scanbutler /app/scanbutler
-# s6 services (init-scanbutler-config, svc-scanbutler) and the wrappers.
+# s6 services (init-scanbutler-config, svc-scanbutler) and the commands.
 COPY root/ /
-RUN chmod +x /usr/local/bin/scanbutler \
+RUN chmod +x /usr/local/bin/documentbutler \
       /etc/s6-overlay/s6-rc.d/init-scanbutler-config/run \
       /etc/s6-overlay/s6-rc.d/svc-scanbutler/run /etc/s6-overlay/s6-rc.d/svc-scanbutler/finish \
- && printf 'Scanbutler version: %s\n' "$(python3 -c 'import scanbutler; print(scanbutler.__version__)')" > /build_version
+ && printf 'Documentbutler version: %s\n' "$(python3 -c 'import scanbutler; print(scanbutler.__version__)')" > /build_version
 
 # Plans, caches, the upload ledger and temporary page images; the input and
 # output folders (stacks/, scanner/, paperless/).

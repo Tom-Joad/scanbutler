@@ -422,7 +422,7 @@ def test_security_headers(client):
 def test_login_page_explains_the_first_user(web_settings):
     client, accounts = make_client(web_settings)
     page = client.get("/login")
-    assert page.status_code == 200 and "docker exec -it scanbutler scanbutler user add NAME" in page.text
+    assert page.status_code == 200 and "docker exec -it documentbutler documentbutler user add NAME" in page.text
     assert client.get("/api/login").json() == {"has_users": False, "passkey_origin": None}
     accounts.add_user("anna", PASSWORD)
     assert client.get("/api/login").json()["has_users"] is True

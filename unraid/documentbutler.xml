@@ -1,22 +1,22 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>scanbutler</Name>
-  <Repository>ghcr.io/tom-joad/scanbutler:latest</Repository>
+  <Name>documentbutler</Name>
+  <Repository>ghcr.io/tom-joad/documentbutler:latest</Repository>
   <Registry>https://ghcr.io</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/Tom-Joad/scanbutler</Support>
-  <Project>https://github.com/Tom-Joad/scanbutler</Project>
-  <Icon>https://raw.githubusercontent.com/Tom-Joad/unraid-templates/main/icons/scanbutler.png</Icon>
-  <TemplateURL>https://raw.githubusercontent.com/Tom-Joad/scanbutler/main/unraid/scanbutler.xml</TemplateURL>
+  <Support>https://github.com/Tom-Joad/documentbutler</Support>
+  <Project>https://github.com/Tom-Joad/documentbutler</Project>
+  <Icon>https://raw.githubusercontent.com/Tom-Joad/unraid-templates/main/icons/documentbutler.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/Tom-Joad/documentbutler/main/unraid/documentbutler.xml</TemplateURL>
   <Overview>
     Turns scanned paper into searchable PDFs, one per document, named by topic and date. The
     Stacks input splits large scans (hundreds of pages, no separator sheets) into documents by
     content. The Scanner input takes files from a document scanner, one document per file, and
     gives them the same OCR and naming. Uses Claude (Anthropic) for OCR (batch API) and naming, or Mistral, or OpenAI and compatible servers (Ollama, LM Studio, OpenRouter and others);
     the text layer comes from a fresh Tesseract pass. A web interface with a login (users are
-    made with docker exec -it scanbutler scanbutler user add NAME) shows the queue, pauses and failed
+    made with docker exec -it documentbutler documentbutler user add NAME) shows the queue, pauses and failed
     files and has a settings page (a field left empty here can be set there; a field with a value here wins); the container log has the details, and a review.md per stack in the Config folder lists
     uncertain splits. Documents can also be uploaded in the browser or fetched from mailboxes and
     cloud folders (set up on the web interface's Sources page). Optional extras: a third
@@ -74,10 +74,10 @@
   <Config Name="PAPERLESS_SHARE_CORRESPONDENTS" Target="PAPERLESS_SHARE_CORRESPONDENTS" Default="" Mode="" Description="true: remove the owner from every Paperless correspondent, so all users see them (also who writes to whom). Needs a superuser token. Empty: false" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="PAPERLESS_SHARE_DOCUMENT_TYPES" Target="PAPERLESS_SHARE_DOCUMENT_TYPES" Default="" Mode="" Description="true: remove the owner from every Paperless document type, so all users see them. Needs a superuser token. Empty: false" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="PAPERLESS_SHARE_TAGS_READONLY" Target="PAPERLESS_SHARE_TAGS_READONLY" Default="" Mode="" Description="Optional: comma-separated tag names that keep their owner and are only visible to other users, e.g. ai-processed" Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="API_ENABLED" Target="API_ENABLED" Default="" Mode="" Description="true: HTTP API on the API port; other programs send a file and get a searchable PDF (handwriting via Mistral OCR, Claude or OpenAI). Tokens: docker exec scanbutler scanbutler token add NAME. Empty: false" Type="Variable" Display="always" Required="false" Mask="false"/>
-  <Config Name="API port" Target="8080" Default="8484" Mode="tcp" Description="Port of the web interface (login; first user: docker exec -it scanbutler scanbutler user add NAME) and of the HTTP API with API_ENABLED=true" Type="Port" Display="always" Required="false" Mask="false">8484</Config>
+  <Config Name="API_ENABLED" Target="API_ENABLED" Default="" Mode="" Description="true: HTTP API on the API port; other programs send a file and get a searchable PDF (handwriting via Mistral OCR, Claude or OpenAI). Tokens: docker exec documentbutler documentbutler token add NAME. Empty: false" Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="API port" Target="8080" Default="8484" Mode="tcp" Description="Port of the web interface (login; first user: docker exec -it documentbutler documentbutler user add NAME) and of the HTTP API with API_ENABLED=true" Type="Port" Display="always" Required="false" Mask="false">8484</Config>
   <Config Name="WEB_UI_ENABLED" Target="WEB_UI_ENABLED" Default="true" Mode="" Description="false: no web interface; the port then serves only the HTTP API (with API_ENABLED=true)" Type="Variable" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="WEB_PUBLIC_URL" Target="WEB_PUBLIC_URL" Default="" Mode="" Description="Optional: the https address of the web interface behind a reverse proxy, e.g. https://scanbutler.example.com. Needed for passkeys; no IP address, no path" Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="WEB_PUBLIC_URL" Target="WEB_PUBLIC_URL" Default="" Mode="" Description="Optional: the https address of the web interface behind a reverse proxy, e.g. https://documentbutler.example.com. Needed for passkeys; no IP address, no path" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="WEB_SESSION_DAYS" Target="WEB_SESSION_DAYS" Default="90" Mode="" Description="Days a login lasts without being used; every visit extends it" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="WEB_TRUSTED_PROXIES" Target="WEB_TRUSTED_PROXIES" Default="*" Mode="" Description="Whose X-Forwarded-For/-Proto headers are believed. Set it to the reverse proxy's address if the port is reachable by others" Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="QUEUE_WEBHOOK_URL" Target="QUEUE_WEBHOOK_URL" Default="" Mode="" Description="Optional: POST queue counts here on every change and every 5 minutes, e.g. a Home Assistant webhook (http://HA:8123/api/webhook/ID). See the project README for the sensor config." Type="Variable" Display="always" Required="false" Mask="true"/>

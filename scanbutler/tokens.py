@@ -1,4 +1,4 @@
-"""API tokens: one per calling program, created with `scanbutler token add NAME`.
+"""API tokens: one per calling program, created with `documentbutler token add NAME`.
 
 A token is shown once; the file keeps only its SHA-256, so a copy of the
 work folder lets nobody call the API. The API rereads the file when it

@@ -20,7 +20,7 @@ set -euo pipefail
 
 IMAGE=${1:?usage: smoke.sh <image>}
 WORK=$(mktemp -d)
-NAME=scanbutler-smoke-$$
+NAME=documentbutler-smoke-$$
 SECRET=smoke-test-api-key-$$
 PL_SECRET=smoke-test-paperless-token-$$
 PL2_SECRET=smoke-test-paperless-2-token-$$
@@ -55,7 +55,7 @@ wait_stopped() {
 
 echo "== version"
 version=$(docker run --rm --entrypoint python3 "$IMAGE" -m scanbutler --version)
-[[ $version =~ ^scanbutler\ [0-9]+\.[0-9]+\.[0-9]+(-dev)?$ ]] || fail "unexpected version '$version'"
+[[ $version =~ ^documentbutler\ [0-9]+\.[0-9]+\.[0-9]+(-dev)?$ ]] || fail "unexpected version '$version'"
 
 echo "== OCR tools and language models"
 langs=$(docker run --rm --entrypoint tesseract "$IMAGE" --list-langs 2>&1)
@@ -205,9 +205,9 @@ echo "== the web interface: login page, public counts, a user made with docker e
 in_log '"event":"no_user_yet"' || fail "no warning about the missing user"
 in_log '"event":"web interface listening"' || fail "the web interface did not start"
 WEB_PASSWORD=smoke-test-web-password-$$
-printf '%s\n' "$WEB_PASSWORD" | docker exec -i "$NAME" scanbutler user add smoke --password-stdin 2>/dev/null \
+printf '%s\n' "$WEB_PASSWORD" | docker exec -i "$NAME" documentbutler user add smoke --password-stdin 2>/dev/null \
     || fail "user add failed"
-docker exec "$NAME" scanbutler user list | grep '^smoke' >/dev/null || fail "user list misses the user"
+docker exec "$NAME" documentbutler user list | grep '^smoke' >/dev/null || fail "user list misses the user"
 web=$(docker exec "$NAME" python3 -c "
 import sys, httpx
 base = 'http://127.0.0.1:8080'
@@ -248,7 +248,7 @@ docker logs "$NAME" 2>&1 | grep '"event":"starting"' | tail -1 | grep '"work_ret
 [[ $(docker inspect -f '{{.State.Running}}' "$NAME") == true ]] || fail "the container stopped after saving settings"
 [[ $(stat -c %u "$WORK/config/settings.json") == "$PUID" ]] || fail "settings.json not owned by PUID"
 [[ $(docker exec "$NAME" stat -c %a /config/settings.json) == 600 ]] || fail "settings.json readable by others"
-docker exec "$NAME" scanbutler check-config 2>&1 || fail "check-config refuses the saved settings"
+docker exec "$NAME" documentbutler check-config 2>&1 || fail "check-config refuses the saved settings"
 
 USERS=$(docker exec "$NAME" ps -eo user,args | awk '/python3 -m scanbutler run/ && !/awk/ {print $1}')
 [[ -n $USERS ]] || fail "watcher not running"
@@ -303,9 +303,10 @@ start_api() {
 }
 start_api
 in_log '"event":"api has no token yet' || fail "no warning about the missing token"
+# The command's name until 2.7.0 still works.
 token=$(docker exec "$NAME" scanbutler token add smoke) || fail "token add failed"
 [[ $token == sb_* ]] || fail "unexpected token: $token"
-docker exec "$NAME" scanbutler token list | grep '^smoke' >/dev/null || fail "token list misses the token"
+docker exec "$NAME" documentbutler token list | grep '^smoke' >/dev/null || fail "token list misses the token"
 for _ in $(seq 40); do docker exec "$NAME" test -f /tmp/scanbutler.heartbeat && break; sleep 1; done
 docker exec "$NAME" python3 -m scanbutler.health || fail "health check fails with the API on"
 text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" 2>&1) || fail "api round trip: $text"
@@ -313,7 +314,7 @@ grep -q "Zimtschnecken" <<<"$text" || fail "the result's text layer lacks Mistra
 
 echo "== a document sent through the API comes out of the scanner input, once its token has the target"
 text=$(docker exec "$NAME" python3 /tests/api_document.py "$token" 403 2>&1) || fail "a token without targets: $text"
-docker exec "$NAME" scanbutler token targets smoke scanner >/dev/null || fail "token targets failed"
+docker exec "$NAME" documentbutler token targets smoke scanner >/dev/null || fail "token targets failed"
 text=$(docker exec "$NAME" python3 /tests/api_document.py "$token" 202 2>&1) || fail "document through the API: $text"
 grep -q "Zimtschnecken" <<<"$text" || fail "the document has no text layer: $text"
 [[ $(docker exec "$NAME" stat -c %U /data/scanner/output/Letter.pdf) == abc ]] || fail "the document isn't owned by abc"
@@ -364,7 +365,7 @@ docker run -d --name "$NAME" -e PUID="$PUID" -e PGID="$PGID" -e API_ENABLED=true
 docker exec -d "$NAME" python3 /tests/fake_claude.py
 for _ in $(seq 60); do in_log '"event":"api listening"' && break; sleep 1; done
 in_log '"api":\{"text":"tesseract\+claude"\}' || fail "the starting line doesn't name Claude for the API"
-token=$(docker exec "$NAME" scanbutler token add smoke) || fail "token add failed"
+token=$(docker exec "$NAME" documentbutler token add smoke) || fail "token add failed"
 text=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" 2>&1) || fail "api round trip with Claude: $text"
 grep -q "Zimtschnecken" <<<"$text" || fail "the result's text layer lacks Claude's line: $text"
 if in_log "$CLAUDE_SECRET"; then fail "the Anthropic key is in the log"; fi

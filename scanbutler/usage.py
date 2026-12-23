@@ -123,7 +123,7 @@ def _empty() -> dict[str, Any]:
 
 def _valid(data: Any) -> bool:
     """True if every level of the file has the expected type; anything else is read as empty."""
-    # Another version (written by a newer Scanbutler) is kept aside too.
+    # Another version (written by a newer Documentbutler) is kept aside too.
     if not isinstance(data, dict) or data.get("version") != VERSION:
         return False
     # date -> provider -> model -> mode -> counter -> number

@@ -75,7 +75,7 @@ class _Rejected(Exception):
 def _get(client: ApiClient, path: str) -> httpx.Response:
     """One attempt, and one more after a connect or DNS error. A timeout is
     not repeated, so a dead network costs one timeout at start."""
-    get = lambda: client._http.get(path, timeout=TIMEOUT, headers={"User-Agent": f"Scanbutler/{__version__}"})  # noqa: E731
+    get = lambda: client._http.get(path, timeout=TIMEOUT, headers={"User-Agent": f"Documentbutler/{__version__}"})  # noqa: E731
     try:
         try:
             response = get()

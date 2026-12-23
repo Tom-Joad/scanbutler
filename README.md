@@ -1,15 +1,15 @@
-# Scanbutler
+# Documentbutler
 
-[![Build and push image](https://github.com/Tom-Joad/scanbutler/actions/workflows/build-and-push.yml/badge.svg)](https://github.com/Tom-Joad/scanbutler/actions/workflows/build-and-push.yml)
-[![Latest release](https://img.shields.io/github/v/release/Tom-Joad/scanbutler)](https://github.com/Tom-Joad/scanbutler/releases/latest)
+[![Build and push image](https://github.com/Tom-Joad/documentbutler/actions/workflows/build-and-push.yml/badge.svg)](https://github.com/Tom-Joad/documentbutler/actions/workflows/build-and-push.yml)
+[![Latest release](https://img.shields.io/github/v/release/Tom-Joad/documentbutler)](https://github.com/Tom-Joad/documentbutler/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Turn scanned paper into searchable PDFs, one per document, named after their
-content. It runs as a Docker container. Documents reach it through up to three
-watched folders, from [mailboxes and cloud
-folders](#mailboxes-and-cloud-folders),
-by upload in the browser or [from other programs](#handing-in-documents); see
-[Ways in](#ways-in).
+content. Documentbutler, called Scanbutler until version 2.7, runs as a Docker
+container. Documents reach it through up to three watched folders, from
+[mailboxes and cloud folders](#mailboxes-and-cloud-folders), by upload in the
+browser or [from other programs](#handing-in-documents); see [Ways
+in](#ways-in).
 
 **Stacks.** Drop a scan of a whole pile of paper, with hundreds of pages and
 no separator sheets. The container finds where each document begins from the
@@ -40,13 +40,13 @@ the OCR is done by the ScanSnap software on a computer. Point the scanner at
 this inbox, and the files come out searchable and named without any PC
 running.
 
-**Paperless** (optional). Files dropped here get the Tesseract text layer,
-lose their blank pages and are then uploaded to
-[Paperless-ngx](https://docs.paperless-ngx.com/).
-Paperless, or an AI tagger working with it such as
-[Zettelrobbe](https://github.com/admonstrator/zettelrobbe), takes care of
-the title, tags and correspondent, or the container
-[fills them in itself](#filling-in-title-date-tags-and-more):
+**Paperless** (optional). Files dropped here get the Tesseract text layer, lose
+their blank pages and are then uploaded to
+[Paperless-ngx](https://docs.paperless-ngx.com/). Paperless, or an AI tagger
+working with it such as
+[Zettelrobbe](https://github.com/admonstrator/zettelrobbe), takes care of the
+title, tags and correspondent, or the container [fills them in
+itself](#filling-in-title-date-tags-and-more):
 
 ```
 paperless/inbox/scan.pdf  →  text layer  →  Paperless-ngx document #1234
@@ -58,26 +58,30 @@ Titles are written in the language of each document unless you set
 A small [web interface](#web-interface) with a login shows the queue, a
 pause and the latest failed files, takes uploads, and changes most settings.
 
-Under the hood:
+How the work is done:
 
 - [ocrmypdf](https://ocrmypdf.readthedocs.io/) with Tesseract adds a fresh,
   invisible text layer, so every output PDF is searchable.
-- A cloud OCR model reads stacks through its provider's batch API, at half
-  the regular price: [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
-  by Anthropic, or [Mistral OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/)
-  (see [Mistral](#mistral-not-tested-by-the-maintainer)). Its structured
-  text makes splitting more reliable. OpenAI and servers compatible with it,
-  local ones included, read pages in direct requests instead (see
-  [OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer)).
-  Scanner files are read from the Tesseract layer instead, which
-  costs nothing and adds no waiting time.
+- A cloud OCR model reads stacks through its provider's batch API, at half the
+  regular price:
+  [Claude](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
+  by Anthropic, or [Mistral
+  OCR](https://docs.mistral.ai/capabilities/document_ai/basic_ocr/) (see
+  [Mistral](#mistral-not-tested-by-the-maintainer)). Its structured text makes
+  splitting more reliable. OpenAI and servers compatible with it, local ones
+  included, read pages in direct requests instead (see [OpenAI and compatible
+  servers](#openai-and-compatible-servers-not-tested-by-the-maintainer)).
+  Scanner files are read from the Tesseract layer instead, which costs nothing
+  and adds no waiting time.
 - A chat model of the same provider decides where documents begin and names
-  them. The provider follows the API key you set; see
-  [Choosing a provider](#choosing-a-provider).
+  them. The provider follows the API key you set; see [Choosing a
+  provider](#choosing-a-provider).
 
 ## Contents
 
-- [Upgrading from the previous major version](#upgrading-from-the-previous-major-version)
+- [Upgrading from Scanbutler](#upgrading-from-scanbutler)
+- [Upgrading from the previous major
+  version](#upgrading-from-the-previous-major-version)
 - [Supported architectures and tags](#supported-architectures-and-tags)
 - [System requirements](#system-requirements)
 - [Quick start](#quick-start)
@@ -103,14 +107,39 @@ Under the hood:
 - [Development](#development)
 - [Contributing](#contributing)
 
+## Upgrading from Scanbutler
+
+With version 2.8.0 Scanbutler became Documentbutler. Nothing has to be done at
+once: every release still appears as `ghcr.io/tom-joad/scanbutler` too, with the
+same content.
+
+To move to the new image, replace `ghcr.io/tom-joad/scanbutler` with
+`ghcr.io/tom-joad/documentbutler` in your compose file, `docker run` command or
+Unraid template (field *Repository*) and create the container again. Keep the
+folders as they are.
+
+- The `docker-compose.yml` in this repository now names its service and
+  container `documentbutler`. If you use it unchanged, run
+  `docker compose down` before you update the file. Otherwise the old container
+  keeps running and holds the port.
+- The examples here use `docker exec documentbutler documentbutler ...`. The
+  first word is your container's name, so an existing container called
+  `scanbutler` needs `docker exec scanbutler documentbutler ...`. Inside, the
+  command `scanbutler` still works.
+- Settings, folders, users, tokens and the Paperless tags
+  `scanbutler-unfilled` and `scanbutler-backfill` keep their names.
+- Images up to 2.7.0 are signed under the old repository name. To [verify
+  one](SECURITY.md#supply-chain), put `scanbutler` in place of
+  `documentbutler` in the certificate identity.
+
 ## Upgrading from the previous major version
 
 Version 2.0.0 makes Claude the documented default. An installation keeps the
 provider its key names; nothing switches on its own.
 
-- **Only `MISTRAL_API_KEY` set:** it keeps working as before; the
-  `providers` field of the `starting` line says `mistral`. To move to Claude, replace
-  the key with `ANTHROPIC_API_KEY`, and set any of `STACKS_TEXT_SOURCE`,
+- **Only `MISTRAL_API_KEY` set:** it keeps working as before; the `providers`
+  field of the `starting` line says `mistral`. To move to Claude, replace the
+  key with `ANTHROPIC_API_KEY`, and set any of `STACKS_TEXT_SOURCE`,
   `SCANNER_TEXT_SOURCE`, `PAPERLESS_TEXT_SOURCE`, `PAPERLESS_2_TEXT_SOURCE`,
   `LLM_PROVIDER` and `API_TEXT_SOURCE` that say `mistral` to `claude`, or
   remove them. On Unraid, a container made from an older template has
@@ -141,8 +170,9 @@ One image for both: Docker picks the right one.
 | `2.1.0`, `2.1` | A specific release / the latest patch of a minor version |
 | `sha-<commit>` | A specific build |
 
-Images are built by GitHub Actions for every version tag (and manual workflow runs), published to
-`ghcr.io/tom-joad/scanbutler` and signed keylessly with Sigstore.
+Images are built by GitHub Actions for every version tag (and manual workflow
+runs), published to `ghcr.io/tom-joad/documentbutler` and signed keylessly with
+Sigstore.
 
 ## System requirements
 
@@ -197,41 +227,42 @@ the container's own data, and set `PUID`/`PGID` to a user that may write
 there, as with any linuxserver.io container.
 
 **Local DNS names:** some DNS servers, a Cloudflare Gateway override with only
-an IPv4 address among them, answer with "name not found" (NXDOMAIN) when asked for the IPv6
-address of a name that only has an IPv4 one. The image's C library (musl)
-then treats the whole name as unknown. Scanbutler retries such a lookup for
-IPv4 and IPv6 alone, so `PAPERLESS_URL` and the webhooks work anyway. Other
-Alpine-based containers may still fail on the same names; a DNS server that
-answers "no IPv6 address" instead (NOERROR without data) fixes it for all of
-them.
+an IPv4 address among them, answer with "name not found" (NXDOMAIN) when asked
+for the IPv6 address of a name that only has an IPv4 one. The image's C library
+(musl) then treats the whole name as unknown. Documentbutler retries such a
+lookup for IPv4 and IPv6 alone, so `PAPERLESS_URL` and the webhooks work
+anyway. Other Alpine-based containers may still fail on the same names; a DNS
+server that answers "no IPv6 address" instead (NOERROR without data) fixes it
+for all of them.
 
 ## Quick start
 
 You need Docker and an API key from [Anthropic](https://platform.claude.com/)
 for Claude. A [Mistral](https://console.mistral.ai/) key works too, see
-[Mistral](#mistral-not-tested-by-the-maintainer), and so do OpenAI and servers compatible with it, see
-[OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
+[Mistral](#mistral-not-tested-by-the-maintainer), and so do OpenAI and servers
+compatible with it, see [OpenAI and compatible
+servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
 
 ```bash
-git clone https://github.com/Tom-Joad/scanbutler.git
-cd scanbutler
+git clone https://github.com/Tom-Joad/documentbutler.git
+cd documentbutler
 cp .env.example .env        # set ANTHROPIC_API_KEY, and DATA_PATH, PUID, PGID, TZ if needed
 docker compose up -d --build
 docker compose logs -f
 ```
 
-The prebuilt image `ghcr.io/tom-joad/scanbutler` can replace the
+The prebuilt image `ghcr.io/tom-joad/documentbutler` can replace the
 local build, see `docker-compose.yml`. Without Compose, the same container
 (replace the paths, the user and the key):
 
 ```bash
-docker run -d --name scanbutler \
+docker run -d --name documentbutler \
   -e ANTHROPIC_API_KEY=your-anthropic-api-key \
   -e PUID=1000 -e PGID=1000 -e TZ=Europe/Berlin \
   -p 8484:8080 \
-  -v /path/to/scanbutler/config:/config \
-  -v /path/to/scanbutler/data:/data \
-  ghcr.io/tom-joad/scanbutler:latest
+  -v /path/to/documentbutler/config:/config \
+  -v /path/to/documentbutler/data:/data \
+  ghcr.io/tom-joad/documentbutler:latest
 ```
 
 On first start, the container creates this layout under `DATA_PATH`:
@@ -257,7 +288,7 @@ scan over the network is safe.
 To process a single file once, outside the inboxes:
 
 ```bash
-docker compose exec scanbutler scanbutler process /data/some.pdf --profile stacks --folder "Household"
+docker compose exec documentbutler documentbutler process /data/some.pdf --profile stacks --folder "Household"
 ```
 
 Commands run with `docker exec` act as the `abc` user, so their files get
@@ -267,7 +298,7 @@ For the [web interface](#web-interface), create a user, then open
 `http://<server>:8484`:
 
 ```bash
-docker compose exec scanbutler scanbutler user add anna
+docker compose exec documentbutler documentbutler user add anna
 ```
 
 ## Ways in
@@ -288,33 +319,33 @@ that input would split the file. Everything that arrives lands in the input's
 ## How it works
 
 1. **OCR** (stacks by default). Pages go to Claude in chunks of 5 through
-   Anthropic's
-   [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing).
-   A job takes minutes instead of seconds and costs half as much. Job ids
-   and results are stored as soon as they exist, so an interrupted run never
-   pays for a page twice. A batch, with its results, is deleted at Anthropic
-   as soon as its results are fetched. A chunk that fails inside a batch, or
-   whose batch no longer exists, is sent again directly, at full price. A page Claude refuses or leaves out gets Tesseract's
-   text instead; the log shows `ocr pages unread, using the text layer` with
-   the page numbers. `OCR_MODE=direct` skips the batch API.
+   Anthropic's [Message Batches
+   API](https://platform.claude.com/docs/en/build-with-claude/batch-processing).
+   A job takes minutes instead of seconds and costs half as much. Job ids and
+   results are stored as soon as they exist, so an interrupted run never pays
+   for a page twice. A batch, with its results, is deleted at Anthropic as soon
+   as its results are fetched. A chunk that fails inside a batch, or whose
+   batch no longer exists, is sent again directly, at full price. A page Claude
+   refuses or leaves out gets Tesseract's text instead; the log shows
+   `ocr pages unread, using the text layer` with the page numbers.
+   `OCR_MODE=direct` skips the batch API.
 
-   With Mistral, pages go to Mistral OCR in chunks of 50
-   through its [batch API](https://docs.mistral.ai/capabilities/batch/), with
-   the same resume rules. Uploads and results are deleted from Mistral's file
-   storage afterwards; if the container dies in between, the next run of that
-   file deletes what was recorded. An upload whose answer was lost to a
-   timeout may remain in Mistral's file storage, because the request is not
-   repeated blindly: check the Files page of the Mistral console if that
-   matters to you.
+   With Mistral, pages go to Mistral OCR in chunks of 50 through its [batch
+   API](https://docs.mistral.ai/capabilities/batch/), with the same resume
+   rules. Uploads and results are deleted from Mistral's file storage
+   afterwards; if the container dies in between, the next run of that file
+   deletes what was recorded. An upload whose answer was lost to a timeout may
+   remain in Mistral's file storage, because the request is not repeated
+   blindly: check the Files page of the Mistral console if that matters to you.
 
    With OpenAI or a compatible server, each page goes as an image in its own
    direct request: there is no batch, whatever `OCR_MODE` says. The cache and
    the fallback to Tesseract's text work as with Claude.
 
-   Scanner files skip this step by default. Their text comes from the
-   Tesseract layer that step 5 adds anyway. Either input can be switched with
-   `STACKS_TEXT_SOURCE` / `SCANNER_TEXT_SOURCE`; see
-   [Choosing the text source](#choosing-the-text-source).
+   Scanner files skip this step by default. Their text comes from the Tesseract
+   layer that step 5 adds anyway. Either input can be switched with
+   `STACKS_TEXT_SOURCE` / `SCANNER_TEXT_SOURCE`; see [Choosing the text
+   source](#choosing-the-text-source).
 2. **Blank pages.** A page is dropped only when nothing speaks for content,
    typically the back of a duplex scan. Three things have to hold:
    - its image shows next to no ink, pale print included
@@ -339,8 +370,7 @@ that input would split the file. Everything that arrives lands in the input's
    type and the detail that sets it apart, plus the date it is about. For
    reports and lab results, that is the examination or sampling date. For
    letters, it is the issue date. An [e-invoice](#e-invoices-zugferd-factur-x)
-   in
-   the scanner input is named from its own data instead.
+   in the scanner input is named from its own data instead.
 5. **Text layer.** ocrmypdf adds Tesseract's text, choosing the mode per
    file:
    - **Pure scans** (no text at all): `--force-ocr`. Pages are deskewed, the
@@ -368,9 +398,9 @@ that input would split the file. Everything that arrives lands in the input's
    downsampled with Ghostscript. Text and vector graphics stay untouched.
    Without this, ocrmypdf would rasterize the whole page at the image's
    resolution. Every mode also runs within limits, so one odd page can't
-   exhaust the server.
-   Tesseract sees at most `OCRMYPDF_MAX_OCR_MPIXELS` per page, and each page
-   and each run has a time limit. The visible page is never downsampled.
+   exhaust the server. Tesseract sees at most `OCRMYPDF_MAX_OCR_MPIXELS` per
+   page, and each page and each run has a time limit. The visible page is never
+   downsampled.
 
    If a mode fails, a simpler one is tried before the file counts as failed.
    The last resort OCRs only pages without text and does no image processing.
@@ -415,10 +445,13 @@ To fix a split, edit `plan.json`: change `pages`, or merge and split entries.
 Set `title` to `""` to have the title and date generated again. Then run:
 
 ```bash
-docker compose exec scanbutler scanbutler rebuild "stacks/Household/stack-01-1a2b3c4d"
+docker compose exec documentbutler documentbutler rebuild "stacks/Household/stack-01-1a2b3c4d"
 ```
 
-The files listed in `written_files` are replaced, as long as they are still the files the plan wrote (`written_sha256`); a file that was changed or replaced in the meantime stays, and the new document gets a free name. Nothing is OCR'd again.
+The files listed in `written_files` are replaced, as long as they are still the
+files the plan wrote (`written_sha256`); a file that was changed or replaced in
+the meantime stays, and the new document gets a free name. Nothing is OCR'd
+again.
 
 ## Configuration
 
@@ -430,7 +463,7 @@ them with comments. Most of them can also be set on the web interface's
 
 The image is built on [linuxserver.io](https://www.linuxserver.io/)'s
 Alpine base and behaves like their containers: it starts as root, gives the
-`abc` user the IDs below and runs Scanbutler as `abc`.
+`abc` user the IDs below and runs Documentbutler as `abc`.
 
 | Parameter | Default | Purpose |
 |---|---|---|
@@ -481,7 +514,8 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | `MISTRAL_API_BASE` | `https://api.mistral.ai/v1` | API endpoint; see [Privacy](#privacy) for the EU endpoint |
 | `MISTRAL_TIMEOUT` | `300` | Seconds per request |
 
-**OpenAI and compatible servers** (see [OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer))
+**OpenAI and compatible servers** (see [OpenAI and compatible
+servers](#openai-and-compatible-servers-not-tested-by-the-maintainer))
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -575,7 +609,7 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 | Variable | Default | Purpose |
 |---|---|---|
 | `WEB_UI_ENABLED` | `true` | `false` turns the web interface off; the HTTP server then runs only for the API |
-| `WEB_PUBLIC_URL` | — | The address you open the web interface at, such as `https://scanbutler.example.com`: an `https://` host name (only `http://localhost` may use http), no IP address, no path. Passkeys need it |
+| `WEB_PUBLIC_URL` | — | The address you open the web interface at, such as `https://documentbutler.example.com`: an `https://` host name (only `http://localhost` may use http), no IP address, no path. Passkeys need it |
 | `WEB_SESSION_DAYS` | `90` | Days a login lasts without being used (1-3650); every visit extends it |
 | `WEB_TRUSTED_PROXIES` | `*` | Addresses whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are believed. Set it to your reverse proxy's address if the port is reachable by others |
 
@@ -605,9 +639,10 @@ system (s6-overlay) has to start as root and as process 1. Docker mods
 `deu`, `eng` and `osd` (page orientation) are built into the image. Any
 other language in `OCRMYPDF_LANGUAGES` is downloaded at startup, once:
 
-- Models come from [`tessdata_best`](https://github.com/tesseract-ocr/tessdata_best)
-  at the pinned tag `4.1.0`. Every download is checked against a SHA-256
-  list shipped in the image; a file that doesn't match is discarded.
+- Models come from
+  [`tessdata_best`](https://github.com/tesseract-ocr/tessdata_best) at the
+  pinned tag `4.1.0`. Every download is checked against a SHA-256 list shipped
+  in the image; a file that doesn't match is discarded.
 - They are kept in `/config/tessdata` and survive image updates. Delete a
   file there to download it again.
 - Codes are Tesseract's three-letter ones: `fra`, `ita`, `spa`, `pol`,
@@ -667,12 +702,12 @@ long random `webhook_id`, because anyone who knows it can post to it:
 template:
   - triggers:
       - trigger: webhook
-        webhook_id: scanbutler-queue-CHANGE-ME
+        webhook_id: documentbutler-queue-CHANGE-ME
         allowed_methods: [POST]
         local_only: true
     sensor:
-      - name: Scanbutler queue
-        unique_id: scanbutler_queue
+      - name: Documentbutler queue
+        unique_id: documentbutler_queue
         state: "{{ trigger.json.queued }}"
         unit_of_measurement: files
         attributes:
@@ -680,17 +715,17 @@ template:
           processing: "{{ trigger.json.processing }}"
           stacks_waiting: "{{ trigger.json.profiles.stacks.waiting | default(0) }}"
           scanner_waiting: "{{ trigger.json.profiles.scanner.waiting | default(0) }}"
-      - name: Scanbutler failed
-        unique_id: scanbutler_failed
+      - name: Documentbutler failed
+        unique_id: documentbutler_failed
         state: "{{ trigger.json.failed }}"
         unit_of_measurement: files
-      - name: Scanbutler duplicates
-        unique_id: scanbutler_duplicates
+      - name: Documentbutler duplicates
+        unique_id: documentbutler_duplicates
         state: "{{ trigger.json.duplicates | default(0) }}"
         unit_of_measurement: files
     binary_sensor:
-      - name: Scanbutler paused
-        unique_id: scanbutler_paused
+      - name: Documentbutler paused
+        unique_id: documentbutler_paused
         state: "{{ trigger.json.paused | default(false) }}"
         attributes:
           reason: "{{ trigger.json.pause_reason }}"
@@ -698,11 +733,11 @@ template:
 ```
 
 Then set
-`QUEUE_WEBHOOK_URL=http://<home-assistant>:8123/api/webhook/scanbutler-queue-CHANGE-ME`.
+`QUEUE_WEBHOOK_URL=http://<home-assistant>:8123/api/webhook/documentbutler-queue-CHANGE-ME`.
 
 ### Usage in tokens and pages
 
-The payload also carries `usage`: how much Scanbutler used each provider
+The payload also carries `usage`: how much Documentbutler used each provider
 today and this month, as the providers count it. It holds tokens and pages,
 not money, because prices differ by account and change. Multiply by your
 own prices, for example in Home Assistant (below).
@@ -726,10 +761,10 @@ own prices, for example in Home Assistant (below).
 }
 ```
 
-- `today` and `month` are grouped by provider (`claude`, `mistral`, `openai`), then
-  by model as set in the settings (`ANTHROPIC_OCR_MODEL`,
-  `MISTRAL_LLM_MODEL` and so on), then by `direct` or `batch`. Batch
-  requests usually cost half, so they are counted apart.
+- `today` and `month` are grouped by provider (`claude`, `mistral`, `openai`),
+  then by model as set in the settings (`ANTHROPIC_OCR_MODEL`,
+  `MISTRAL_LLM_MODEL` and so on), then by `direct` or `batch`. Batch requests
+  usually cost half, so they are counted apart.
 - Each of these has all five counters: `input` (prompt tokens at the full
   price, without cache reads and writes), `output` (answer tokens, thinking
   included), `cache_read`, `cache_write` and `pages`. Mistral OCR is billed
@@ -742,9 +777,9 @@ own prices, for example in Home Assistant (below).
   month `month` does too.
 - The counts are kept in `/config/usage.json`, so a restart keeps them. The
   file holds the days of this and the previous month and the months of the
-  last two years. Delete it to start from zero. A file Scanbutler can't
+  last two years. Delete it to start from zero. A file Documentbutler can't
   read is moved to `usage.json.bad`, and counting starts again.
-- Only Scanbutler's own requests are counted, from the HTTP API's too. The
+- Only Documentbutler's own requests are counted, from the HTTP API's too. The
   numbers are an approximation: a request that fails on the way, after the
   provider has already billed it, is missing, and a batch whose results
   were being saved when the container stopped is counted again when they
@@ -758,8 +793,8 @@ here are placeholders: put in what your provider charges you per million
 tokens, and per 1,000 pages for Mistral OCR.
 
 ```yaml
-      - name: Scanbutler cost this month
-        unique_id: scanbutler_cost_month
+      - name: Documentbutler cost this month
+        unique_id: documentbutler_cost_month
         unit_of_measurement: USD
         state: >
           {# YOUR prices, per million tokens; batch is taken as half price. #}
@@ -785,29 +820,28 @@ tokens, and per 1,000 pages for Mistral OCR.
 
 ## Choosing a provider
 
-Scanbutler reads pages and asks a chat model through one of three providers:
+Documentbutler reads pages and asks a chat model through one of three providers:
 Claude by Anthropic (`ANTHROPIC_API_KEY`), Mistral (`MISTRAL_API_KEY`), or
 OpenAI and servers compatible with it (`OPENAI_API_KEY`, or `OPENAI_API_BASE`
 for a server that needs no key). The provider follows the one you set up:
 
 - Only `ANTHROPIC_API_KEY`: Claude for everything.
 - Only `MISTRAL_API_KEY`: Mistral for everything, as in earlier versions.
-- Only `OPENAI_API_KEY` or `OPENAI_API_BASE`: OpenAI or the compatible
-  server for everything, see
-  [OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
-- None: Tesseract only, see
-  [OCR only, without an API key](#ocr-only-without-an-api-key). An input
-  that needs a provider asks for `ANTHROPIC_API_KEY`.
+- Only `OPENAI_API_KEY` or `OPENAI_API_BASE`: OpenAI or the compatible server
+  for everything, see [OpenAI and compatible
+  servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
+- None: Tesseract only, see [OCR only, without an API
+  key](#ocr-only-without-an-api-key). An input that needs a provider asks for
+  `ANTHROPIC_API_KEY`.
 - More than one: say which provider does what. `LLM_PROVIDER` picks the chat
-  model (`claude`, `mistral` or `openai`), `STACKS_TEXT_SOURCE` and `SCANNER_TEXT_SOURCE` (or
-  `PAPERLESS_TEXT_SOURCE`) the OCR of each input, and `API_TEXT_SOURCE` the
-  reader of the HTTP API. If one that matters for your enabled inputs is
-  left unset, nothing is processed: the container logs
-  `WARNING: provider not chosen, nothing is processed` and stops at start
-  with `ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set, …`,
-  naming the settings to set. With all of them set, the
-  providers can run side by side, for example Claude for stacks and Mistral
-  for the HTTP API.
+  model (`claude`, `mistral` or `openai`), `STACKS_TEXT_SOURCE` and
+  `SCANNER_TEXT_SOURCE` (or `PAPERLESS_TEXT_SOURCE`) the OCR of each input, and
+  `API_TEXT_SOURCE` the reader of the HTTP API. If one that matters for your
+  enabled inputs is left unset, nothing is processed: the container logs
+  `WARNING: provider not chosen, nothing is processed` and stops at start with
+  `ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set, …`, naming the
+  settings to set. With all of them set, the providers can run side by side,
+  for example Claude for stacks and Mistral for the HTTP API.
 
 The `starting` log line names the provider of each input, for example
 `"providers": {"stacks": {"text": "claude", "llm": "claude"}, "scanner":
@@ -815,15 +849,14 @@ The `starting` log line names the provider of each input, for example
 
 ### Mistral (not tested by the maintainer)
 
-Mistral is supported and gets
-fixes, but the maintainer doesn't use it and can't test it himself. This
-covers Mistral OCR for page text, Mistral's chat model for splitting and
-naming, and the HTTP API's line correction with Mistral
+Mistral is supported and gets fixes, but the maintainer doesn't use it and
+can't test it himself. This covers Mistral OCR for page text, Mistral's chat
+model for splitting and naming, and the HTTP API's line correction with Mistral
 (`API_TEXT_SOURCE=mistral`). Questions and bug reports are welcome: send the
 version, the `starting` line and the log lines around the problem, and the
-settings you use (without keys). Fixes are made from that information, and
-you check the release with the fix. Security and privacy problems are fixed
-as anywhere else (see [SECURITY.md](SECURITY.md)).
+settings you use (without keys). Fixes are made from that information, and you
+check the release with the fix. Security and privacy problems are fixed as
+anywhere else (see [SECURITY.md](SECURITY.md)).
 
 Each provider keeps its own request rate (`MISTRAL_MAX_RPS`,
 `ANTHROPIC_MAX_RPS`, `OPENAI_MAX_RPS`) and its own pause, see
@@ -849,18 +882,17 @@ through, but a flagged document is not a wrong split. Splitting and naming
 took about 13 minutes with Mistral Large 4 and between one and two minutes
 with Claude.
 
-Reading the pages, Claude Haiku 5.5 agreed with the majority of three
-readings on 99.8 % of numbers and words in a check of 24 pages. In an
-earlier comparison of 238 pages it was at least as accurate as Mistral OCR;
-unlike Mistral OCR, it also read the text of pages that are mostly a
-picture, such as copies, and it returned nothing for empty
-pages. Handwriting: see [HTTP API](#http-api). One household's documents,
-German only, little handwriting: treat these numbers only as a rough
-hint.
+Reading the pages, Claude Haiku 5.5 agreed with the majority of three readings
+on 99.8 % of numbers and words in a check of 24 pages. In an earlier comparison
+of 238 pages it was at least as accurate as Mistral OCR; unlike Mistral OCR, it
+also read the text of pages that are mostly a picture, such as copies, and it
+returned nothing for empty pages. Handwriting: see [HTTP API](#http-api). One
+household's documents, German only, little handwriting: treat these numbers
+only as a rough hint.
 
 ### OpenAI and compatible servers (not tested by the maintainer)
 
-Scanbutler speaks OpenAI's Chat Completions protocol
+Documentbutler speaks OpenAI's Chat Completions protocol
 (`POST <OPENAI_API_BASE>/chat/completions` with a Bearer key). That covers
 OpenAI itself and every server that uses the same protocol: OpenRouter,
 Gemini's OpenAI compatibility, IONOS, LM Studio, Ollama, vLLM, LiteLLM and
@@ -960,44 +992,42 @@ without a key if none is set. The result is one log line per model:
 | `WARNING model_deprecated` with `model` and `retires_at` | Claude still serves the model, but will retire it | starts |
 | `WARNING api_key_unchecked` with `provider`, `reason` | no answer to judge by: no network, a timeout, a busy service (`timeout`, `connect_error`, `http_503`, …) | starts |
 
-A wrong key or model stops the container instead of failing every file the
-same way; fix the setting and start it again. The settings page checks a key
-or model before saving it, but one can still be revoked or retired later. If
-every refused key or model was set on the
-[settings page](#settings-page) (not by a container variable) and the web
-interface is on, the container starts anyway, since the page is where it can
-be fixed: it holds that provider. Nothing is sent to it, the files of inputs
-that use it wait in their inboxes, API jobs for it fail at once, and the Fill
-page doesn't start. The status page shows it as paused with what to do, for
-example `claude: the API key was refused (HTTP 401) at start; set a new key
-under Settings`, and the log has `ERROR processing held` with the same
-`reason`. There is no probe; saving the settings restarts Scanbutler, which
-checks again. A key or model from a container variable, or any refusal with
-`WEB_UI_ENABLED=false`, stops the container as before. A network problem only warns:
-files wait as during any outage. A request gives up after 10 seconds
-without progress; only a failed connection (refused, or the name not
-found) is tried once more, after 2 seconds. After a timeout or a failed
-connection, a provider's other model isn't checked. The key and the
-provider's answer are never logged.
+A wrong key or model stops the container instead of failing every file the same
+way; fix the setting and start it again. The settings page checks a key or
+model before saving it, but one can still be revoked or retired later. If every
+refused key or model was set on the [settings page](#settings-page) (not by a
+container variable) and the web interface is on, the container starts anyway,
+since the page is where it can be fixed: it holds that provider. Nothing is
+sent to it, the files of inputs that use it wait in their inboxes, API jobs for
+it fail at once, and the Fill page doesn't start. The status page shows it as
+paused with what to do, for example
+`claude: the API key was refused (HTTP 401) at start; set a new key under Settings`,
+and the log has `ERROR processing held` with the same `reason`. There is no
+probe; saving the settings restarts Documentbutler, which checks again. A key
+or model from a container variable, or any refusal with `WEB_UI_ENABLED=false`,
+stops the container as before. A network problem only warns: files wait as
+during any outage. A request gives up after 10 seconds without progress; only a
+failed connection (refused, or the name not found) is tried once more, after 2
+seconds. After a timeout or a failed connection, a provider's other model isn't
+checked. The key and the provider's answer are never logged.
 
 The check can't tell whether credit is left: only a paid request shows
 that. An empty balance still shows up on the first file, as described next.
 
 ## Spending limit and paused processing
 
-Mistral, Anthropic, OpenAI or a compatible server can refuse an account, for example because its
-spending limit is reached, its credit is used up or its API key is
-rejected. In that case, processing pauses instead of moving file after file
-to `failed/`.
+Mistral, Anthropic, OpenAI or a compatible server can refuse an account, for
+example because its spending limit is reached, its credit is used up or its API
+key is rejected. In that case, processing pauses instead of moving file after
+file to `failed/`.
 
 A refusal is an HTTP 401, 402 or 403, or a 429 that is not the ordinary
-per-second rate limit. From Anthropic, a 400 or 429 that speaks of the
-credit balance, billing or a usage limit counts as well. From OpenAI or a
-compatible server, a 429 counts when it speaks of a quota, billing or
-credit (OpenAI's `insufficient_quota`), and a 400 that says the API key is
-not valid (Gemini). No provider
-documents every way a reached spending limit is answered, so this errs on
-the side of pausing.
+per-second rate limit. From Anthropic, a 400 or 429 that speaks of the credit
+balance, billing or a usage limit counts as well. From OpenAI or a compatible
+server, a 429 counts when it speaks of a quota, billing or credit (OpenAI's
+`insufficient_quota`), and a 400 that says the API key is not valid (Gemini).
+No provider documents every way a reached spending limit is answered, so this
+errs on the side of pausing.
 
 Each provider pauses on its own: only the inputs that use the refused
 provider wait, the others carry on. While paused:
@@ -1014,11 +1044,11 @@ provider wait, the others carry on. While paused:
 
 Splitting and naming read the text of each page. Per input, it can come from
 Mistral OCR (`mistral`), from Claude (`claude`), from OpenAI or a compatible
-server (`openai`) or from the Tesseract text layer (`tesseract`). The
-Tesseract layer is added to every output PDF either way. By default, stacks
-use the provider that is set up and scanner files use `tesseract`. For
-`openai`, cost and quality depend on the server and model; see
-[OpenAI and compatible servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
+server (`openai`) or from the Tesseract text layer (`tesseract`). The Tesseract
+layer is added to every output PDF either way. By default, stacks use the
+provider that is set up and scanner files use `tesseract`. For `openai`, cost
+and quality depend on the server and model; see [OpenAI and compatible
+servers](#openai-and-compatible-servers-not-tested-by-the-maintainer).
 
 | | `mistral` | `claude` | `tesseract` |
 |---|---|---|---|
@@ -1028,9 +1058,9 @@ use the provider that is set up and scanner files use `tesseract`. For
 | Poor scans, handwriting | better than Tesseract | better than Tesseract; better than Mistral on handwriting in one test | weaker |
 
 A comparison of Mistral OCR with Tesseract (measured with version 0.6.0 on
-2026-10-02, not repeated since) on one test stack used the same
-text layer for both sources. The stack held 80 real documents (156 pages of mostly clean office and
-medical scans):
+2026-10-02, not repeated since) on one test stack used the same text layer for
+both sources. The stack held 80 real documents (156 pages of mostly clean
+office and medical scans):
 
 | | `mistral` | `tesseract` |
 |---|---|---|
@@ -1042,12 +1072,12 @@ medical scans):
 The remaining misses of both runs were debatable cases. One example is two
 X-ray views of the same examination that had been filed as two documents.
 
-Mistral OCR splits somewhat better. For naming alone, as with scanner
-files, the difference was not measurable, which is why stacks default to
-the provider and scanner files to `tesseract`. If your scanner files are
-handwritten or of poor quality,
-`SCANNER_TEXT_SOURCE=mistral` (or `claude`) may be worth the cost. For
-Claude, see the comparison under [Choosing a provider](#choosing-a-provider).
+Mistral OCR splits somewhat better. For naming alone, as with scanner files,
+the difference was not measurable, which is why stacks default to the provider
+and scanner files to `tesseract`. If your scanner files are handwritten or of
+poor quality, `SCANNER_TEXT_SOURCE=mistral` (or `claude`) may be worth the
+cost. For Claude, see the comparison under [Choosing a
+provider](#choosing-a-provider).
 
 ## OCR only, without an API key
 
@@ -1076,10 +1106,11 @@ STACKS_ENABLED=false
 SCANNER_NAMING=off
 ```
 
-A Paperless input with the default `PAPERLESS_TEXT_SOURCE=tesseract` needs
-no key either, as long as `PAPERLESS_FILL` is empty. Splitting stacks always
-needs a provider: finding where one document ends and the next begins takes the chat model. Without a key,
-nothing pauses for a spending limit, since nothing calls a provider.
+A Paperless input with the default `PAPERLESS_TEXT_SOURCE=tesseract` needs no
+key either, as long as `PAPERLESS_FILL` is empty. Splitting stacks always needs
+a provider: finding where one document ends and the next begins takes the chat
+model. Without a key, nothing pauses for a spending limit, since nothing calls
+a provider.
 
 ## Paperless-ngx input
 
@@ -1087,22 +1118,20 @@ Set `PAPERLESS_URL` and `PAPERLESS_TOKEN` to enable a third inbox,
 `paperless/inbox/`. It is meant for documents that Paperless-ngx should name
 and tag itself, for example with an AI tagger such as
 [Zettelrobbe](https://github.com/admonstrator/zettelrobbe), or that the
-container fills in itself, see
-[Filling in title, date, tags and more](#filling-in-title-date-tags-and-more).
-For each file:
+container fills in itself, see [Filling in title, date, tags and
+more](#filling-in-title-date-tags-and-more). For each file:
 
 1. ocrmypdf adds the Tesseract text layer, with the same settings as for the
    other inputs. By default, no paid service is involved; see
    [Content from cloud OCR](#content-from-cloud-ocr) for the option.
-2. Blank pages are left out of the upload (`DROP_BLANK_PAGES`), recognised
-   by the ink on the page, as for the other inputs. The original in
-   `archive/` keeps every page. A file with nothing but blank pages is not
-   uploaded; it moves to `failed/`.
-   A digitally signed PDF is uploaded byte for byte, without a text layer
-   and with every page, so its signature stays valid. Paperless keeps such a
-   file as it is and uses its own text. With `PAPERLESS_TEXT_SOURCE=mistral`,
-   `claude` or `openai`, the provider reads a copy of its pages, and the file itself
-   is not changed.
+2. Blank pages are left out of the upload (`DROP_BLANK_PAGES`), recognised by
+   the ink on the page, as for the other inputs. The original in `archive/`
+   keeps every page. A file with nothing but blank pages is not uploaded; it
+   moves to `failed/`. A digitally signed PDF is uploaded byte for byte,
+   without a text layer and with every page, so its signature stays valid.
+   Paperless keeps such a file as it is and uses its own text. With
+   `PAPERLESS_TEXT_SOURCE=mistral`, `claude` or `openai`, the provider reads a
+   copy of its pages, and the file itself is not changed.
 3. The PDF is uploaded through `POST /api/documents/post_document/`, keeping
    its file name and adding `PAPERLESS_TAGS`, if set.
 4. The container follows Paperless's consumption task until a document has
@@ -1115,10 +1144,10 @@ For each file:
 By default, the content field Paperless shows and searches comes from the
 Tesseract text layer. In that text, tables lose their structure. Set
 `PAPERLESS_TEXT_SOURCE=mistral`, `claude` or `openai`, and that provider reads
-each file before the upload, through its batch API (`OCR_MODE=direct` skips
-it; `openai` always reads directly).
-Right after Paperless confirms the new document, its content is replaced
-with the provider's Markdown text. A lab report then reads:
+each file before the upload, through its batch API (`OCR_MODE=direct` skips it;
+`openai` always reads directly). Right after Paperless confirms the new
+document, its content is replaced with the provider's Markdown text. A lab
+report then reads:
 
 ```
 Laborbefund vom 30.09.2026
@@ -1147,9 +1176,10 @@ line per row, with no columns.
   less often. If yours reacts instantly, it may read Tesseract's text first.
 - If replacing the content fails, the document stays in Paperless with
   Tesseract's text. A warning is logged, and the file is not uploaded again.
-- A pause of the provider (see [Spending limit](#spending-limit-and-paused-processing))
-  holds this input too, because it uses that provider. With the default
-  `tesseract`, the input keeps uploading during a pause.
+- A pause of the provider (see [Spending
+  limit](#spending-limit-and-paused-processing)) holds this input too, because
+  it uses that provider. With the default `tesseract`, the input keeps
+  uploading during a pause.
 
 Failure handling:
 
@@ -1238,9 +1268,9 @@ the provider's Markdown with `PAPERLESS_TEXT_SOURCE=mistral`, `claude` or
 `openai`, otherwise the Tesseract text layer. A long document is cut to
 `METADATA_MAX_CHARS`, keeping its start and end.
 
-**The prompt.** Write your instructions into `/config/paperless-fill-prompt.txt`,
-or on the [settings page](#settings-page), in plain words. The container adds
-the rest around them: the lists of your
+**The prompt.** Write your instructions into
+`/config/paperless-fill-prompt.txt`, or on the [settings page](#settings-page),
+in plain words. The container adds the rest around them: the lists of your
 tags, correspondents and document types (only those it fills), which of them
 must come from the list, and the exact form of the answer. Without the file,
 built-in English instructions are used: a short title in the document's
@@ -1290,14 +1320,14 @@ don't turn into new entries:
   `Exampelton` is `Exampleton`. Shorter words stay apart, so `Möller` is not
   `Müller`.
 
-A name that fits two correspondents this loosely, such as `Stadtwerke` next
-to `Stadtwerke Nord` and `Stadtwerke Süd`, is left out.
-A name that matches nothing is left out for the kinds in
-`PAPERLESS_FILL_EXISTING_ONLY`, and created for the others, after the upload,
-with Paperless's automatic matching off. With
-`PAPERLESS_SHARE_CORRESPONDENTS=true` a new correspondent is then shared like
-any other ([Shared tags, correspondents and document types](#shared-tags-correspondents-and-document-types)).
-The lists are read from Paperless at most every 2 minutes.
+A name that fits two correspondents this loosely, such as `Stadtwerke` next to
+`Stadtwerke Nord` and `Stadtwerke Süd`, is left out. A name that matches
+nothing is left out for the kinds in `PAPERLESS_FILL_EXISTING_ONLY`, and
+created for the others, after the upload, with Paperless's automatic matching
+off. With `PAPERLESS_SHARE_CORRESPONDENTS=true` a new correspondent is then
+shared like any other ([Shared tags, correspondents and document
+types](#shared-tags-correspondents-and-document-types)). The lists are read
+from Paperless at most every 2 minutes.
 
 **What is written.** One `PATCH` per document sets the title, the date
 (checked to be a real date, not in the future), the correspondent, the
@@ -1338,10 +1368,10 @@ read-only for everybody else (`PAPERLESS_SHARE_TAGS_READONLY`).
 
 **When it fails:**
 
-- **Provider paused or unreachable** (see [Spending limit](#spending-limit-and-paused-processing)):
-  the file stays in the inbox and nothing is uploaded, as with a cloud text
-  source. With `PAPERLESS_FILL` set, the Paperless inputs always follow the
-  chat provider's pause.
+- **Provider paused or unreachable** (see [Spending
+  limit](#spending-limit-and-paused-processing)): the file stays in the inbox
+  and nothing is uploaded, as with a cloud text source. With `PAPERLESS_FILL`
+  set, the Paperless inputs always follow the chat provider's pause.
 - **Less than 10 characters of text, no usable answer** (a refusal, a
   malformed or empty answer), **or lists the token may not read** (HTTP
   403): the document is uploaded without the fields and gets
@@ -1368,21 +1398,20 @@ appear in it.
 compare its work with the container's proposals:
 
 ```
-docker exec scanbutler scanbutler fill --dry-run 1201 1202 1203
+docker exec documentbutler documentbutler fill --dry-run 1201 1202 1203
 ```
 
 For each document id, one JSON line on the terminal holds the current values
-(`current`) and the proposal (`proposed`); a name that would be created ends
-in `(new)`, names that would be left out are under `left_out`. `result`
-shows the document as it would be afterwards: the proposal over the current
-values, and the tags it has plus the proposed ones and the marker tag (tags
-are only ever added). A document without a proposal shows what it would get
-then: the marker and the unfilled tag. Nothing is written to Paperless. The
-dry run reads with `PAPERLESS_FILL_TOKEN`, or with `PAPERLESS_TOKEN`
-(`--profile paperless-2`: `PAPERLESS_2_TOKEN`), and uses the document's
-content in Paperless as the text. Its chat requests cost the
-same as for a new document and are counted in the usage figures; the log
-gets only the number of documents.
+(`current`) and the proposal (`proposed`); a name that would be created ends in
+`(new)`, names that would be left out are under `left_out`. `result` shows the
+document as it would be afterwards: the proposal over the current values, and
+the tags it has plus the proposed ones and the marker tag (tags are only ever
+added). A document without a proposal shows what it would get then: the marker
+and the unfilled tag. Nothing is written to Paperless. The dry run reads with
+`PAPERLESS_FILL_TOKEN`, or with `PAPERLESS_TOKEN` (`--profile paperless-2`:
+`PAPERLESS_2_TOKEN`), and uses the document's content in Paperless as the text.
+Its chat requests cost the same as for a new document and are counted in the
+usage figures; the log gets only the number of documents.
 
 **Cost and privacy.** One chat request per document; with Claude Haiku 5.5
 well under a cent, a little more the longer your lists of tags and
@@ -1400,7 +1429,7 @@ answers within minutes to hours. This needs Claude as the chat provider of
 the input (`--profile`, default `paperless`) and runs in the container:
 
 ```
-docker exec scanbutler scanbutler fill --apply --only-empty --all
+docker exec documentbutler documentbutler fill --apply --only-empty --all
 ```
 
 Without `--yes` that only prints an estimate as one JSON line: the number of
@@ -1429,16 +1458,16 @@ What may change, chosen for each run:
 - Tags are only ever added, never removed.
 
 A document done gets the progress tag (`--progress-tag`, default
-`scanbutler-backfill`) instead of the marker tag; one Claude can't fill
-(too little text, no usable answer) gets the unfilled tag. Both are left out
-by the next run, so stopping and starting again costs nothing twice; a run
-picks up its stopped batch first, with the choices it was started with. If
-Paperless goes away while the answers are written, the run ends and keeps the
-batch: the next one writes the rest without asking Claude again. The tags are
-used by their exact name (upper and lower case aside). To
-retry the unfilled ones, select them with `--tag scanbutler-unfilled`.
-`fill --abandon` cancels a stopped run's batch instead. The admin can do
-all of this on the web interface's [Fill page](#web-interface) too.
+`scanbutler-backfill`) instead of the marker tag; one Claude can't fill (too
+little text, no usable answer) gets the unfilled tag. Both are left out by the
+next run, so stopping and starting again costs nothing twice; a run picks up
+its stopped batch first, with the choices it was started with. If Paperless
+goes away while the answers are written, the run ends and keeps the batch: the
+next one writes the rest without asking Claude again. The tags are used by
+their exact name (upper and lower case aside). To retry the unfilled ones,
+select them with `--tag scanbutler-unfilled`. `fill --abandon` cancels a
+stopped run's batch instead. The admin can do all of this on the web
+interface's [Fill page](#web-interface) too.
 
 Try a run first: `--dry-run` with the same options shows the first 10
 documents of the selection (or `--limit`) as described above, with `result`
@@ -1446,7 +1475,7 @@ showing the progress tag. After the run, swap the progress tag for your
 marker on every document in one go:
 
 ```
-docker exec scanbutler scanbutler fill --retag scanbutler-backfill ai-processed
+docker exec documentbutler documentbutler fill --retag scanbutler-backfill ai-processed
 ```
 
 Documents go 500 to a batch. The log gets ids and counts, the terminal the
@@ -1469,9 +1498,9 @@ kinds that has an owner. Every user with the global permissions for that
 kind may then see and change it.
 
 - The token needs permission to change other users' objects, in practice a
-  superuser's. With a weaker one, `objects could not be shared` (with `kind`: `tags`,
-  `correspondents` or `document_types`) is logged once with HTTP 403, and
-  the other kinds and the uploads carry on. The same happens while
+  superuser's. With a weaker one, `objects could not be shared` (with `kind`:
+  `tags`, `correspondents` or `document_types`) is logged once with HTTP 403,
+  and the other kinds and the uploads carry on. The same happens while
   Paperless is unreachable.
 - Shared correspondents show every user who writes to whom: a bank, an
   employer, a doctor. Switch them on only where all users may see that.
@@ -1493,7 +1522,7 @@ kind may then see and change it.
 
 ## Mailboxes and cloud folders
 
-Scanbutler can fetch PDFs from mail accounts and cloud folders and put them
+Documentbutler can fetch PDFs from mail accounts and cloud folders and put them
 into the inbox of the Scanner input or a Paperless input. It only reads:
 nothing at the source is moved, deleted or marked as read. The admin (the
 first user) sets the accounts up on the **Sources** page of the [web
@@ -1518,8 +1547,8 @@ simulated servers so far.
   that arrived after the start date. The start date is the moment the account
   was set up unless you choose an earlier one. Mails you move into a picked
   folder later count too, however old they are, as long as they arrived after
-  the start date. For mail accounts the text of
-  the mail can be saved as a PDF too.
+  the start date. For mail accounts the text of the mail can be saved as a PDF
+  too.
 - **Where it goes**: the list of excluded file names is checked first, then
   your rules from top to bottom; the first rule whose conditions all match
   decides. Everything else goes to the default target, which can be "skip". A
@@ -1530,7 +1559,7 @@ simulated servers so far.
 - **Once only**: every mail and file is fetched once, also after a restart.
   The same PDF goes to the same input only once, even when several accounts
   receive it. Moving the start date back looks at older mails again but
-  doesn't repeat what was delivered. Scanbutler doesn't know what reached
+  doesn't repeat what was delivered. Documentbutler doesn't know what reached
   Paperless some other way, though: with an early start date, invoices you
   imported before can end up there twice, because the added text layer makes
   the file a different one.
@@ -1549,12 +1578,12 @@ simulated servers so far.
 Where the passwords are kept is under [Privacy](#privacy). What was fetched is
 recorded in `WORK_DIR/ingress/state.sqlite3`. If you delete that file,
 everything since each account's start date is fetched again. If it is damaged,
-Scanbutler sets it aside and goes on with what arrives from then on.
+Documentbutler sets it aside and goes on with what arrives from then on.
 
 ### Setting up mail accounts and cloud folders
 
 The page **Sources** of the web interface lists the mail accounts and cloud
-folders Scanbutler fetches from. Only the admin, the first user, sees it.
+folders Documentbutler fetches from. Only the admin, the first user, sees it.
 
 To add an account:
 
@@ -1587,7 +1616,7 @@ shown again. If you change the server, the user name or anything else that
 decides where a stored password would be sent, you have to enter that password
 again.
 
-Deleting an account leaves the fetched documents where they are. Scanbutler
+Deleting an account leaves the fetched documents where they are. Documentbutler
 forgets which mails and files it fetched, so the same account set up again
 starts over.
 
@@ -1603,15 +1632,15 @@ on a wide screen. Mails wider than the page are scaled down to A4.
   they have one. SVG pictures are left out.
 - Scripts and form fields are removed. Links to web pages, mail addresses and
   phone numbers still work.
-- A mail that can't be drawn within 60 seconds is written as
-  plain text instead. Plain text is cut after 500,000 characters, with a note.
+- A mail that can't be drawn within 60 seconds is written as plain text
+  instead. Plain text is cut after 500,000 characters, with a note.
 - Latin, Greek and Cyrillic text and emoji are shown. The image has no fonts
   for Chinese, Japanese and Korean.
 
 ## E-invoices (ZUGFeRD, Factur-X)
 
 A ZUGFeRD or Factur-X invoice is a PDF with the same invoice as XML inside.
-Scanbutler keeps that XML, and every other file inside the PDF, when it adds
+Documentbutler keeps that XML, and every other file inside the PDF, when it adds
 the text layer, leaves out blank pages or uploads to Paperless-ngx:
 
 - **Scanner and Paperless inputs:** always. The XML stays an associated file
@@ -1620,34 +1649,31 @@ the text layer, leaves out blank pages or uploads to Paperless-ngx:
   split, the files are left out, because nothing says which document they
   belong to; the log says so.
 
-The result no longer claims to be PDF/A: the text layer changes the file.
-If you need PDF/A-3 in Paperless, set `OCRMYPDF_EXTRA_ARGS=--output-type
-pdfa-3`;
+The result no longer claims to be PDF/A: the text layer changes the file. If
+you need PDF/A-3 in Paperless, set `OCRMYPDF_EXTRA_ARGS=--output-type pdfa-3`;
 the files of the scanner input are put together anew and never claim it.
 
-The scanner input also names an e-invoice from its XML, without asking a
-model: `Rechnung Muster GmbH 4711 2026-10-01.pdf`, with
-`Gutschrift` for a credit note. A long company name is cut after a word, at
-40 characters at most.
-The word follows `TITLE_LANGUAGE` (English, German, French, Italian, Spanish,
+The scanner input also names an e-invoice from its XML, without asking a model:
+`Rechnung Muster GmbH 4711 2026-10-01.pdf`, with `Gutschrift` for a credit
+note. A long company name is cut after a word, at 40 characters at most. The
+word follows `TITLE_LANGUAGE` (English, German, French, Italian, Spanish,
 Dutch; English for any other). By default it follows the language of the page.
 Reading the page may still use your provider, see `SCANNER_TEXT_SOURCE`. With
 `SCANNER_NAMING=off` the file keeps its name.
 
-Scanbutler reads the seller, number, date and type of the invoice (UN/CEFACT
+Documentbutler reads the seller, number, date and type of the invoice (UN/CEFACT
 CII, ZUGFeRD 1.0 to 2.x). It does not check whether the invoice is valid or
 whether the XML and the page agree. If the XML can't be read, the file is
 processed like any other.
 
 ## Web interface
 
-The container serves a web interface on the same port as the HTTP API
-(8080 in the container; `docker-compose.yml` and the Unraid template publish
-it as 8484). It shows the
-queue of every input, whether processing is paused and why, and the latest
-failed files with the start of their error note. The page updates itself
-every 10 seconds. A [settings page](#settings-page) changes most settings.
-Every page needs a login. `WEB_UI_ENABLED=false` turns it off.
+The container serves a web interface on the same port as the HTTP API (8080 in
+the container; `docker-compose.yml` and the Unraid template publish it as
+8484). It shows the queue of every input, whether processing is paused and why,
+and the latest failed files with the start of their error note. The page
+updates itself every 10 seconds. A [settings page](#settings-page) changes most
+settings. Every page needs a login. `WEB_UI_ENABLED=false` turns it off.
 
 **Log.** The admin (the first user) also gets a log page: the last 2,000
 lines since the container started, newest at the bottom, every 2 seconds.
@@ -1658,7 +1684,7 @@ don't see it: the log names files and documents.
 
 **Fill.** The admin also gets a page for [filling in existing
 documents](#filling-in-existing-documents), with the choices of
-`scanbutler fill`: which documents (ids, a tag, date ranges, all, at most
+`documentbutler fill`: which documents (ids, a tag, date ranges, all, at most
 how many), which fields, only empty fields or overwrite, and the progress
 tag.
 
@@ -1693,28 +1719,29 @@ in the container; the password is asked twice and needs at least 10
 characters:
 
 ```bash
-docker exec -it scanbutler scanbutler user add anna
-docker exec scanbutler scanbutler user list
-docker exec scanbutler scanbutler user remove anna
+docker exec -it documentbutler documentbutler user add anna
+docker exec documentbutler documentbutler user list
+docker exec documentbutler documentbutler user remove anna
 ```
 
-`--password-stdin` reads the password from the first line of stdin instead,
-for scripts: `echo "$PASSWORD" | docker exec -i scanbutler scanbutler user add anna --password-stdin`.
-Until the first user exists, the log warns `no_user_yet` at every start and
-the login page shows the command.
+`--password-stdin` reads the password from the first line of stdin instead, for
+scripts:
+`echo "$PASSWORD" | docker exec -i documentbutler documentbutler user add anna --password-stdin`.
+Until the first user exists, the log warns `no_user_yet` at every start and the
+login page shows the command.
 
 **Passwords over plain http.** The password login works without a reverse
 proxy, at `http://<server>:8484`. Over plain http the password and the
 login cookie cross the network unencrypted: anyone who can read the traffic
 on the way can log in as you. Use it like that only on a network you trust,
-and put an HTTPS reverse proxy in front of Scanbutler for anything else. The
+and put an HTTPS reverse proxy in front of Documentbutler for anything else. The
 login cookie is marked `Secure` whenever the request came over HTTPS.
 
 **Passkeys.** A passkey logs in with the fingerprint, face or PIN of a phone
 or computer instead of the password. Browsers allow passkeys only on a
 secure address with a host name, so they need an HTTPS reverse proxy and
 `WEB_PUBLIC_URL` set to its address (for example
-`https://scanbutler.example.com`). Open the interface at exactly that
+`https://documentbutler.example.com`). Open the interface at exactly that
 address, then add a passkey under **Account**. Without `WEB_PUBLIC_URL`, or
 at another address, the account page says why passkeys aren't available.
 Adding a passkey logs out every other browser of that user.
@@ -1730,7 +1757,7 @@ container. This also switches the password login on again and ends every
 session of the user:
 
 ```bash
-docker exec -it scanbutler scanbutler user reset anna
+docker exec -it documentbutler documentbutler user reset anna
 ```
 
 **Lockout.** After 5 wrong passwords for one user within 15 minutes, that
@@ -1742,7 +1769,7 @@ every other browser.
 
 **Behind a reverse proxy.** Pass the original scheme and client address
 (`X-Forwarded-Proto`, `X-Forwarded-For`), as most proxies do by default.
-Scanbutler believes these headers from every address unless
+Documentbutler believes these headers from every address unless
 `WEB_TRUSTED_PROXIES` names the proxy; set it when the port is also
 reachable directly, or a client could pretend to come from another address
 and dodge the lockout per address. While it is `*`, the first request with an
@@ -1773,7 +1800,7 @@ The user files live in `/config/web/` (`users.json`, `sessions.json`, mode
 ### Upload page
 
 The page **Upload** of the web interface puts files into an input's inbox,
-where Scanbutler handles them like a scan. Every user of the web interface can
+where Documentbutler handles them like a scan. Every user of the web interface can
 use it.
 
 - **Send to** lists the inputs that are switched on: Paperless, Paperless 2
@@ -1799,23 +1826,22 @@ smaller limit, such as `client_max_body_size` in nginx.
 
 **Settings** changes most of what the tables under
 [Configuration](#configuration) list in the browser, without container
-variables. It has one card per section (providers, inputs, naming,
-Paperless, blank pages, OCR, notifications, HTTP API, maintenance), each
-with a line on what it does now. The card "What the AI fills in" holds a
-switch per field for
+variables. It has one card per section (providers, inputs, naming, Paperless,
+blank pages, OCR, notifications, HTTP API, maintenance), each with a line on
+what it does now. The card "What the AI fills in" holds a switch per field for
 [filling in Paperless fields](#filling-in-title-date-tags-and-more) and the
-prompt. **Edit** opens a card's fields, **Review
-changes** lists what will change, and the current password saves it.
-Changes in several open sections are saved together: an address and its
-key, or a second provider and the settings that pick one.
+prompt. **Edit** opens a card's fields, **Review changes** lists what will
+change, and the current password saves it. Changes in several open sections are
+saved together: an address and its key, or a second provider and the settings
+that pick one.
 
 - **A container variable wins.** A variable that is set and not empty in
   the container decides its setting; its field is locked and says so. Only
   settings the container leaves unset or empty can be changed on the page.
   Clear a variable (or remove it) to manage that setting on the page.
 - **Only the admin** (the first user; after `user remove` of the admin, the
-  oldest remaining user) changes settings; other users see
-  them. Saving needs the current password.
+  oldest remaining user) changes settings; other users see them. Saving needs
+  the current password.
 - **Keys and tokens are write-only.** API keys, Paperless tokens and the
   queue webhook address (its id works like a password) show only as set or
   not set. A new value replaces the old one; **Remove** deletes it. Changing
@@ -1828,7 +1854,7 @@ key, or a second provider and the settings that pick one.
   model saved here that the provider refuses later (revoked, retired) doesn't
   stop the container: that provider is held until a new value is saved, see
   [API key check at start](#api-key-check-at-start).
-- **Saving restarts Scanbutler** inside the container, and the page reloads
+- **Saving restarts Documentbutler** inside the container, and the page reloads
   when it answers again. A stack in the middle of its run goes on where it
   stopped, as after `docker restart`: plans and OCR results are kept.
   The prompt is the exception: it is read for every document, so a change
@@ -1836,9 +1862,9 @@ key, or a second provider and the settings that pick one.
   back to the built-in instructions, which the empty field shows.
 - **Not on the page:** folders and paths (`DATA_DIR`, `*_DIR`, `WORK_DIR`,
   `TMPDIR`, `PAPERLESS_FILL_PROMPT_FILE`: the page edits the text of that
-  file), `API_PORT`, the `WEB_*` settings (a wrong value could lock everyone out or
-  break the reverse proxy), `OCRMYPDF_EXTRA_ARGS` (ocrmypdf options can load
-  code), `TESSDATA_URL`, and the container's `PUID`, `PGID`, `UMASK` and
+  file), `API_PORT`, the `WEB_*` settings (a wrong value could lock everyone
+  out or break the reverse proxy), `OCRMYPDF_EXTRA_ARGS` (ocrmypdf options can
+  load code), `TESSDATA_URL`, and the container's `PUID`, `PGID`, `UMASK` and
   `TZ`. They stay container variables.
 
 Each save is logged as `settings_saved` with the user and the names of the
@@ -1857,8 +1883,8 @@ container is stopped:
 ```
 
 Values are strings, as in the environment; names the page doesn't offer are
-ignored. The `docker exec scanbutler scanbutler ...` commands read the file
-too. A file that isn't valid stops the container at its start with
+ignored. The `docker exec documentbutler documentbutler ...` commands read the
+file too. A file that isn't valid stops the container at its start with
 `config_invalid`, like a wrong variable.
 
 **Unraid.** Unraid passes every field of its template as a variable, so a
@@ -1870,7 +1896,7 @@ updates the template of an installed container): clear a field under
 
 ## HTTP API
 
-Other programs can hand Scanbutler a file and get back a searchable PDF: a
+Other programs can hand Documentbutler a file and get back a searchable PDF: a
 recipe app sending a photo of a handwritten recipe card, for example. With
 `API_ENABLED=true` the container answers on port 8080.
 
@@ -1905,9 +1931,9 @@ right line.
 container; it is shown once:
 
 ```bash
-docker exec scanbutler scanbutler token add recipe-app
-docker exec scanbutler scanbutler token list
-docker exec scanbutler scanbutler token remove recipe-app
+docker exec documentbutler documentbutler token add recipe-app
+docker exec documentbutler documentbutler token list
+docker exec documentbutler documentbutler token remove recipe-app
 ```
 
 To [hand in documents](#handing-in-documents), a token also needs
@@ -1927,19 +1953,19 @@ apply without a restart. A program sees only the jobs it created.
 | `GET /api/v1/jobs/{id}/result.json` | per page: `text` (the text layer), `markdown` (the provider's reading, with headings and lists), `lines_from_mistral` (lines that took the provider's text; the name stays for compatibility) |
 | `DELETE /api/v1/jobs/{id}` | `204`; removes the job and its files at once |
 
-The body is the file itself (no form encoding): a PDF, JPEG, PNG, TIFF or
-WebP. Both query parameters are optional; `filename` names the result.
-Photos are turned upright by their orientation tag. An image may have up
-to 200 frames (pages) and 4000 megapixels in all; a bigger one is refused
-with `413` before anything is decoded, and so is a file that isn't a
-readable image (`422`). With `callback_url`, Scanbutler posts
+The body is the file itself (no form encoding): a PDF, JPEG, PNG, TIFF or WebP.
+Both query parameters are optional; `filename` names the result. Photos are
+turned upright by their orientation tag. An image may have up to 200 frames
+(pages) and 4000 megapixels in all; a bigger one is refused with `413` before
+anything is decoded, and so is a file that isn't a readable image (`422`). With
+`callback_url`, Documentbutler posts
 `{"id", "status": "ok"|"failed", "message", "links"}` there when the job is
-finished; the program then fetches the results with its token. If the
-provider can't read a page (an outage, the spending limit), the job fails
-with the provider's error; a page is never sent twice. Jobs run one after
-the other, ahead of stacks waiting for OCR, keep to the provider's
-`*_MAX_RPS` together with the folder inputs, and survive a restart. While the web interface or the API is on, the
-container's health check also asks the server's `/health`.
+finished; the program then fetches the results with its token. If the provider
+can't read a page (an outage, the spending limit), the job fails with the
+provider's error; a page is never sent twice. Jobs run one after the other,
+ahead of stacks waiting for OCR, keep to the provider's `*_MAX_RPS` together
+with the folder inputs, and survive a restart. While the web interface or the
+API is on, the container's health check also asks the server's `/health`.
 Finished jobs are removed after `API_RESULT_HOURS`.
 
 ```bash
@@ -1959,7 +1985,7 @@ reverse proxy with HTTPS in front of it.
 handled like a scan. The token has to name the target:
 
 ```sh
-docker exec scanbutler scanbutler token add my-program --targets scanner,paperless
+docker exec documentbutler documentbutler token add my-program --targets scanner,paperless
 ```
 
 ```sh
@@ -1995,9 +2021,9 @@ is put into the inbox.
 ### Token targets
 
 ```sh
-docker exec scanbutler scanbutler token list
-docker exec scanbutler scanbutler token targets my-program paperless
-docker exec scanbutler scanbutler token targets my-program none
+docker exec documentbutler documentbutler token list
+docker exec documentbutler documentbutler token targets my-program paperless
+docker exec documentbutler documentbutler token targets my-program none
 ```
 
 `token list` shows each token's name, creation time and targets. A change
@@ -2010,17 +2036,16 @@ removing a token there drops the targets of all tokens.
 
 ## Rate limits and cost
 
-Hosted providers limit requests and tokens per minute; the limits depend on
-the model and the account tier. Look yours up in Mistral's console under
-**API › Limits**, or on the Limits page of the
-[Claude Console](https://platform.claude.com/) (see Anthropic's
-[rate limits](https://platform.claude.com/docs/en/api/rate-limits)); for OpenAI or a
-compatible service, in its own console. Set
-`MISTRAL_MAX_RPS`, `ANTHROPIC_MAX_RPS` or `OPENAI_MAX_RPS` a little below the
-requests-per-second limit of your chat model. If a request still runs into
-the limit, all workers of that provider pause together and retry. Requests
-for scanner and Paperless files take the next free slot, ahead of those for
-a stack.
+Hosted providers limit requests and tokens per minute; the limits depend on the
+model and the account tier. Look yours up in Mistral's console under **API ›
+Limits**, or on the Limits page of the [Claude
+Console](https://platform.claude.com/) (see Anthropic's [rate
+limits](https://platform.claude.com/docs/en/api/rate-limits)); for OpenAI or a
+compatible service, in its own console. Set `MISTRAL_MAX_RPS`,
+`ANTHROPIC_MAX_RPS` or `OPENAI_MAX_RPS` a little below the requests-per-second
+limit of your chat model. If a request still runs into the limit, all workers
+of that provider pause together and retry. Requests for scanner and Paperless
+files take the next free slot, ahead of those for a stack.
 
 Splitting needs one request per 6 pages, and naming one request per document.
 A 500-page stack holding about 200 documents takes roughly 280 requests.
@@ -2047,11 +2072,11 @@ described under [Choosing a provider](#choosing-a-provider):
 | Filling in Paperless fields (`PAPERLESS_FILL`) | well under a cent per document | well under a cent per document |
 
 Neither provider has a free tier for this use. Haiku 5.5 costs more for a
-request above 100,000 prompt tokens; Scanbutler's requests stay far below.
-`ANTHROPIC_INFERENCE_GEO=us` adds 10 %. Check
-[Mistral's pricing](https://docs.mistral.ai/inference/pricing) and
-[Anthropic's pricing](https://platform.claude.com/docs/en/about-claude/pricing)
-for current figures.
+request above 100,000 prompt tokens; Documentbutler's requests stay far below.
+`ANTHROPIC_INFERENCE_GEO=us` adds 10 %. Check [Mistral's
+pricing](https://docs.mistral.ai/inference/pricing) and [Anthropic's
+pricing](https://platform.claude.com/docs/en/about-claude/pricing) for current
+figures.
 
 With OpenAI or a compatible service, cost depends on the model and was not
 measured. Page text goes as direct requests at full price, one page each;
@@ -2059,40 +2084,42 @@ there is no batch discount. A local server costs nothing per request, and is
 as fast as its hardware: on a small machine without a GPU a page can take
 minutes, so raise `OPENAI_TIMEOUT`.
 
-The queue webhook reports the tokens and pages Scanbutler used, today and
+The queue webhook reports the tokens and pages Documentbutler used, today and
 this month, see [Usage in tokens and pages](#usage-in-tokens-and-pages).
 
 ## Privacy
 
-Every page of a stack is sent to the provider's API, first for OCR, then
-for splitting and naming. Stacks and named scanner files always send text
-to the chat model, even with `tesseract` as the text source; so do the
-Paperless inputs with `PAPERLESS_FILL` set, together with the names of your
-tags, correspondents and document types. With `OPENAI_API_BASE` pointing at
-a server in your own network (Ollama, LM Studio, vLLM), nothing leaves the
-network. Only use this
-for documents you are entitled to process that way. If the documents belong
-to someone else, get their consent first, especially for health or
+Every page of a stack is sent to the provider's API, first for OCR, then for
+splitting and naming. Stacks and named scanner files always send text to the
+chat model, even with `tesseract` as the text source; so do the Paperless
+inputs with `PAPERLESS_FILL` set, together with the names of your tags,
+correspondents and document types. With `OPENAI_API_BASE` pointing at a server
+in your own network (Ollama, LM Studio, vLLM), nothing leaves the network. Only
+use this for documents you are entitled to process that way. If the documents
+belong to someone else, get their consent first, especially for health or
 financial records.
 
 Where the provider processes and keeps your pages:
 
 | | Mistral | Claude (Anthropic) |
 |---|---|---|
-| Where it runs | `api.mistral.ai` (the default) is not tied to a region. The EU endpoint (`MISTRAL_API_BASE=https://api.eu.mistral.ai/v1`) keeps processing in data centres in EU and EFTA countries, at 1.1 times the price; it has no batch API, so set `OCR_MODE=direct` with it (not tested with Scanbutler) | Anywhere Anthropic runs it (`ANTHROPIC_INFERENCE_GEO=global`), or only in the US (`us`); there is no EU option. Data at rest is stored in the US |
-| Batch jobs | uploads and results are deleted by Scanbutler after each job | kept by Anthropic for up to 29 days; Scanbutler deletes each batch as soon as its results are fetched |
+| Where it runs | `api.mistral.ai` (the default) is not tied to a region. The EU endpoint (`MISTRAL_API_BASE=https://api.eu.mistral.ai/v1`) keeps processing in data centres in EU and EFTA countries, at 1.1 times the price; it has no batch API, so set `OCR_MODE=direct` with it (not tested with Documentbutler) | Anywhere Anthropic runs it (`ANTHROPIC_INFERENCE_GEO=global`), or only in the US (`us`); there is no EU option. Data at rest is stored in the US |
+| Batch jobs | uploads and results are deleted by Documentbutler after each job | kept by Anthropic for up to 29 days; Documentbutler deletes each batch as soon as its results are fetched |
 | Direct requests | see Mistral's terms | deleted by Anthropic within 30 days |
 | Flagged by the provider's safety checks | see Mistral's terms | kept for up to 2 years |
 
 EU processing is only possible with Mistral's EU endpoint or with Tesseract
 alone (see [OCR only, without an API key](#ocr-only-without-an-api-key)).
-Details: Mistral's [regional inference](https://docs.mistral.ai/inference/regional-inference) and
-Anthropic's [data residency](https://platform.claude.com/docs/en/manage-claude/data-residency)
-and [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
+Details: Mistral's [regional
+inference](https://docs.mistral.ai/inference/regional-inference) and
+Anthropic's [data
+residency](https://platform.claude.com/docs/en/manage-claude/data-residency)
+and [data
+retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
 
 With OpenAI or a compatible service (OpenRouter, Gemini, IONOS and others),
 where pages are processed and how long they are kept is up to that service:
-check its terms. Scanbutler uses no batch API there, so nothing is uploaded
+check its terms. Documentbutler uses no batch API there, so nothing is uploaded
 to it besides the requests themselves.
 
 - The work directories hold the full OCR text of every input file and a
@@ -2106,9 +2133,10 @@ to it besides the requests themselves.
   The file names are there on purpose: the log has to show which file is
   being worked on. Keep this in mind before sharing a log, and redact the
   names.
-- The Paperless input keeps no copy once a document is confirmed in
-  Paperless (a failed upload keeps its work folder, see the first point). Only the register of uploaded originals remains: checksum, file
-  name, document id and date.
+- The Paperless input keeps no copy once a document is confirmed in Paperless
+  (a failed upload keeps its work folder, see the first point). Only the
+  register of uploaded originals remains: checksum, file name, document id and
+  date.
 - API jobs keep the uploaded file, the provider's reading and the results in
   `/config/api/jobs/` until `API_RESULT_HOURS` (24) after they finished, or
   until the program deletes the job.
@@ -2126,7 +2154,7 @@ to it besides the requests themselves.
   keys and tokens in plain text, readable by the container's user only (mode
   600). Protect backups of that folder. `state.sqlite3` next to it records
   what was fetched.
-- For these accounts Scanbutler contacts only the server you enter, or
+- For these accounts Documentbutler contacts only the server you enter, or
   Microsoft (`login.microsoftonline.com`, `graph.microsoft.com` and the
   download addresses OneDrive names) or Google (`oauth2.googleapis.com`,
   `www.googleapis.com`). Pictures and other content linked in a mail are never
@@ -2154,23 +2182,23 @@ virtual environment the same way:
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest -q -n auto
-docker build -t scanbutler:dev .
+docker build -t documentbutler:dev .
 ```
 
-The tests replace Mistral, Claude and OpenAI with fakes and need no API key. A smoke test
-checks the built image itself (watcher, health check, OCR models, file
-owners), also without a key:
+The tests replace Mistral, Claude and OpenAI with fakes and need no API key. A
+smoke test checks the built image itself (watcher, health check, OCR models,
+file owners), also without a key:
 
 ```bash
-tests/smoke.sh scanbutler:dev
+tests/smoke.sh documentbutler:dev
 ```
 
 CI runs both together with `pip-audit`, shellcheck and `gitleaks` on every
 push. pip-audit skips CVE-2026-137940 (pillow 13.0.0, ImageMath only, which
-Scanbutler doesn't use) until pillow ships a fix: an accepted exception of
-2026-12-22. Images are built only
-for version tags (`v*`) and manual runs of the workflow (`workflow_dispatch`), for `linux/amd64` and `linux/arm64`. Each image is
-signed with cosign and ships an SBOM and provenance.
+Documentbutler doesn't use) until pillow ships a fix: an accepted exception of
+2026-12-22. Images are built only for version tags (`v*`) and manual runs of
+the workflow (`workflow_dispatch`), for `linux/amd64` and `linux/arm64`. Each
+image is signed with cosign and ships an SBOM and provenance.
 
 See [CHANGELOG.md](CHANGELOG.md) for the release history and
 [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
@@ -2188,10 +2216,9 @@ add a test for new behaviour, and add a line to the changelog.
 
 ## Disclaimer
 
-This is an independent project, not affiliated with or endorsed by Mistral
-AI, Anthropic, OpenAI, Microsoft, Google, Nextcloud, Paperless-ngx or any
-scanner manufacturer. Product names belong to their
-owners.
+This is an independent project, not affiliated with or endorsed by Mistral AI,
+Anthropic, OpenAI, Microsoft, Google, Nextcloud, Paperless-ngx or any scanner
+manufacturer. Product names belong to their owners.
 
 Splitting and naming are automated and can be wrong. Check `review.md` and
 the results before relying on them, for example before discarding paper

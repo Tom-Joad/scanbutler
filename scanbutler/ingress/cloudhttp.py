@@ -60,7 +60,7 @@ def make_client(ca_pem: str = "", auth: httpx.Auth | None = None, transport: htt
         follow_redirects=False,
         timeout=httpx.Timeout(TIMEOUT, connect=15.0),
         # Unpacked, a small answer could become a huge one.
-        headers={"Accept-Encoding": "identity", "User-Agent": "Scanbutler"},
+        headers={"Accept-Encoding": "identity", "User-Agent": "Documentbutler"},
     )
 
 

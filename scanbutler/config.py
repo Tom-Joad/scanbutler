@@ -178,7 +178,7 @@ def _public_url() -> str:
         or parts.username
         or parts.password
     ):
-        raise ConfigError(f"WEB_PUBLIC_URL must be the address in the browser, such as https://scanbutler.example.com, got {raw!r}")
+        raise ConfigError(f"WEB_PUBLIC_URL must be the address in the browser, such as https://documentbutler.example.com, got {raw!r}")
     try:
         ipaddress.ip_address(parts.hostname)
     except ValueError:

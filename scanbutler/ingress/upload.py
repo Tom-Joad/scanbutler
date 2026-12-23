@@ -55,7 +55,7 @@ def sniff(head: bytes) -> str | None:
 
 
 def kind_of(path: Path) -> str:
-    """The received file's type; refused with a 415 when Scanbutler can't read it."""
+    """The received file's type; refused with a 415 when Documentbutler can't read it."""
     with path.open("rb") as handle:
         head = handle.read(16)
     kind = sniff(head)

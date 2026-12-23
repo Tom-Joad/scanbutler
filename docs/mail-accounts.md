@@ -1,8 +1,8 @@
 # Mail accounts
 
-How to give Scanbutler access to a mailbox. What it does with the mails, and
-how rules and targets work, is in the README under
-[Mailboxes and cloud folders](../README.md#mailboxes-and-cloud-folders).
+How to give Documentbutler access to a mailbox. What it does with the mails,
+and how rules and targets work, is in the README under [Mailboxes and cloud
+folders](../README.md#mailboxes-and-cloud-folders).
 
 - [IMAP and POP](#mailboxes-over-imap-and-pop), with [Gmail](#example-gmail)
   as the example
@@ -14,7 +14,8 @@ how rules and targets work, is in the README under
 **Tested so far:** IMAP and POP with a Dovecot mail server; Exchange Online
 with a real mailbox (sign-in, folder list, fetching a PDF from a picked
 folder). Outlook.com and an Exchange server of your own only against simulated
-servers. If something doesn't work with yours, please open an issue without names, addresses or mail contents.
+servers. If something doesn't work with yours, please open an issue without
+names, addresses or mail contents.
 
 ## Mailboxes over IMAP and POP
 
@@ -29,7 +30,7 @@ For any mailbox that offers IMAP. POP works too, for providers without IMAP.
 | CA certificate | only for a server with a certificate from your own CA, in PEM format | the same |
 
 The connection is always encrypted and the server's certificate is checked. If
-a server doesn't offer STARTTLS, Scanbutler stops before it sends the user
+a server doesn't offer STARTTLS, Documentbutler stops before it sends the user
 name or password.
 
 **IMAP** (recommended). Without a choice of folders, only the inbox is read.
@@ -38,10 +39,10 @@ read-only and fetched mails stay unread. Attachments you don't want are not
 downloaded.
 
 **POP** has no folders and always downloads a whole mail to get at an
-attachment. Scanbutler never deletes a mail, but a provider may be set to
+attachment. Documentbutler never deletes a mail, but a provider may be set to
 delete, archive or mark mails once they are fetched over POP. Check that
 setting before you add the account. Most servers allow one POP connection at a
-time, so another mail program may get an error while Scanbutler fetches.
+time, so another mail program may get an error while Documentbutler fetches.
 
 ### Example: Gmail
 
@@ -66,7 +67,7 @@ Microsoft 365 and Outlook.com don't accept passwords over IMAP and POP. Use
 
 ## Exchange Online (Microsoft 365)
 
-Scanbutler reads one mailbox as an app with its own secret. Nobody has to stay
+Documentbutler reads one mailbox as an app with its own secret. Nobody has to stay
 signed in. The app may read mail and nothing else, and reading leaves mails
 unread. To set it up you need the Exchange Administrator role in Microsoft
 Entra, or membership in the Exchange role group Organization Management.
@@ -74,14 +75,14 @@ Entra, or membership in the Exchange role group Organization Management.
 **1. Register the app** in the [Microsoft Entra admin
 center](https://entra.microsoft.com)
 
-1. Entra ID > App registrations > New registration. Name: `Scanbutler`.
+1. Entra ID > App registrations > New registration. Name: `Documentbutler`.
    Supported account types: Single tenant only. No redirect URI. Register.
 2. From the Overview page, note the **Application (client) ID** and the
    **Directory (tenant) ID**.
 3. Certificates & secrets > Client secrets > New client secret. Copy the
    **Value** right away (not the Secret ID). Note when it expires: the account
    pauses then until you enter a new one.
-4. Entra ID > Enterprise applications > Scanbutler: note the **Object ID**
+4. Entra ID > Enterprise applications > Documentbutler: note the **Object ID**
    there. The App registrations page shows a different object ID, which
    doesn't work here.
 
@@ -99,11 +100,11 @@ Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/applica
 Install-Module ExchangeOnlineManagement   # once
 Connect-ExchangeOnline
 
-New-ServicePrincipal -AppId <application (client) ID> -ObjectId <object ID of the enterprise application> -DisplayName "Scanbutler"
+New-ServicePrincipal -AppId <application (client) ID> -ObjectId <object ID of the enterprise application> -DisplayName "Documentbutler"
 
-New-ManagementScope -Name "Scanbutler mailbox" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'scans@example.com'"
+New-ManagementScope -Name "Documentbutler mailbox" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'scans@example.com'"
 
-New-ManagementRoleAssignment -App <object ID of the enterprise application> -Role "Application Mail.Read" -CustomResourceScope "Scanbutler mailbox"
+New-ManagementRoleAssignment -App <object ID of the enterprise application> -Role "Application Mail.Read" -CustomResourceScope "Documentbutler mailbox"
 ```
 
 - If Windows refuses to load the module because scripts are disabled, allow
@@ -120,8 +121,8 @@ New-ManagementRoleAssignment -App <object ID of the enterprise application> -Rol
 Check it with this mailbox and with another one:
 
 ```powershell
-Test-ServicePrincipalAuthorization -Identity "Scanbutler" -Resource "scans@example.com" | Format-Table
-Test-ServicePrincipalAuthorization -Identity "Scanbutler" -Resource "someone.else@example.com" | Format-Table
+Test-ServicePrincipalAuthorization -Identity "Documentbutler" -Resource "scans@example.com" | Format-Table
+Test-ServicePrincipalAuthorization -Identity "Documentbutler" -Resource "someone.else@example.com" | Format-Table
 ```
 
 `InScope` must be `True` for the first and `False` for the second. This test
@@ -129,15 +130,15 @@ looks at Exchange only: it doesn't show a `Mail.Read` granted in Entra.
 
 The test sees changes at once. A new app can usually sign in within minutes,
 but Microsoft Graph may take 30 minutes to 2 hours to notice a change. Until
-then Scanbutler reports that the access is denied. Every try can keep the old
+then Documentbutler reports that the access is denied. Every try can keep the old
 answer alive for longer, so if it is denied, wait 30 minutes before the next.
 
-**3. In Scanbutler**, enter the tenant ID, the client ID, the secret's value
+**3. In Documentbutler**, enter the tenant ID, the client ID, the secret's value
 and the mailbox address.
 
 ## Outlook.com (personal account)
 
-You sign in once with a code in your browser. Scanbutler never sees your
+You sign in once with a code in your browser. Documentbutler never sees your
 password. It asks for the permission to read your mail and to keep that
 access.
 
@@ -155,10 +156,10 @@ mailbox's owner.
    needed.
 3. Authentication > Advanced settings: set **Allow public client flows** to
    **Yes** and save.
-4. In Scanbutler, enter the client ID and start the sign-in. Open the address
+4. In Documentbutler, enter the client ID and start the sign-in. Open the address
    shown, enter the code within 15 minutes and accept the permissions.
 
-If Scanbutler asks you to sign in again, the access has expired or was
+If Documentbutler asks you to sign in again, the access has expired or was
 revoked, for example by a new password.
 
 ## Exchange server (on-premises)
@@ -185,10 +186,9 @@ instead.
 - `HTTPS_PROXY` and `NO_PROXY` apply. For additional public authorities set
   `SSL_CERT_FILE`; `REQUESTS_CA_BUNDLE` has no effect.
 
-**Not tested against a real Exchange server**, only against a simulated one,
-with NTLM and Basic sign-in. The library used, exchangelib 5.6.1, names
-Exchange 2007, 2010, 2013, 2016, 2019 and Subscription Edition (SE) as
-versions it knows.
+This was tested only against a simulated Exchange server, with NTLM and Basic
+sign-in. The library used, exchangelib 5.6.1, names Exchange 2007, 2010, 2013,
+2016, 2019 and Subscription Edition (SE) as versions it knows.
 
 ## What isn't read
 

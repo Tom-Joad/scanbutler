@@ -765,7 +765,7 @@ class Filler:
         return result
 
     def _own_tags(self, catalog: Catalog, names: list[str], share_with: tuple[int, ...]) -> list[int]:
-        """Ids of the tags Scanbutler sets itself (marker, unfilled, progress), created if missing.
+        """Ids of the tags Documentbutler sets itself (marker, unfilled, progress), created if missing.
 
         By their exact name: a run looks for them that way to skip what is done.
         """
@@ -875,13 +875,13 @@ class Filler:
 
 
 def own_tag_names(fill: PaperlessFill, filled: bool) -> list[str]:
-    """The tags Scanbutler adds itself: the marker, and the unfilled tag when nothing was filled."""
+    """The tags Documentbutler adds itself: the marker, and the unfilled tag when nothing was filled."""
     return [fill.marker_tag] if filled else [fill.marker_tag, fill.unfilled_tag]
 
 
 @dataclass(frozen=True)
 class RunChoice:
-    """What one run over existing documents may change (`scanbutler fill`)."""
+    """What one run over existing documents may change (`documentbutler fill`)."""
 
     # None: every field of PAPERLESS_FILL.
     fields: frozenset[str] | None = None

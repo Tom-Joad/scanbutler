@@ -145,7 +145,7 @@
           return;
         }
         let text = describe(data, new Response(null, { status: request.status }));
-        if (request.status === 413 && !data) text = "The reverse proxy in front of Scanbutler refuses files of this size.";
+        if (request.status === 413 && !data) text = "The reverse proxy in front of Documentbutler refuses files of this size.";
         const error = new Error(text);
         error.refused = [413, 415, 422].includes(request.status);
         reject(error);

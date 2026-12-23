@@ -77,7 +77,7 @@ def write_private(path: Path, text: str) -> None:
 def locked(path: Path, wait: bool = True) -> Iterator[None]:
     """Hold an exclusive lock on the file `path` (created, mode 0600) for the block.
 
-    Against other processes (`docker exec scanbutler ...`) and, since the file
+    Against other processes (`docker exec documentbutler ...`) and, since the file
     is opened anew each time, against this process's other threads as well.
     With `wait` false, BlockingIOError when someone else holds it.
     """

@@ -240,7 +240,7 @@ def test_api_token_needs_the_target(app, settings, tokens):
     client = TestClient(app)
     old, other = tokens.add("old"), tokens.add("other", ["paperless"])
     answer = post(client, old, target="scanner")
-    assert answer.status_code == 403 and "scanbutler token targets old" in answer.json()["detail"]
+    assert answer.status_code == 403 and "documentbutler token targets old" in answer.json()["detail"]
     answer = post(client, other, target="scanner")
     assert answer.status_code == 403 and "paperless" in answer.json()["detail"]
     assert not (settings.work_dir / "tmp").exists()  # the body was never written

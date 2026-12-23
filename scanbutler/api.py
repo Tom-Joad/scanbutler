@@ -314,11 +314,11 @@ def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
 
 
 def check_callback(url: str, own_port: int | None = None, resolve=None) -> None:
-    """CallbackRefused unless `url` is an http(s) URL Scanbutler may post to.
+    """CallbackRefused unless `url` is an http(s) URL Documentbutler may post to.
 
     Hosts in the LAN are the point (a program on the same NAS, by IP or by
     Docker service name). Refused: link-local (the cloud metadata address),
-    unspecified and multicast addresses, and Scanbutler's own port on
+    unspecified and multicast addresses, and Documentbutler's own port on
     loopback. Other loopback ports stay allowed: with host networking,
     localhost is the host. A name that doesn't resolve yet passes; it is
     checked again before each attempt to send. Blocks on DNS: call it in a thread.
@@ -516,7 +516,7 @@ def create_app(
     settings: Settings, jobs: Jobs | None = None, tokens: TokenStore | None = None, web: WebUI | None = None
 ) -> FastAPI:
     """The server's app: the API with `jobs` and `tokens`, the web interface with `web`."""
-    app = FastAPI(title="Scanbutler", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Documentbutler", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     # Logged once: WEB_TRUSTED_PROXIES=* fits most reverse proxies, but lets a
     # client that reaches the port directly pick its own address.
@@ -613,7 +613,7 @@ def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore
         # Into an input's inbox: the document is handled like a scan and
         # nothing is handed back. The token must name the target.
         if not known.targets:
-            raise HTTPException(403, f"this token has no targets; allow some with: scanbutler token targets {known.name} LIST")
+            raise HTTPException(403, f"this token has no targets; allow some with: documentbutler token targets {known.name} LIST")
         if target in TARGETS and target not in known.targets:
             raise HTTPException(403, f"this token may only send to: {', '.join(known.targets)}")
         stored = await uploads.accept(request, target, filename)
@@ -719,7 +719,7 @@ def serve(settings: Settings, stop: threading.Event, reporter=None, ingress=None
         tokens = TokenStore(root / "tokens.json")
         try:
             if not tokens.tokens():
-                log.warning("api has no token yet; create one with: scanbutler token add NAME")
+                log.warning("api has no token yet; create one with: documentbutler token add NAME")
         except TokensUnreadable:
             pass  # logged by the store; every request answers 503 until the file is fixed
         worker = threading.Thread(target=Worker(jobs, settings, stop, gates=reporter.gate if reporter else None).run, name="api-jobs", daemon=True)

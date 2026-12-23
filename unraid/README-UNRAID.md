@@ -1,4 +1,4 @@
-# Running Scanbutler on Unraid
+# Running Documentbutler on Unraid
 
 The container runs permanently and watches the stacks and scanner inboxes,
 plus a Paperless inbox when `PAPERLESS_URL` and the token are set, and a second
@@ -9,10 +9,10 @@ log has the details.
 ## Install
 
 1. **Add the template.** In the Unraid web UI, open the **Apps** tab
-   (Community Applications), search for `scanbutler` and click **Install**.
-   Alternatively, copy `scanbutler.xml` to
+   (Community Applications), search for `documentbutler` and click **Install**.
+   Alternatively, copy `documentbutler.xml` to
    `/boot/config/plugins/dockerMan/templates-user/` on the flash drive, then
-   go to **Docker → Add Container** and pick `scanbutler` from the template
+   go to **Docker → Add Container** and pick `documentbutler` from the template
    dropdown.
 
 2. **Fill in the settings.**
@@ -61,7 +61,7 @@ token that has the `read:packages` scope.
 - To correct a split, edit `plan.json` in that folder, then run:
 
   ```bash
-  docker exec scanbutler scanbutler rebuild "stacks/Household/stack-01-<hash>"
+  docker exec documentbutler documentbutler rebuild "stacks/Household/stack-01-<hash>"
   ```
 
 ### Scanner
@@ -114,15 +114,15 @@ token that has the `read:packages` scope.
 
 ### Web interface
 
-- Create the first user: open the container's console (or the Unraid
-  terminal) and run `docker exec -it scanbutler scanbutler user add <name>`.
-  The password is asked twice.
+- Create the first user: open the container's console (or the Unraid terminal)
+  and run `docker exec -it documentbutler documentbutler user add <name>`. The
+  password is asked twice.
 - Click the container's icon and choose **WebUI**, or open
   `http://<server-ip>:8484`, and log in.
 - Over plain http the password crosses your network unencrypted. Behind an
   HTTPS reverse proxy, set `WEB_PUBLIC_URL` to its address to use passkeys.
   See *Web interface* in the project README, also for a forgotten password
-  (`scanbutler user reset <name>`).
+  (`documentbutler user reset <name>`).
 - **Settings** changes most settings in the browser. A template field with a
   value wins and locks that setting on the page; clear the field under
   **Edit** to manage it on the page. A container installed before 2.3.0
@@ -136,8 +136,9 @@ token that has the `read:packages` scope.
 - Set `API_ENABLED=true`. Other programs on your network then reach the API
   at `http://<server-ip>:8484` (the *API port*).
 - Each program needs a token. Open the container's console (or the Unraid
-  terminal) and run `docker exec scanbutler scanbutler token add <program>`.
-  The token is shown once; copy it into the program's settings.
+  terminal) and run
+  `docker exec documentbutler documentbutler token add <program>`. The token is
+  shown once; copy it into the program's settings.
 - The program sends a PDF or a photo and fetches a searchable PDF whose text
   layer also holds handwriting. See *HTTP API* in the project README.
 
@@ -154,15 +155,15 @@ token that has the `read:packages` scope.
 - If a file fails, it moves to the `failed/` folder of its input, next to an
   `.error.txt`. Move it back into `inbox/` to retry; OCR that was already
   paid for is reused.
-- If Mistral or Anthropic refuses the account, the inputs using that
-  provider pause. This happens, for
-  example, when the spending limit is reached or the key is rejected. The
-  files stay in the inbox, and one file is retried every 30 minutes. See the
-  [main README](../README.md#spending-limit-and-paused-processing).
+- If Mistral or Anthropic refuses the account, the inputs using that provider
+  pause. This happens, for example, when the spending limit is reached or the
+  key is rejected. The files stay in the inbox, and one file is retried every
+  30 minutes. See the [main
+  README](../README.md#spending-limit-and-paused-processing).
 
 ## Updating
 
-New versions are published as `ghcr.io/tom-joad/scanbutler:latest`.
+New versions are published as `ghcr.io/tom-joad/documentbutler:latest`.
 **Check for Updates** on the Docker page pulls them. A container you created
 earlier keeps its settings, so settings added to the template later do not
 appear on their own. Add them with **Add another Path, Port, Variable**; the
@@ -171,13 +172,13 @@ appear on their own. Add them with **Add another Path, Port, Variable**; the
 ## Notes
 
 - The template limits the container to 4 GB (`--memory=4g` in *Extra
-  Parameters*), and OCR adapts to that limit. 1 GB is the tested minimum: it
-  is slower, but it doesn't fail. For full speed, allow about
-  1 GB + 0.75 GB per CPU core, for example 5.5 GB on a 6-core server. More
-  than that brings no further gain. See the main README under
-  [System requirements](../README.md#system-requirements).
+  Parameters*), and OCR adapts to that limit. 1 GB is the tested minimum: it is
+  slower, but it doesn't fail. For full speed, allow about 1 GB + 0.75 GB per
+  CPU core, for example 5.5 GB on a 6-core server. More than that brings no
+  further gain. See the main README under [System
+  requirements](../README.md#system-requirements).
 
-- Scanbutler runs as `PUID`/`PGID`, by default `nobody:users` (99:100) like
+- Documentbutler runs as `PUID`/`PGID`, by default `nobody:users` (99:100) like
   Unraid's shares, with `UMASK=002`, so output files can be edited and
   deleted over SMB.
 - If the text layer fails, `.error.txt` and the log show ocrmypdf's own

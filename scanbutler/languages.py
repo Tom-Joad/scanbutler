@@ -130,7 +130,7 @@ def _link_builtins(system: Path, cache_dir: Path) -> None:
         try:
             target.symlink_to(source)
         except FileExistsError:
-            continue  # a `docker exec ... scanbutler` run linked it just now
+            continue  # a `docker exec ... documentbutler` run linked it just now
         except OSError:
             if source.is_dir():
                 shutil.copytree(source, target)

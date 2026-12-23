@@ -1,4 +1,4 @@
-"""Command line entry point: `scanbutler run|process|rebuild|fill|token|user`."""
+"""Command line entry point: `documentbutler run|process|rebuild|fill|token|user`."""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ def _process_one(args: argparse.Namespace, settings: Settings, client: Providers
 
 
 def _fill(args: argparse.Namespace, settings: Settings) -> int:
-    """`scanbutler fill`: existing Paperless documents, as JSON lines on stdout.
+    """`documentbutler fill`: existing Paperless documents, as JSON lines on stdout.
 
     --dry-run shows current and proposed values, --apply fills them in as
     Claude batches, --retag swaps a tag, --abandon drops a stopped run's batch.
@@ -237,7 +237,7 @@ def _new_password(args: argparse.Namespace) -> str:
 
 
 def _user(args: argparse.Namespace) -> int:
-    """`scanbutler user add|list|remove|reset`: the users of the web interface."""
+    """`documentbutler user add|list|remove|reset`: the users of the web interface."""
     # A JSON line on stderr for the changes, like every other log line.
     logging_setup.configure("INFO", sys.stderr)
     accounts = Accounts(_work_dir() / "web")
@@ -303,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(argv: list[str] | None) -> int:
-    parser = argparse.ArgumentParser(prog="scanbutler", description="Turn scanned paper into named, searchable PDFs.")
+    parser = argparse.ArgumentParser(prog="documentbutler", description="Turn scanned paper into named, searchable PDFs.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("run", help="watch the inboxes of all enabled profiles (default)")

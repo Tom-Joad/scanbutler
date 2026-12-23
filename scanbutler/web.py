@@ -3,7 +3,7 @@
 It runs on the HTTP API's server and port (api.py). Every page and every
 JSON route needs a login, except the login page itself, /health and
 GET /api/status, which shows counts only, like the queue webhook. Users are
-made with `docker exec <container> scanbutler user add NAME` (accounts.py).
+made with `docker exec <container> documentbutler user add NAME` (accounts.py).
 
 Every request that changes something carries the header `X-Scanbutler: 1`;
 a form or a script on another site can't set it, which is what stops
@@ -220,7 +220,7 @@ Short = Annotated[str, Field(max_length=200)]
 
 
 class FillRequest(BaseModel):
-    """The documents and changes of a fill run, as `scanbutler fill` takes them."""
+    """The documents and changes of a fill run, as `documentbutler fill` takes them."""
 
     profile: Short
     ids: Short = ""
@@ -288,14 +288,14 @@ def render(page: Page, signed_in: User | None, **values: str) -> str:
     )
 
 
-LOGIN = Page("login", "Log in · Scanbutler", "login.html")
-STATUS = Page("status", "Status · Scanbutler", "status.html")
-UPLOAD = Page("upload", "Upload · Scanbutler", "upload.html")
-SETTINGS = Page("settings", "Settings · Scanbutler", "settings.html")
-ACCOUNT = Page("account", "Account · Scanbutler", "account.html")
-SOURCES = Page("sources", "Sources · Scanbutler", "sources.html", admin_only=True)
-LOG = Page("log", "Log · Scanbutler", "log.html", admin_only=True)
-FILL = Page("fill", "Fill · Scanbutler", "fill.html", admin_only=True)
+LOGIN = Page("login", "Log in · Documentbutler", "login.html")
+STATUS = Page("status", "Status · Documentbutler", "status.html")
+UPLOAD = Page("upload", "Upload · Documentbutler", "upload.html")
+SETTINGS = Page("settings", "Settings · Documentbutler", "settings.html")
+ACCOUNT = Page("account", "Account · Documentbutler", "account.html")
+SOURCES = Page("sources", "Sources · Documentbutler", "sources.html", admin_only=True)
+LOG = Page("log", "Log · Documentbutler", "log.html", admin_only=True)
+FILL = Page("fill", "Fill · Documentbutler", "fill.html", admin_only=True)
 
 
 class WebUI:
@@ -340,7 +340,7 @@ class WebUI:
         except StoreUnreadable:
             return  # logged by the store
         if not users:
-            log.warning("no_user_yet", extra={"hint": "create one: docker exec -it scanbutler scanbutler user add NAME"})
+            log.warning("no_user_yet", extra={"hint": "create one: docker exec -it documentbutler documentbutler user add NAME"})
 
     # The parts every route shares.
 
@@ -775,7 +775,7 @@ class WebUI:
             return Response(
                 logging_setup.BUFFER.text(),
                 media_type="application/x-ndjson",
-                headers={"Content-Disposition": f'attachment; filename="scanbutler-{stamp}.log"'},
+                headers={"Content-Disposition": f'attachment; filename="documentbutler-{stamp}.log"'},
             )
 
         # ---- filling in documents already in Paperless (backfill.py) ------
