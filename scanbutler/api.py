@@ -722,12 +722,13 @@ def _api_routes(app: FastAPI, settings: Settings, jobs: Jobs, tokens: TokenStore
         return Response(status_code=204)
 
 
-def serve(settings: Settings, stop: threading.Event, reporter=None) -> list[threading.Thread]:
+def serve(settings: Settings, stop: threading.Event, reporter=None, ingress=None) -> list[threading.Thread]:
     """Start the HTTP server (API, web interface or both) and the API's job worker; returns their threads.
 
     The caller watches them: uvicorn ends its thread when it can't start
     (the port is taken), and the container must not look healthy then.
-    `reporter` (the watcher's QueueReporter) gives the web interface its counts.
+    `reporter` (the watcher's QueueReporter) gives the web interface its counts,
+    `ingress` (its Fetcher) the accounts documents are fetched from.
     """
     import uvicorn
 
@@ -748,7 +749,7 @@ def serve(settings: Settings, stop: threading.Event, reporter=None) -> list[thre
     if settings.web_ui_enabled:
         # A save on the settings page stops the service the way a SIGTERM does;
         # s6 starts it again (exit code 0), and it reads the new settings.
-        web = WebUI(settings, Accounts(settings.work_dir / "web"), StatusSource(reporter), restart=stop.set, verify=keycheck.verify)
+        web = WebUI(settings, Accounts(settings.work_dir / "web"), StatusSource(reporter), restart=stop.set, verify=keycheck.verify, ingress=ingress)
         web.warn_if_no_user()
     server = uvicorn.Server(
         uvicorn.Config(

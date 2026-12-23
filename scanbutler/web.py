@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from . import __version__, backfill, fill, keycheck, logging_setup, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
 from .config import ConfigError, Profile, Settings
+from .ingress.fetcher import Fetcher
 from .naming import readable
 from .paperless import PaperlessUnavailable
 from .provider import ApiError, pick
@@ -300,6 +301,7 @@ class WebUI:
         stored: settings_file.SettingsFile | None = None,
         restart: Callable[[], None] | None = None,
         verify: Callable[[Settings], list[str]] | None = None,
+        ingress: Fetcher | None = None,
     ) -> None:
         self.settings = settings
         self.accounts = accounts
@@ -312,6 +314,8 @@ class WebUI:
         )
         self.restart = restart
         self.verify = verify
+        # The accounts documents are fetched from (None: without the watcher).
+        self.ingress = ingress
         # Changes with every start: the page reloads once it sees a new one.
         self.boot = secrets.token_hex(8)
         self._saving = threading.Lock()
