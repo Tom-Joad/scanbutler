@@ -35,7 +35,9 @@ from pydantic import BaseModel, Field, StringConstraints
 from . import __version__, backfill, fill, keycheck, logging_setup, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
 from .config import ConfigError, Profile, Settings
+from .ingress.deliver import active_targets
 from .ingress.fetcher import Fetcher
+from .ingress.upload import LABELS, Uploads
 from .naming import readable
 from .paperless import PaperlessUnavailable
 from .provider import ApiError, pick
@@ -73,6 +75,7 @@ SECURITY_HEADERS = {
 # The navigation: (page id, address, label, admin only).
 NAV = (
     ("status", "/", "Status", False),
+    ("upload", "/upload", "Upload", False),
     ("log", "/log", "Log", True),
     ("fill", "/fill", "Fill", True),
     ("settings", "/settings", "Settings", False),
@@ -284,6 +287,7 @@ def render(page: Page, signed_in: User | None, **values: str) -> str:
 
 LOGIN = Page("login", "Log in · Scanbutler", "login.html")
 STATUS = Page("status", "Status · Scanbutler", "status.html")
+UPLOAD = Page("upload", "Upload · Scanbutler", "upload.html")
 SETTINGS = Page("settings", "Settings · Scanbutler", "settings.html")
 ACCOUNT = Page("account", "Account · Scanbutler", "account.html")
 LOG = Page("log", "Log · Scanbutler", "log.html", admin_only=True)
@@ -324,6 +328,7 @@ class WebUI:
         # Passkey login options per client address: they need no password.
         self.options_throttle = LoginThrottle(per_client=30)
         self.fill_jobs = backfill.Jobs(settings)
+        self.uploads = Uploads(settings)
 
     def warn_if_no_user(self) -> None:
         try:
@@ -627,6 +632,10 @@ class WebUI:
         def status_page(request: Request):
             return page_for(request, STATUS)
 
+        @router.get("/upload", response_class=HTMLResponse)
+        def upload_page(request: Request):
+            return page_for(request, UPLOAD)
+
         @router.get("/settings", response_class=HTMLResponse)
         def settings_page(request: Request):
             return page_for(request, SETTINGS)
@@ -713,6 +722,20 @@ class WebUI:
         @router.get("/api/status/details")
         def status_details(user: CurrentUser) -> dict:
             return self.details()
+
+        # ---- documents from the browser (ingress/upload.py) --------------
+
+        @router.get("/api/upload")
+        def upload_choices(_: CurrentUser) -> dict:
+            targets = [{"id": name, "label": LABELS[name]} for name in active_targets(self.settings)]
+            return {"targets": targets, "max_mb": self.settings.api_max_upload_mb}
+
+        @router.post("/api/upload", status_code=202)
+        async def upload(user: CurrentUser, request: Request, target: str = "", filename: str = "", parts: str = "") -> dict:
+            # `parts`: the sizes of several images sent as one body, to become one document.
+            stored = await self.uploads.accept(request, target, filename, parts)
+            log.info("web document stored", extra={"user_id": user.id, "target": target})
+            return stored
 
         def admin(user: CurrentUser) -> User:
             # The log names files and documents, and a fill run overwrites
