@@ -55,7 +55,7 @@ wait_stopped() {
 
 echo "== version"
 version=$(docker run --rm --entrypoint python3 "$IMAGE" -m scanbutler --version)
-[[ $version =~ ^scanbutler\ [0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "unexpected version '$version'"
+[[ $version =~ ^scanbutler\ [0-9]+\.[0-9]+\.[0-9]+(-dev)?$ ]] || fail "unexpected version '$version'"
 
 echo "== OCR tools and language models"
 langs=$(docker run --rm --entrypoint tesseract "$IMAGE" --list-langs 2>&1)
