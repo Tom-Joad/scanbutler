@@ -17,7 +17,6 @@ from scanbutler.ingress import fetcher as module
 from scanbutler.ingress import sources
 from scanbutler.ingress.fetcher import Fetcher
 from scanbutler.ingress.model import SKIP, AuthFailed, ItemError, SourceError, Unavailable
-from scanbutler.ingress.state import OVERLAP
 from scanbutler.ingress.store import Refused
 
 from .fake_ingress import NOW, Mailbox, ago, pdf
@@ -105,12 +104,25 @@ def test_rules_choose_the_input(fetcher, box):
     assert box.read == ["bill.pdf"]
 
 
-def test_the_next_fetch_goes_back_a_week(fetcher, box):
-    account = add(fetcher)
+def test_an_old_mail_put_into_the_folder_later_is_fetched(fetcher, box):
+    account = add(fetcher, folders=["Bills"], since=ago(days=900).isoformat())
+    box.add("1", ("new.pdf", pdf("new")), date=ago(days=1))
     fetch(fetcher, account)
+    box.add("2", ("old.pdf", pdf("old")), date=ago(days=800))
+    box.add("3", ("ancient.pdf", pdf("ancient")), date=ago(days=1000))
     fetch(fetcher, account)
-    assert box.asked[0] == ago(days=30)
-    assert abs(box.asked[1] - (datetime.now(timezone.utc) - OVERLAP)) < timedelta(seconds=10)
+    assert inbox(fetcher) == ["new.pdf", "old.pdf"] and box.loaded == ["1", "2"]
+
+
+@pytest.mark.parametrize(
+    ("change", "noted"),
+    [({"folders": ["Bills"]}, True), ({}, False), ({"folders": ["Bills"], "default_target": SKIP}, False), ({"folders": ["Bills"], "exclude": ["agb"]}, True)],
+)
+def test_a_mail_without_a_pdf_is_noted_in_a_picked_folder(fetcher, box, change, noted):
+    box.add("1", ("logo.png", b"x"), subject="Your bill is online")
+    box.add("2", ("AGB.pdf", pdf("a")))
+    status = fetch(fetcher, add(fetcher, **change))
+    assert [(n["name"], n["note"]) for n in status["notes"]] == ([("Your bill is online", "no PDF attached")] if noted else [])
 
 
 def test_nothing_older_than_the_start_whatever_the_source_lists(fetcher, box):
@@ -119,7 +131,7 @@ def test_nothing_older_than_the_start_whatever_the_source_lists(fetcher, box):
     # As a search by day would list it (IMAP).
     run = module._Run(fetcher, fetcher.store.get(account), ago(hours=1), True, lambda: None)
     source = SimpleNamespace(refs=lambda since: iter([box.items[0].ref]))
-    assert run.all_of(source, ago(hours=1)) and inbox(fetcher) == []
+    assert run.all_of(source) and inbox(fetcher) == []
 
 
 def test_undated_items_from_before_the_start_are_left_and_later_ones_count_whatever_their_date(fetcher, box):

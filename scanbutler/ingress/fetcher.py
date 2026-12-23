@@ -27,7 +27,7 @@ from . import sources
 from .deliver import NotPdf, active_targets, clean_leftovers, deliver, finish
 from .model import MAX_FILE_BYTES, SKIP, TARGETS, Account, AuthFailed, Item, ItemError, Ref, Source, SourceError, Unavailable, is_pdf
 from .rules import decide
-from .state import DONE, FAILED, OLD, SKIPPED, Pending, State, StateLost
+from .state import DONE, FAILED, NO_PDF, OLD, SKIPPED, Pending, State, StateLost
 from .store import AccountStore, Refused
 
 log = logging.getLogger(__name__)
@@ -315,7 +315,6 @@ class Fetcher:
         progress = self.state.begin(
             account.id, since, json.dumps(sources.address(account), sort_keys=True), json.dumps(sorted(account.folders))
         )
-        started = _now()
 
         def check() -> None:
             if self.stop.is_set() or self.state.epoch != epoch or self.store.revision(account.id) != revision:
@@ -324,11 +323,11 @@ class Fetcher:
         run = _Run(self, account, progress.start, progress.baseline, check)
         with self._source(account) as source:
             try:
-                complete = run.all_of(source, progress.since)
+                complete = run.all_of(source)
             except _LimitReached:
                 complete = False
                 log.info("ingress limit reached, the rest follows with the next fetch", extra={"account": account.name, "limit": account.limit})
-        self.state.succeeded(account.id, started, complete)
+        self.state.succeeded(account.id, complete)
         return run.delivered
 
     def _finish_pending(self, account: Account) -> None:
@@ -499,12 +498,12 @@ class _Run:
         self._strange = False  # this item failed with an error nobody foresaw
         self._strange_in_a_row = 0
 
-    def all_of(self, source: Source, since: datetime) -> bool:
+    def all_of(self, source: Source) -> bool:
         """Work through the listing; True when everything in it is settled."""
         complete = True
         seen = set()
         with _foreseen():
-            for ref in source.refs(since):
+            for ref in source.refs(self.start):
                 self.check()
                 key = _key(ref.key)
                 if key in seen or (ref.date and _aware(ref.date) < self.start) or self.state.known(self.account.id, key):
@@ -593,9 +592,15 @@ class _Run:
                 notes.append((name, str(exc)))
         notes += [(a.name, f"larger than {MAX_FILE_BYTES // 2**20} MB") for a in item.attachments if self._too_large(a) and decide(account, item, a).target != SKIP]
         if not errors:
+            if not notes and not done and self._lacks_pdf(item):
+                notes = [(item.subject, NO_PDF)]
             name, note = notes[0] if notes else ("", "")
             self.state.settle(account.id, key, DONE if done else SKIPPED, item.message_id, _printable(name, 200), note)
         return errors
+
+    def _lacks_pdf(self, item: Item) -> bool:
+        """Whether to say that a mail held no PDF: only in picked folders, since in an inbox most mails have none."""
+        return bool(self.account.folders) and not any(map(is_pdf, item.attachments)) and decide(self.account, item, None).target != SKIP
 
     @staticmethod
     def _too_large(attachment) -> bool:

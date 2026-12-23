@@ -1516,7 +1516,9 @@ simulated servers so far.
 
 - **What is fetched**: PDF attachments, or PDF files in the picked folders,
   that arrived after the start date. The start date is the moment the account
-  was set up unless you choose an earlier one. For mail accounts the text of
+  was set up unless you choose an earlier one. Mails you move into a picked
+  folder later count too, however old they are, as long as they arrived after
+  the start date. For mail accounts the text of
   the mail can be saved as a PDF too.
 - **Where it goes**: the list of excluded file names is checked first, then
   your rules from top to bottom; the first rule whose conditions all match
@@ -1535,7 +1537,11 @@ simulated servers so far.
   resume it, so the mailbox isn't locked. When a server can't be reached, it
   is tried again at growing intervals of up to an hour, or your own interval
   if that is longer. A mail or file that can't be read is left out after three
-  fetches and listed with the reason.
+  fetches and listed with the reason. In folders you picked, a mail without a
+  PDF is listed too, unless mails there are skipped.
+- **Load**: every fetch lists the mails since the start date, with their ID
+  and date only, and opens those it doesn't know yet. With an early start
+  date, avoid picking folders with tens of thousands of mails.
 
 Where the passwords are kept is under [Privacy](#privacy). What was fetched is
 recorded in `WORK_DIR/ingress/state.sqlite3`. If you delete that file,

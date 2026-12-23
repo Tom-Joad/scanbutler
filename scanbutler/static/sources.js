@@ -524,7 +524,8 @@
     $("#source-since").value = account ? account.since_local : "";
     $("#source-since-hint").textContent =
       `Nothing older is fetched. ${account ? "" : "Empty: from now on. "}Time zone: ${page.time_zone}.` +
-      (account ? " An earlier date also looks at skipped mails and files again." : "");
+      (account ? " An earlier date also looks at skipped mails and files again." : "") +
+      (kind.mail && kind.kind !== "pop" ? " Mails you move into a picked folder later count too. With an early date, avoid folders with tens of thousands of mails: every fetch lists them all." : "");
     $("#source-interval").value = account ? account.interval_minutes : 10;
     $("#source-limit").value = account ? account.limit : 50;
     form.elements.whole.value = account && account.whole_mail ? "1" : "";

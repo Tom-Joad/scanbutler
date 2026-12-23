@@ -16,7 +16,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -27,15 +27,14 @@ SKIPPED = "skipped"  # nothing in it to deliver
 OLD = "old"  # there before the start date, in a source that lists no dates
 FAILED = "failed"  # given up after several tries
 
-# Read again behind the last complete fetch: mails can arrive in a listing late.
-OVERLAP = timedelta(days=7)
+NO_PDF = "no PDF attached"
 NOTES_SHOWN = 20
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, since TEXT, address TEXT, folders TEXT, floor TEXT,
-    baseline INTEGER NOT NULL DEFAULT 0, watermark TEXT,
+    baseline INTEGER NOT NULL DEFAULT 0,
     last_fetch TEXT, last_success TEXT, error TEXT NOT NULL DEFAULT '', paused TEXT NOT NULL DEFAULT '',
     fetched INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS items (
@@ -60,7 +59,6 @@ class StateLost(RuntimeError):
 
 @dataclass(frozen=True)
 class Progress:
-    since: datetime  # what to ask the source for
     start: datetime  # nothing older counts
     baseline: bool  # the first complete fetch is done
 
@@ -178,6 +176,9 @@ class State:
     def begin(self, account: str, since: datetime, address: str, folders: str) -> Progress:
         """Note the start of a fetch; says from when to read.
 
+        Always from the account's start, not from the last fetch: an old mail
+        can be put into a picked folder at any time.
+
         Another address is another mailbox: everything known goes. An earlier
         start or other folders: what was left out is looked at again, what was
         delivered stays known.
@@ -187,29 +188,28 @@ class State:
                 raise StateLost("The record of what was fetched has been started anew")
             db.execute("INSERT OR IGNORE INTO accounts (id) VALUES (?)", (account,))
             row = db.execute("SELECT * FROM accounts WHERE id = ?", (account,)).fetchone()
-            baseline, watermark, floor = bool(row["baseline"]), row["watermark"], row["floor"]
+            baseline, floor = bool(row["baseline"]), row["floor"]
             if row["since"] is not None:
                 if row["address"] != address:
                     for table in ("items", "parts", "attempts"):
                         db.execute(f"DELETE FROM {table} WHERE account = ?", (account,))
-                    baseline, watermark, floor = False, None, None
+                    baseline, floor = False, None
                 elif (earlier := since < datetime.fromisoformat(row["since"])) or row["folders"] != folders:
                     db.execute("DELETE FROM items WHERE account = ? AND outcome != ?", (account, DONE))
-                    baseline, watermark, floor = False, None, None if earlier else floor
+                    baseline, floor = False, None if earlier else floor
             db.execute(
-                "UPDATE accounts SET since = ?, address = ?, folders = ?, floor = ?, baseline = ?, watermark = ?, last_fetch = ? WHERE id = ?",
-                (since.isoformat(), address, folders, floor, baseline, watermark, _now(), account),
+                "UPDATE accounts SET since = ?, address = ?, folders = ?, floor = ?, baseline = ?, last_fetch = ? WHERE id = ?",
+                (since.isoformat(), address, folders, floor, baseline, _now(), account),
             )
         start = max(since, datetime.fromisoformat(floor)) if floor else since
-        ask = max(start, datetime.fromisoformat(watermark) - OVERLAP) if baseline and watermark else start
-        return Progress(ask, start, baseline)
+        return Progress(start, baseline)
 
-    def succeeded(self, account: str, started: datetime, complete: bool) -> None:
-        """`complete`: everything the source listed is settled, so the next fetch needn't go back further than this one."""
+    def succeeded(self, account: str, complete: bool) -> None:
+        """`complete`: everything the source listed is settled."""
         with self._use() as db:
             db.execute("UPDATE accounts SET last_success = ?, error = '', paused = '' WHERE id = ?", (_now(), account))
             if complete:
-                db.execute("UPDATE accounts SET baseline = 1, watermark = ? WHERE id = ?", (started.isoformat(), account))
+                db.execute("UPDATE accounts SET baseline = 1 WHERE id = ?", (account,))
 
     def stopped(self, account: str, error: str, paused: str = "") -> None:
         """A fetch that ended with an error. `paused`: the account's revision whose login was refused."""
@@ -225,8 +225,10 @@ class State:
     def status(self, account: str) -> dict:
         with self._use(write=False) as db:
             row = db.execute("SELECT * FROM accounts WHERE id = ?", (account,)).fetchone()
+            # Mails without a PDF can be many; they mustn't push out what failed.
             notes = db.execute(
-                "SELECT at, name, note FROM items WHERE account = ? AND note != '' ORDER BY at DESC, rowid DESC LIMIT ?", (account, NOTES_SHOWN)
+                "SELECT at, name, note FROM items WHERE account = ? AND note != '' ORDER BY note = ?, at DESC, rowid DESC LIMIT ?",
+                (account, NO_PDF, NOTES_SHOWN),
             ).fetchall()
         return {
             "last_fetch": row["last_fetch"] if row else None,

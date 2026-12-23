@@ -165,7 +165,8 @@ instead.
   `Inbox/Invoices`. Without a choice the inbox is read, whatever it is called
   there. Junk, deleted items, drafts and the outbox are never read, nor are
   the folders inside them.
-- A mail that is moved to another folder counts as the same mail.
+- A mail that is moved to another folder counts as the same mail, so what was
+  delivered isn't delivered again.
 - `HTTPS_PROXY` and `NO_PROXY` apply. For additional public authorities set
   `SSL_CERT_FILE`; `REQUESTS_CA_BUNDLE` has no effect.
 

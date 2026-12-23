@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scanbutler.ingress.state import DONE, FAILED, OLD, OVERLAP, SKIPPED, Pending, State, StateLost
+from scanbutler.ingress.state import DONE, FAILED, NO_PDF, OLD, SKIPPED, Pending, State, StateLost
 
 from .fake_ingress import NOW, ago
 
@@ -27,14 +27,22 @@ def test_the_file_is_private_and_uses_no_wal(state):
     assert state._db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
 
 
-def test_the_window_moves_only_after_a_complete_fetch(state):
+def test_every_fetch_starts_at_the_start_date(state):
     since = ago(days=30)
-    assert (begin(state).since, begin(state).baseline) == (since, False)
-    state.succeeded(A, NOW, complete=False)
-    assert begin(state).since == since
-    state.succeeded(A, NOW, complete=True)
-    assert (begin(state).since, begin(state).start, begin(state).baseline) == (NOW - OVERLAP, since, True)
-    assert begin(state, ago(days=1)).since == ago(days=1)  # a later start counts
+    assert (begin(state).start, begin(state).baseline) == (since, False)
+    state.succeeded(A, complete=False)
+    assert (begin(state).start, begin(state).baseline) == (since, False)
+    state.succeeded(A, complete=True)
+    assert (begin(state).start, begin(state).baseline) == (since, True)
+    assert begin(state, ago(days=1)).start == ago(days=1)  # a later start counts
+
+
+def test_mails_without_a_pdf_do_not_push_out_failures(state):
+    state.settle(A, "bad", FAILED, name="bad.pdf", note="cut off")
+    for number in range(30):
+        state.settle(A, str(number), SKIPPED, name="Hello", note=NO_PDF)
+    notes = state.status(A)["notes"]
+    assert (len(notes), notes[0]["name"], notes[1]["note"]) == (20, "bad.pdf", NO_PDF)
 
 
 @pytest.mark.parametrize(
@@ -45,14 +53,14 @@ def test_what_a_change_of_the_account_makes_new_again(state, change, left):
     begin(state)
     for outcome in (DONE, OLD, SKIPPED, FAILED):
         state.settle(A, outcome, outcome)
-    state.succeeded(A, NOW, complete=True)
+    state.succeeded(A, complete=True)
 
     progress = begin(state, **change)
 
     assert [key for key in ("done", "failed", "old", "skipped") if state.known(A, key)] == left
     assert progress.baseline is (len(left) == 4)
     if len(left) < 4:
-        assert progress.since == change.get("since", ago(days=30))
+        assert progress.start == change.get("since", ago(days=30))
 
 
 def test_only_a_delivered_mail_counts_in_its_other_folders(state):
@@ -104,11 +112,11 @@ def test_a_damaged_database_starts_anew_from_now(state, caplog):
 
     again = State(state.path)  # also after a restart in between
     again.claim_reset([A])
-    assert begin(again).since >= NOW and begin(again).start >= NOW
-    assert begin(again, account=B).since == ago(days=30)  # one set up later
-    assert begin(again, ago(days=60)).since == ago(days=60)  # asked for by the user
+    assert begin(again).start >= NOW
+    assert begin(again, account=B).start == ago(days=30)  # one set up later
+    assert begin(again, ago(days=60)).start == ago(days=60)  # asked for by the user
     again.claim_reset([A, B])
-    assert begin(again, account=B).since == ago(days=30)
+    assert begin(again, account=B).start == ago(days=30)
 
 
 def test_damage_inside_the_file_is_noticed_at_the_start(state):

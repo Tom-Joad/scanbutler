@@ -298,7 +298,7 @@ class _MailSource:
             "$select": "id,receivedDateTime",
             "$filter": f"receivedDateTime ge {since.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}",
             "$orderby": "receivedDateTime asc",
-            "$top": "100",
+            "$top": "500",  # the whole list is read with every fetch
         }
         address = f"{self._root()}/mailFolders/{_segment(identifier)}/messages"
         for message in self._graph.pages(address, query, SourceError(f'The folder "{path[:200]}" is no longer there')):
