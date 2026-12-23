@@ -13,6 +13,7 @@ from PIL import Image
 
 from scanbutler import api, images
 from scanbutler.config import Settings
+from scanbutler.ingress.upload import sniff
 from scanbutler.tokens import TokenError, TokenStore
 
 PDF = b"%PDF-1.7\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
@@ -274,13 +275,13 @@ def test_image_resolution(tmp_path, size, dpi, expected):
 
 
 def test_sniff():
-    assert api.sniff(b"%PDF-1.4") == "pdf"
-    assert api.sniff(b"\xff\xd8\xff\xe0") == "jpg"
-    assert api.sniff(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "webp"
-    assert api.sniff(b"<html>") is None
+    assert sniff(b"%PDF-1.4") == "pdf"
+    assert sniff(b"\xff\xd8\xff\xe0") == "jpg"
+    assert sniff(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "webp"
+    assert sniff(b"<html>") is None
     buffer = io.BytesIO()
     Image.new("L", (10, 10)).save(buffer, "PNG")
-    assert api.sniff(buffer.getvalue()[:16]) == "png"
+    assert sniff(buffer.getvalue()[:16]) == "png"
 
 
 def test_mistral_errors_from_page_records(tmp_path):

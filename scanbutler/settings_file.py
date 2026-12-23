@@ -227,7 +227,7 @@ FIELDS: tuple[Field, ...] = (
     # ---- HTTP API ----
     Field("API_ENABLED", "api", BOOL, "HTTP API", "Other programs send a file and get a searchable PDF back. Tokens: docker exec scanbutler scanbutler token add NAME.", "false"),
     Field("API_TEXT_SOURCE", "api", CHOICE, "API provider", "Who reads the pages next to Tesseract. Required when more than one provider is set up.", "the provider that is set up", PROVIDERS),
-    Field("API_MAX_UPLOAD_MB", "api", NUMBER, "Largest file", "Megabytes.", "100"),
+    Field("API_MAX_UPLOAD_MB", "api", NUMBER, "Largest file", "Megabytes. The upload page has the same limit, also with the API off.", "100"),
     Field("API_RESULT_HOURS", "api", NUMBER, "Keep results", "Hours a finished job is kept (at least 1).", "24"),
     # ---- Maintenance ----
     Field("WORK_RETENTION_DAYS", "maintenance", NUMBER, "Keep work folders", "Days after which a processed file's work folder is deleted; rebuild works until then. 0 keeps everything.", "30"),

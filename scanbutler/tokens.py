@@ -14,13 +14,14 @@ import logging
 import re
 import secrets
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .fileio import locked, write_private
+from .ingress.model import TARGETS
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +46,24 @@ class Token:
     name: str
     sha256: str
     created_at: str
+    # Inputs POST /api/v1/documents may put files into. None for tokens made
+    # before there were targets, or changed by such a version, which drops them.
+    targets: tuple[str, ...] = ()
+
+
+def parse_targets(text: str) -> tuple[str, ...]:
+    """Targets from a comma-separated list; empty or "none" for no targets."""
+    names = {part.strip() for part in text.split(",") if part.strip()}
+    if names == {"none"}:
+        return ()
+    if unknown := sorted(names - set(TARGETS)):
+        raise TokenError(f"unknown target {', '.join(unknown)}; use {', '.join(TARGETS)} or none")
+    return tuple(name for name in TARGETS if name in names)
+
+
+def _known_targets(value: object) -> tuple[str, ...]:
+    """The targets as stored. What isn't one (hand-edited, a later version's) allows nothing."""
+    return tuple(name for name in TARGETS if name in value) if isinstance(value, list) else ()
 
 
 class TokensUnreadable(TokenError):
@@ -70,7 +89,7 @@ class TokenStore:
             self._seen = seen  # look at this version of the file once, not on every request
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
-                self._tokens = [Token(t["name"], t["sha256"], t.get("created_at", "")) for t in data.get("tokens", [])]
+                self._tokens = [Token(t["name"], t["sha256"], t.get("created_at", ""), _known_targets(t.get("targets"))) for t in data.get("tokens", [])]
                 self._unreadable = False
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 # Hand-edited, or cut off by something outside this program.
@@ -87,6 +106,11 @@ class TokenStore:
 
     def check(self, token: str) -> str | None:
         """The name the token belongs to, or None."""
+        found = self.find(token)
+        return found.name if found else None
+
+    def find(self, token: str) -> Token | None:
+        """The stored entry of the token, or None."""
         if not token.startswith(PREFIX):
             return None
         digest = _digest(token)
@@ -94,7 +118,7 @@ class TokenStore:
         for known in self.tokens():
             # Compare against every entry, so the time taken says nothing.
             if hmac.compare_digest(known.sha256, digest):
-                found = known.name
+                found = known
         return found
 
     def _save(self, tokens: list[Token]) -> None:
@@ -113,7 +137,7 @@ class TokenStore:
         with locked(self.path.with_name(self.path.name + ".lock")), self._lock:
             yield
 
-    def add(self, name: str) -> str:
+    def add(self, name: str, targets: Iterable[str] = ()) -> str:
         """Create a token for `name` and return it; it can't be shown again."""
         if not NAME.match(name):
             raise TokenError("names are 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit")
@@ -122,8 +146,15 @@ class TokenStore:
             if any(t.name == name for t in tokens):
                 raise TokenError(f"a token named {name!r} exists; remove it first to replace it")
             token = PREFIX + secrets.token_urlsafe(32)
-            self._save([*tokens, Token(name, _digest(token), _now())])
+            self._save([*tokens, Token(name, _digest(token), _now(), tuple(targets))])
             return token
+
+    def set_targets(self, name: str, targets: Iterable[str]) -> None:
+        with self._changing():
+            tokens = self._fresh()
+            if not any(t.name == name for t in tokens):
+                raise TokenError(f"no token named {name!r}")
+            self._save([replace(t, targets=tuple(targets)) if t.name == name else t for t in tokens])
 
     def remove(self, name: str) -> None:
         with self._changing():

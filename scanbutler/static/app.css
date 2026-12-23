@@ -384,6 +384,11 @@ pre {
 }
 
 @media (max-width: 560px) {
+  /* The links take two lines here. */
+  .bar nav {
+    row-gap: var(--space-4);
+  }
+
   main {
     padding-top: var(--space-34);
   }
@@ -921,4 +926,176 @@ table.usage td:first-child {
 .fill-preview tr.is-changed td:last-child {
   color: var(--text-strong);
   font-weight: 600;
+}
+
+/* Upload page: the target, the drop zone, one line per file. */
+
+.upload {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-26);
+}
+
+.upload-target {
+  max-width: 440px;
+}
+
+.upload-target select {
+  width: 100%;
+  min-height: 48px;
+}
+
+.dropzone {
+  padding: var(--space-34) var(--space-22);
+  border: var(--stroke-structural) dashed var(--border-structural);
+  text-align: center;
+}
+
+.dropzone.is-over {
+  background: var(--sand);
+  border-style: solid;
+}
+
+.dropzone p {
+  max-width: none;
+}
+
+.dropzone-text {
+  font: var(--text-tile-title);
+  text-transform: uppercase;
+  color: var(--text-strong);
+}
+
+.dropzone .hint {
+  margin: var(--space-14) 0 0;
+}
+
+.dropzone-buttons {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-14);
+}
+
+/* The label is the button; the input stays reachable by keyboard. */
+.file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  opacity: 0;
+}
+
+.file-input:focus-visible + .btn {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.camera {
+  display: none;
+}
+
+.upload-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: var(--stroke-structural) solid var(--border-structural);
+}
+
+.upload-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-22);
+  padding: var(--space-14) 0;
+  border-bottom: var(--stroke-hairline) solid var(--border-hairline);
+}
+
+.upload-file {
+  flex: 1;
+  min-width: 0;
+}
+
+.upload-list p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.upload-list .file {
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.upload-list .what {
+  margin-top: var(--space-6);
+  font-size: 15px;
+}
+
+.upload-list .what.is-error {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.upload-list progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: var(--space-10);
+  appearance: none;
+  border: 0;
+  background: var(--sand);
+}
+
+.upload-list progress::-webkit-progress-bar {
+  background: var(--sand);
+}
+
+.upload-list progress::-webkit-progress-value {
+  background: var(--ink);
+}
+
+.upload-list progress::-moz-progress-bar {
+  background: var(--ink);
+}
+
+.upload-actions {
+  display: flex;
+  gap: var(--space-18);
+}
+
+#upload-send {
+  align-self: flex-start;
+}
+
+/* Phones and tablets: a camera button, nothing to drag. */
+@media (pointer: coarse) {
+  .camera {
+    display: inline-block;
+  }
+
+  .dropzone-text {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .dropzone {
+    padding: var(--space-22) var(--space-18);
+  }
+
+  .dropzone-buttons .btn,
+  #upload-send {
+    width: 100%;
+    text-align: center;
+  }
+
+  .upload-list li {
+    flex-wrap: wrap;
+  }
+
+  .upload-file {
+    flex-basis: 100%;
+  }
 }
