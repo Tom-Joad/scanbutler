@@ -386,6 +386,9 @@ class AccountStore:
 def view(account: Account) -> dict:
     """The account for the web interface: of its secrets only which ones are set."""
     data = asdict(account)
-    names = [f.name for f in sources.fields(account.kind) if f.secret] if account.kind in sources.REGISTRY else []
+    try:
+        names = [f.name for f in sources.fields(account.kind) if f.secret]
+    except SourceError:  # a kind this installation can't load; the other accounts are shown all the same
+        names = []
     data["secrets"] = {name: bool(account.secrets.get(name)) for name in dict.fromkeys([*names, *account.secrets])}
     return data

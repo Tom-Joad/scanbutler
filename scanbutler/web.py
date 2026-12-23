@@ -28,6 +28,7 @@ from string import Template
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
@@ -35,6 +36,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from . import __version__, backfill, fill, keycheck, logging_setup, passkeys, settings_file
 from .accounts import MAX_PASSWORD_LENGTH, PASSKEY_NAME_MAX, AccountError, Accounts, Busy, LoginThrottle, StoreUnreadable, User
 from .config import ConfigError, Profile, Settings
+from .ingress import routes as ingress_routes
 from .ingress.deliver import active_targets
 from .ingress.fetcher import Fetcher
 from .ingress.upload import LABELS, Uploads
@@ -76,6 +78,7 @@ SECURITY_HEADERS = {
 NAV = (
     ("status", "/", "Status", False),
     ("upload", "/upload", "Upload", False),
+    ("sources", "/sources", "Sources", True),
     ("log", "/log", "Log", True),
     ("fill", "/fill", "Fill", True),
     ("settings", "/settings", "Settings", False),
@@ -290,6 +293,7 @@ STATUS = Page("status", "Status · Scanbutler", "status.html")
 UPLOAD = Page("upload", "Upload · Scanbutler", "upload.html")
 SETTINGS = Page("settings", "Settings · Scanbutler", "settings.html")
 ACCOUNT = Page("account", "Account · Scanbutler", "account.html")
+SOURCES = Page("sources", "Sources · Scanbutler", "sources.html", admin_only=True)
 LOG = Page("log", "Log · Scanbutler", "log.html", admin_only=True)
 FILL = Page("fill", "Fill · Scanbutler", "fill.html", admin_only=True)
 
@@ -430,7 +434,7 @@ class WebUI:
             ],
         }
 
-    def details(self) -> dict:
+    def details(self, user: User) -> dict:
         state = self.status.snapshot()
         paused = self.status.paused_profiles()
         return {
@@ -443,6 +447,8 @@ class WebUI:
             "errors": self.status.errors(),
             # As in the queue webhook; None while nothing is counted (the page then leaves the block out).
             "usage": state.get("usage"),
+            # The admin's mail accounts and cloud folders: their names and errors are nobody else's business.
+            **({"sources": ingress_routes.rows_for_status_page(self.ingress)} if user.admin else {}),
         }
 
     def settings_json(self, user: User) -> dict:
@@ -597,6 +603,11 @@ class WebUI:
         async def _unreadable(_: Request, exc: StoreUnreadable) -> JSONResponse:
             return JSONResponse({"detail": "the web interface's user files can't be read; see the log"}, status_code=503)
 
+        @app.exception_handler(RequestValidationError)
+        async def _malformed(_: Request, exc: RequestValidationError) -> JSONResponse:
+            # Without FastAPI's "input": it would send back what was posted, passwords included.
+            return JSONResponse({"detail": [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]}, status_code=422)
+
         app.mount("/static", StaticFiles(directory=STATIC), name="static")
         app.include_router(self.router())
 
@@ -643,6 +654,10 @@ class WebUI:
         @router.get("/account", response_class=HTMLResponse)
         def account_page(request: Request):
             return page_for(request, ACCOUNT)
+
+        @router.get("/sources", response_class=HTMLResponse)
+        def sources_page(request: Request):
+            return page_for(request, SOURCES)
 
         @router.get("/log", response_class=HTMLResponse)
         def log_page(request: Request):
@@ -721,7 +736,7 @@ class WebUI:
 
         @router.get("/api/status/details")
         def status_details(user: CurrentUser) -> dict:
-            return self.details()
+            return self.details(user)
 
         # ---- documents from the browser (ingress/upload.py) --------------
 
@@ -745,6 +760,9 @@ class WebUI:
             return user
 
         Admin = Annotated[User, Depends(admin)]
+
+        # Mail accounts and cloud folders.
+        ingress_routes.add_routes(router, self, admin)
 
         @router.get("/api/log")
         def log_lines(_: Admin, since: Annotated[int, Query(ge=0)] = 0) -> dict:

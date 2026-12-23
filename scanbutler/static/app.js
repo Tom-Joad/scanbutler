@@ -28,12 +28,12 @@ async function api(method, path, body) {
 }
 
 function describe(data, response) {
-  if (response.status === 429) {
+  const detail = data && data.detail;
+  if (response.status === 429 && (response.headers.has("Retry-After") || typeof detail !== "string")) {
     const wait = Number(response.headers.get("Retry-After") || 0);
     const minutes = Math.ceil(wait / 60);
     return wait > 60 ? `Too many attempts. Try again in ${minutes} minutes.` : "Too many attempts. Try again in a moment.";
   }
-  const detail = data && data.detail;
   if (typeof detail === "string") return detail.charAt(0).toUpperCase() + detail.slice(1) + ".";
   if (Array.isArray(detail)) return "Check the fields and try again.";
   return `The server answered ${response.status}.`;
@@ -259,6 +259,22 @@ function renderUsage(usage) {
   );
 }
 
+// The admin's mail accounts and cloud folders; the server sends them to nobody else.
+const SOURCE_STATES = { ok: "OK", paused: "Paused", error: "Error", off: "Off", waiting: "Not fetched yet", fetching: "Fetching" };
+
+function sourceHead(row) {
+  const head = element("div", "input-head");
+  head.append(element("h3", "", row.name), element("span", `state is-${row.state}`, SOURCE_STATES[row.state] || row.state));
+  return head;
+}
+
+function renderSource(row) {
+  const item = element("li");
+  item.append(sourceHead(row), element("p", "meta", row.last_fetch ? `Last fetch ${when(row.last_fetch)}` : "No fetch yet"));
+  if (row.error) item.append(element("p", "what", row.error));
+  return item;
+}
+
 async function refreshStatus() {
   try {
     const data = await api("GET", "/api/status/details");
@@ -270,6 +286,9 @@ async function refreshStatus() {
     $("#no-inputs").hidden = data.profiles.length > 0;
     $("#errors").replaceChildren(...data.errors.map(renderError));
     $("#no-errors").hidden = data.errors.length > 0;
+    const sources = data.sources || [];
+    $("#sources").hidden = !sources.length;
+    $("#sources-body").replaceChildren(...sources.map(renderSource));
     $("#usage").hidden = data.usage == null;
     if (data.usage != null) renderUsage(data.usage);
     $("#updated").textContent = `Updated ${when(new Date().toISOString())} · every 10 seconds`;
