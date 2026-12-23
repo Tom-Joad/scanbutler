@@ -73,10 +73,10 @@ STYLE = """
 @page {{ size: {width}mm {height}mm; margin: {margin}mm;
         @bottom-center {{ content: counter(page) " / " counter(pages); font: {small}pt sans-serif; color: #666 }} }}
 html, body {{ margin: 0; padding: 0; background: white; color: black }}
-.x-head {{ width: 100%; border-collapse: collapse; font: {font}pt/1.35 "Liberation Sans", "DejaVu Sans", sans-serif;
+.x-head {{ width: 100%; table-layout: fixed; border-collapse: collapse; font: {font}pt/1.35 "Liberation Sans", "DejaVu Sans", sans-serif;
           border-bottom: {line}pt solid #999; margin-bottom: {gap}mm }}
 .x-head th {{ text-align: left; vertical-align: top; font-weight: normal; color: #555; white-space: nowrap;
-             width: 1%; padding: 0 {pad}mm {cell}mm 0 }}
+             width: {label}mm; padding: 0 0 {cell}mm 0 }}
 .x-head td {{ vertical-align: top; padding: 0 0 {cell}mm 0; overflow-wrap: anywhere }}
 .x-mail {{ overflow: hidden }}
 .m-body {{ font-family: "Liberation Sans", "DejaVu Sans", sans-serif; font-size: 14px; line-height: 1.35; overflow-wrap: break-word }}
@@ -162,7 +162,7 @@ def _render(job: dict, mail: ElementTree.Element, css: str, pictures, scale: flo
     style = ElementTree.SubElement(head, "style")
     style.text = STYLE.format(
         width=PAGE_WIDTH * scale, height=PAGE_HEIGHT * scale, margin=MARGIN * scale, font=9.5 * scale, small=7.5 * scale,
-        line=0.5 * scale, gap=5 * scale, cell=1 * scale, pad=4 * scale,
+        line=0.5 * scale, gap=5 * scale, cell=1 * scale, label=25 * scale,
     )
     ElementTree.SubElement(head, "style").text = css
     body = ElementTree.SubElement(html, "body")
