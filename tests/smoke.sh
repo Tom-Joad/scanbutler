@@ -30,7 +30,7 @@ PUID=$(id -u); PGID=$(id -g)
 [[ $PUID != 0 ]] || { PUID=1000; PGID=1000; }
 
 cleanup() {
-    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker rm -fv "$NAME" >/dev/null 2>&1 || true
     # The container writes some files as root, which the
     # calling user can't remove; clean up through a container.
     docker run --rm --entrypoint sh -v "$WORK:/w" "$IMAGE" -c 'rm -rf /w/*' >/dev/null 2>&1 || true
@@ -89,7 +89,7 @@ echo "== without an API key the container stops with a configuration error namin
 docker run -d --name "$NAME" "$IMAGE" >/dev/null
 wait_stopped || fail "the container keeps running without an API key"
 in_log '^ERROR: ANTHROPIC_API_KEY' || fail "no ERROR message naming ANTHROPIC_API_KEY without a key"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 
 echo "== both keys and no provider chosen: the container stops with a configuration error"
 docker run -d --name "$NAME" -e MISTRAL_API_KEY="$SECRET" -e ANTHROPIC_API_KEY="$SECRET-claude" "$IMAGE" >/dev/null
@@ -99,7 +99,7 @@ wait_stopped || fail "the container keeps running with both keys and no provider
 in_log '^WARNING: provider not chosen, nothing is processed' || fail "no WARNING with both keys"
 in_log '^ERROR: MISTRAL_API_KEY and ANTHROPIC_API_KEY are both set.*nothing is processed.*LLM_PROVIDER' \
     || fail "no ERROR naming LLM_PROVIDER with both keys"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 
 echo "== OCR only: no key needed with the stacks off and SCANNER_NAMING=off"
 docker run -d --name "$NAME" -e STACKS_ENABLED=false -e SCANNER_NAMING=off "$IMAGE" >/dev/null
@@ -109,14 +109,14 @@ for _ in $(seq 1 60); do
 done
 in_log '"event":"starting"' || fail "no start without a key in OCR-only mode"
 if in_log '"event":"config_invalid"'; then fail "configuration error in OCR-only mode"; fi
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 
 echo "== a misspelt language stops the container with a configuration error"
 docker run -d --name "$NAME" -e MISTRAL_API_KEY="$SECRET" -e OCRMYPDF_LANGUAGES=deu+ger "$IMAGE" >/dev/null
 wait_stopped || fail "the container keeps running with OCRMYPDF_LANGUAGES=deu+ger"
 in_log "^ERROR: OCRMYPDF_LANGUAGES: unknown language 'ger' \\(did you mean 'deu'\\?\\)" \
     || fail "no ERROR message for OCRMYPDF_LANGUAGES=deu+ger"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 
 echo "== a language that can't be downloaded is left out"
 docker run -d --name "$NAME" -e MISTRAL_API_KEY="$SECRET" -e MISTRAL_API_BASE=http://127.0.0.1:9 \
@@ -128,7 +128,7 @@ done
 in_log '"event":"language not available, left out".*"language":"por"' || fail "no warning for the missing language"
 in_log '"event":"languages ready","languages":"deu\+eng".*"missing":\["por"\]' || fail "por wasn't left out"
 [[ $(docker inspect -f '{{.State.Status}}' "$NAME") == running ]] || fail "stopped without the language"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 
 echo "== the key check at start: a rejected key and an unknown model stop the container"
 # The fake Claude runs before /init, so it answers the check: with
@@ -147,12 +147,12 @@ out=$(docker logs "$NAME" 2>&1)
     || fail "the key check is logged before the starting line"
 if in_log '"event":"watching inbox"'; then fail "the watcher started with a rejected key"; fi
 if in_log "$SECRET-claude"; then fail "the Anthropic key is in the log"; fi
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 start_fake_claude -e ANTHROPIC_LLM_MODEL=unknown-model
 wait_stopped || fail "the container keeps running with an unknown model"
 in_log '"level":"ERROR","event":"model_unknown","provider":"claude","model":"unknown-model"' || fail "no model_unknown ERROR"
 in_log '"level":"INFO","event":"api_key_ok","provider":"claude","model":"claude-haiku-5-5"' || fail "no api_key_ok for the OCR model"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 
 echo "== start (downloads fra; both Paperless inputs and tag sharing on)"
 mkdir -p "$WORK/config" "$WORK/data"
@@ -292,7 +292,7 @@ for secret in "$SECRET" "$PL_SECRET" "$PL2_SECRET"; do
 done
 
 echo "== the API returns a searchable PDF with Mistral's text where Tesseract read nothing"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 start_api() {
     docker run -d --name "$NAME" -e PUID="${1:-$PUID}" -e PGID="${2:-$PGID}" -e API_ENABLED=true -e MISTRAL_API_KEY="$SECRET" \
         -e MISTRAL_API_BASE=http://127.0.0.1:8999 -e STACKS_ENABLED=false \
@@ -327,7 +327,7 @@ if in_log "$token"; then fail "the API token is in the log"; fi
 echo "== the token and a finished job survive a re-created container"
 kept=$(docker exec "$NAME" python3 /tests/api_roundtrip.py "$token" keep 2>&1) || fail "api round trip: $kept"
 job=$(tail -n 1 <<<"$kept")
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 start_api
 for _ in $(seq 40); do docker exec "$NAME" test -f /tmp/scanbutler.heartbeat && break; sleep 1; done
 job_status() {
@@ -341,7 +341,7 @@ status=$(job_status) || fail "job lookup after re-create: $status"
 [[ $status == "200 done" ]] || fail "after re-creating the container the job says: $status"
 
 echo "== a changed PUID/PGID hands /config over; the token and the job still work"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 NEW_PUID=$((PUID + 1)); NEW_PGID=$((PGID + 1))
 start_api "$NEW_PUID" "$NEW_PGID"
 for _ in $(seq 40); do docker exec "$NAME" test -f /tmp/scanbutler.heartbeat && break; sleep 1; done
@@ -357,7 +357,7 @@ calls=$(docker exec "$NAME" sh -c 'wc -l < /tmp/fake-mistral-calls')
 [[ $calls == 1 ]] || fail "Mistral was asked $calls times for one refused page"
 
 echo "== the API with Claude: Tesseract's lines corrected, a missing line added"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 CLAUDE_SECRET=smoke-test-anthropic-key-$$
 docker run -d --name "$NAME" -e PUID="$PUID" -e PGID="$PGID" -e API_ENABLED=true -e ANTHROPIC_API_KEY="$CLAUDE_SECRET" \
     -e ANTHROPIC_API_BASE=http://127.0.0.1:8998/v1 -e STACKS_ENABLED=false -e SCANNER_ENABLED=false \
@@ -378,7 +378,7 @@ calls=$(docker exec "$NAME" sh -c 'wc -l < /tmp/fake-claude-calls')
 [[ $calls == 1 ]] || fail "Claude was asked $calls times for one refused page"
 
 echo "== a taken API port stops the service instead of leaving it half running"
-docker rm -f "$NAME" >/dev/null
+docker rm -fv "$NAME" >/dev/null
 docker run -d --name "$NAME" -e API_ENABLED=true -e API_PORT=8080 -e MISTRAL_API_KEY="$SECRET" \
     -e MISTRAL_API_BASE=http://127.0.0.1:9 -e STACKS_ENABLED=false -e SCANNER_ENABLED=false --entrypoint sh "$IMAGE" -c \
     'python3 -c "import socket,time; s=socket.socket(); s.bind((\"0.0.0.0\", 8080)); s.listen(); time.sleep(600)" &
