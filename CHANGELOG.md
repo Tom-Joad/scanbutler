@@ -12,6 +12,10 @@ layout, a changed webhook payload) only comes with a new major version.
   flaws that crafted PDF files could trigger. Since 2.8.0 such files can also
   arrive by mail or from a cloud folder.
 
+### Changed
+- The README, the Unraid template's overview and the image description put
+  scanning and mail to Paperless-ngx first; splitting stacks comes after.
+
 ## [2.8.0] - 2026-12-23
 
 Scanbutler is now called Documentbutler. Existing installations keep working
