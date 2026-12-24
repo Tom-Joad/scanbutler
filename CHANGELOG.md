@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
-## [Unreleased]
+## [2.8.1] - 2026-12-24
 
 ### Security
 - pikepdf 10.19.0 bundles qpdf 12.4.4, which fixes CVE-2026-147285 and other
@@ -1331,6 +1331,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.8.1]: https://github.com/Tom-Joad/documentbutler/compare/v2.8.0...v2.8.1
 [2.8.0]: https://github.com/Tom-Joad/documentbutler/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.4...v2.7.0
 [2.6.4]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.3...v2.6.4
