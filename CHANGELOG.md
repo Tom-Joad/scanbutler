@@ -5,6 +5,13 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Security
+- pikepdf 10.19.0 bundles qpdf 12.4.4, which fixes CVE-2026-147285 and other
+  flaws that crafted PDF files could trigger. Since 2.8.0 such files can also
+  arrive by mail or from a cloud folder.
+
 ## [2.8.0] - 2026-12-23
 
 Scanbutler is now called Documentbutler. Existing installations keep working
