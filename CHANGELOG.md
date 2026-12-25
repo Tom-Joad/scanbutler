@@ -5,7 +5,7 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
-## [2.8.2] - Unreleased
+## [2.8.2] - 2026-12-25
 
 ### Security
 - A login that checked the old password while it was being changed no longer
@@ -1352,6 +1352,7 @@ First public release.
 - Review files and hand-editable split plans with `stacksplit rebuild`.
 - Request throttling and an Unraid template.
 
+[2.8.2]: https://github.com/Tom-Joad/documentbutler/compare/v2.8.1...v2.8.2
 [2.8.1]: https://github.com/Tom-Joad/documentbutler/compare/v2.8.0...v2.8.1
 [2.8.0]: https://github.com/Tom-Joad/documentbutler/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/Tom-Joad/scanbutler/compare/v2.6.4...v2.7.0
