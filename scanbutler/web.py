@@ -387,7 +387,8 @@ class WebUI:
     @contextmanager
     def attempt(self, name: str | None, request: Request, what: str) -> Iterator[Callable[[], None]]:
         """A counted login attempt; call the yielded function when it succeeded.
-        A busy server checked nothing, so that attempt is taken back too."""
+        A busy server or a full disk is no wrong password, so that attempt is
+        taken back too."""
         token = self.count(self.throttle, name, request, what)
 
         def succeeded() -> None:
@@ -395,17 +396,20 @@ class WebUI:
 
         try:
             yield succeeded
-        except Busy:
+        except (Busy, OSError):
             succeeded()
             raise
 
-    def confirm_password(self, request: Request, user: User, password: str) -> None:
-        """The current password, for changes a stolen session must not make; counted like a login."""
+    def confirm_password(self, request: Request, user: User, password: str) -> str:
+        """The current password, for changes a stolen session must not make;
+        counted like a login. Returns the hash it matched."""
         with self.attempt(user.name, request, "wrong passwords") as succeeded:
-            if not self.accounts.verify(user.id, password):
+            checked_hash = self.accounts.verify(user.id, password)
+            if checked_hash is None:
                 log.warning("password_check_failed", extra={"user_id": user.id})
                 raise HTTPException(400, "the current password is wrong")
             succeeded()
+        return checked_hash
 
     def passkey_origin(self) -> None:
         if not self.passkeys_on:
@@ -418,7 +422,15 @@ class WebUI:
             raise HTTPException(429, "too many logins at the same time, try again later", headers={"Retry-After": "60"}) from None
 
     def log_in(self, request: Request, response: Response, user: User, method: str) -> dict:
-        self.set_cookie(request, response, self.accounts.start_session(user.id, self.settings.web_session_days))
+        try:
+            token = self.accounts.start_session(user.id, self.settings.web_session_days, user.checked_hash)
+        except OSError as exc:
+            log.error("session_write_failed", extra={"error": str(exc)[:200]})
+            raise HTTPException(503, "the login can't be saved: is the disk full?") from None
+        if token is None:
+            log.warning("login_failed", extra={"client": self.client_of(request)})
+            raise HTTPException(401, "wrong user name or password")
+        self.set_cookie(request, response, token)
         log.info("login_succeeded", extra={"user_id": user.id, "client": self.client_of(request), "method": method})
         return {"name": user.name}
 
@@ -705,7 +717,11 @@ class WebUI:
         def logout(request: Request, response: Response) -> None:
             token = request.cookies.get(COOKIE)
             if token:
-                self.accounts.end_session(token)
+                try:
+                    self.accounts.end_session(token)
+                except OSError as exc:
+                    # Disk full: at least this browser forgets the session.
+                    log.warning("session_write_failed", extra={"error": str(exc)[:200]})
             response.delete_cookie(COOKIE, path="/")
 
         @router.post("/api/session/passkey/options")
@@ -866,13 +882,15 @@ class WebUI:
 
         @router.post("/api/account/password", status_code=204)
         def change_password(body: PasswordChange, user: CurrentUser, request: Request, response: Response) -> None:
-            self.confirm_password(request, user, body.current)
+            checked_hash = self.confirm_password(request, user, body.current)
             try:
-                self.accounts.set_password(user.id, body.new)
+                new_hash = self.accounts.set_password(user.id, body.new, checked_hash)
             except AccountError as exc:
                 raise HTTPException(400, str(exc)) from None
             # Every session ended with the change; this one goes on with a new token.
-            self.set_cookie(request, response, self.accounts.start_session(user.id, self.settings.web_session_days))
+            session = self.accounts.start_session(user.id, self.settings.web_session_days, new_hash)
+            if session is not None:  # None: changed once more meanwhile
+                self.set_cookie(request, response, session)
             log.info("password_changed", extra={"user_id": user.id})
 
         @router.put("/api/account/password-login")

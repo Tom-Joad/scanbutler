@@ -25,7 +25,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -56,6 +56,8 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 MAX_SESSIONS = 1000
 # A session is extended (and the file written) at most this often.
 EXTEND_AFTER = timedelta(hours=1)
+# After an extension that couldn't be written (disk full), the next try waits this long (seconds).
+EXTEND_PAUSE = 300.0
 PASSKEY_NAME_MAX = 60
 MAX_PASSKEYS = 20
 
@@ -194,7 +196,13 @@ class JsonFile:
                     if not isinstance(data, dict):
                         raise ValueError("not a JSON object")
                     self._data, self._broken = data, False
-                except (OSError, ValueError) as exc:
+                except OSError as exc:
+                    # Says nothing about the file: the next load tries again.
+                    if not self._broken:
+                        log.error("web file unreadable", extra={"file": self.path.name, "error": f"{type(exc).__name__}: {exc}"[:200]})
+                    self._broken, self._seen = True, None
+                    raise StoreUnreadable(f"{self.path.name} can't be read") from exc
+                except ValueError as exc:
                     if not self._broken or seen != self._seen:  # once per version of the file
                         log.error("web file unreadable", extra={"file": self.path.name, "error": f"{type(exc).__name__}: {exc}"[:200]})
                     self._broken = True
@@ -219,6 +227,8 @@ class User:
     password_login: bool
     passkeys: int
     created_at: str
+    # What the password was checked against; only authenticate() fills it.
+    checked_hash: str = field(default="", repr=False, compare=False)
 
 
 def _user(row: dict) -> User:
@@ -243,6 +253,7 @@ class Accounts:
         self.folder = folder
         self._users = JsonFile(folder / "users.json", {"users": []})
         self._sessions = JsonFile(folder / "sessions.json", {"sessions": []})
+        self._extend_paused_until = 0.0
 
     def _locked(self):
         """Exclusive against this process's threads and other processes (`docker exec`)."""
@@ -321,7 +332,9 @@ class Accounts:
                 if row.get("admin") and data["users"] and not any(u.get("admin") for u in data["users"]):
                     # Someone must still be able to change the settings: the oldest user.
                     min(data["users"], key=lambda u: u["id"])["admin"] = True
-            self._end_sessions(row["id"])
+                # Before the users are written, here and below: on a disk that
+                # fills up in between, no old session outlasts the change.
+                self._end_sessions(row["id"])
         return _user(row)
 
     def reset_user(self, name: str, password: str) -> User:
@@ -332,18 +345,23 @@ class Accounts:
             with self._change(self._users) as data:
                 row = self._require_named(data, name)
                 row.update(password_hash=password_hash, password_login=True, updated_at=now())
-            self._end_sessions(row["id"])
+                self._end_sessions(row["id"])
         return _user(row)
 
-    def set_password(self, user_id: int, password: str) -> None:
-        """Change a password and end every session of that user."""
+    def set_password(self, user_id: int, password: str, checked_hash: str = "") -> str:
+        """Change a password, end every session of that user, and return the
+        new hash. With `checked_hash` refused when the password was changed
+        since that one was checked."""
         check_password(password)
         password_hash = hash_password(password)
         with self._locked():
             with self._change(self._users) as data:
                 row = self._require(data, user_id)
+                if checked_hash and row.get("password_hash") != checked_hash:
+                    raise AccountError("the current password is wrong")
                 row.update(password_hash=password_hash, updated_at=now())
-            self._end_sessions(user_id)
+                self._end_sessions(user_id)
+        return password_hash
 
     def set_password_login(self, user_id: int, enabled: bool) -> User:
         """Password login on or off; off only while the user has a passkey."""
@@ -375,7 +393,10 @@ class Accounts:
                 # A weaker hash is quicker to check: without this, the time of
                 # a wrong password would tell that the name exists.
                 if weaker:
-                    verify_password(password, _DUMMY_HASH)
+                    try:
+                        verify_password(password, _DUMMY_HASH)
+                    except Busy:
+                        pass  # the password was checked and is wrong: that counts
                 return None, False
             new_hash = None
             if weaker:
@@ -393,16 +414,17 @@ class Accounts:
                 if current is None or current.get("password_hash") != stored:
                     return None, False
                 current.update(password_hash=new_hash, updated_at=now())
-        user = _user(row)
+        user = replace(_user(row), checked_hash=new_hash or stored)
         return user, user.password_login
 
-    def verify(self, user_id: int, password: str) -> bool:
-        """The current password of a logged-in user, also while password login is off."""
+    def verify(self, user_id: int, password: str) -> str | None:
+        """The current password of a logged-in user, also while password login
+        is off: the hash it matched, or None."""
         row = self._row(self._users.load(), user_id)
         if row is None:
-            return False
+            return None
         user, _ = self.authenticate(row["name"], password)
-        return user is not None and user.id == user_id
+        return user.checked_hash if user is not None and user.id == user_id else None
 
     # ---- passkeys --------------------------------------------------------
 
@@ -475,10 +497,17 @@ class Accounts:
 
     # ---- sessions --------------------------------------------------------
 
-    def start_session(self, user_id: int, days: int) -> str:
+    def start_session(self, user_id: int, days: int, checked_hash: str = "") -> str | None:
+        """A new session's token. With `checked_hash` (a login by password)
+        None when the password was changed since it was checked: the change
+        ended the user's sessions, and this one must not outlast it."""
         token = secrets.token_urlsafe(32)
         moment = datetime.now(timezone.utc)
         with self._locked(), self._change(self._sessions) as data:
+            if checked_hash:
+                row = self._row(self._users.load(fresh=True), user_id)
+                if row is None or row.get("password_hash") != checked_hash:
+                    return None
             current = iso(moment)
             # Expired sessions are cleared here rather than by a timer.
             sessions = [s for s in data.get("sessions", []) if s.get("expires_at", "") > current]
@@ -522,8 +551,7 @@ class Accounts:
             return None, False
         moment = datetime.now(timezone.utc)
         if found.get("expires_at", "") <= iso(moment):
-            self.end_session(token)
-            return None, False
+            return None, False  # start_session() clears it away
         user = self.user(found["user_id"])
         if user is None:
             return None, False
@@ -531,13 +559,20 @@ class Accounts:
             stale = _parse(found["last_seen_at"]) < moment - EXTEND_AFTER
         except (KeyError, ValueError):
             stale = True
-        if not stale:
+        if not stale or time.monotonic() < self._extend_paused_until:
             return user, False
         # A sliding expiry, written at most once an hour to keep reads cheap.
-        with self._locked(), self._change(self._sessions) as data:
-            for session in data.get("sessions", []):
-                if session.get("sha256") == digest:
-                    session.update(last_seen_at=iso(moment), expires_at=iso(moment + timedelta(days=days)))
+        try:
+            with self._locked(), self._change(self._sessions) as data:
+                for session in data.get("sessions", []):
+                    if session.get("sha256") == digest:
+                        session.update(last_seen_at=iso(moment), expires_at=iso(moment + timedelta(days=days)))
+        except OSError as exc:
+            # A full or read-only disk logs nobody out: the session stays
+            # valid until its old expiry.
+            self._extend_paused_until = time.monotonic() + EXTEND_PAUSE
+            log.warning("session_write_failed", extra={"error": str(exc)[:200]})
+            return user, False
         return user, True
 
 

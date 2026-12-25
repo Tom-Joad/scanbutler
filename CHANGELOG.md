@@ -5,6 +5,23 @@ All notable changes to this project are listed here. Versions follow
 needs action when upgrading (a renamed or removed setting, a different folder
 layout, a changed webhook payload) only comes with a new major version.
 
+## [Unreleased]
+
+### Security
+- A login that checked the old password while it was being changed no longer
+  gets a session, and a password change can't undo a reset made meanwhile.
+- A wrong password always counts towards the lockout, also when memory runs out
+  during the check. This only concerned accounts with an older, weaker password
+  hash, which no released version ever stored.
+
+### Fixed
+- A full or read-only disk no longer logs anyone out or breaks the pages: a
+  session that can't be extended stays valid until its old expiry, and the
+  log warns.
+- On a full disk, a login says so instead of failing without a word, and
+  logging out removes the session from the browser.
+- One failed read of the user file no longer keeps everyone out until a restart.
+
 ## [2.8.1] - 2026-12-24
 
 ### Security

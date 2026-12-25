@@ -223,6 +223,102 @@ def test_scrypt_out_of_memory_is_busy_not_a_wrong_password(client, monkeypatch):
     assert log_in(client).status_code == 200
 
 
+def test_out_of_memory_for_the_dummy_hash_still_counts_as_a_wrong_password(client, monkeypatch):
+    """A weaker stored hash fits into memory, the dummy hash after it doesn't:
+    the password was checked, so guessing must run into the lockout."""
+    monkeypatch.setattr(accounts_module, "_N", 2**9)
+    monkeypatch.setattr(accounts_module, "_DUMMY_HASH", accounts_module._DUMMY_HASH.replace(f"${2**8}$", f"${2**9}$"))
+    real = accounts_module.hashlib.scrypt
+
+    def little_memory(*args, n, **kwargs):
+        if n > 2**8:
+            raise ValueError("memory limit exceeded")
+        return real(*args, n=n, **kwargs)
+
+    monkeypatch.setattr(accounts_module.hashlib, "scrypt", little_memory)
+    for _ in range(5):
+        assert log_in(client, password="wrong password").status_code == 401
+    assert int(log_in(client).headers["Retry-After"]) > 1  # locked, not just busy
+
+
+def full_disk(monkeypatch) -> list:
+    """Writing the user and session files fails; returns the tries."""
+    tries = []
+
+    def full(*args):
+        tries.append(1)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(accounts_module, "write_private", full)
+    return tries
+
+
+def test_a_full_disk_logs_nobody_out(client, web_settings, monkeypatch):
+    log_in(client)
+    path = web_settings.work_dir / "web" / "sessions.json"
+    data = json.loads(path.read_text())
+    data["sessions"][0]["last_seen_at"] = "2020-01-01T00:00:00.000Z"
+    path.write_text(json.dumps(data))
+    tries = full_disk(monkeypatch)
+    for _ in range(3):
+        answer = client.get("/api/account")
+        assert answer.status_code == 200 and "set-cookie" not in answer.headers
+    assert len(tries) == 1  # not on every request
+    data["sessions"][0]["expires_at"] = "2020-01-01T00:00:00.000Z"
+    path.write_text(json.dumps(data))
+    assert client.get("/api/account").status_code == 401
+
+
+def test_a_full_disk_at_login_and_logout(client, monkeypatch):
+    log_in(client)
+
+    with monkeypatch.context() as m:
+        full_disk(m)
+        answer = client.delete("/api/session")
+        assert answer.status_code == 204 and "Max-Age=0" in answer.headers["set-cookie"]
+        for _ in range(6):
+            assert log_in(client).status_code == 503
+    assert log_in(client).status_code == 200  # none of them counted
+
+
+def test_one_failed_read_of_the_users_is_not_remembered(tmp_path, monkeypatch):
+    store = Accounts(tmp_path / "web")
+    store.add_user("anna", PASSWORD)
+
+    def broken(*args, **kwargs):
+        raise OSError(5, "Input/output error")
+
+    with monkeypatch.context() as m:
+        m.setattr(accounts_module.Path, "read_text", broken)
+        with pytest.raises(accounts_module.StoreUnreadable):
+            store._users.load(fresh=True)
+    assert [u.name for u in store.users()] == ["anna"]
+
+
+def test_a_reset_meanwhile_beats_a_password_change(tmp_path):
+    store = Accounts(tmp_path / "web")
+    anna = store.add_user("anna", PASSWORD)
+    checked = store.verify(anna.id, PASSWORD)
+    store.reset_user("anna", "set by the owner")
+    with pytest.raises(AccountError):
+        store.set_password(anna.id, "from a thief", checked)
+    assert store.verify(anna.id, "set by the owner")
+
+
+def test_a_password_change_ends_a_login_under_way(client, web_settings, monkeypatch):
+    real = Accounts.authenticate
+
+    def change_after_the_check(self, name, password):
+        result = real(self, name, password)
+        self.set_password(result[0].id, "another password")
+        return result
+
+    monkeypatch.setattr(Accounts, "authenticate", change_after_the_check)
+    answer = log_in(client)
+    assert answer.status_code == 401 and "set-cookie" not in answer.headers
+    assert not (web_settings.work_dir / "web" / "sessions.json").exists()  # never written
+
+
 def test_odd_stored_hashes_are_wrong_passwords():
     for stored in ("", "bcrypt$x", "scrypt$3$8$1$AAAA$AAAA", "scrypt$0$8$1$AAAA$AAAA", "scrypt$16$8$1$!!$AAAA"):
         assert accounts_module.verify_password(PASSWORD, stored) is False
@@ -269,7 +365,8 @@ def test_sessions_slide_and_expire(tmp_path, monkeypatch):
     assert expires > accounts_module.iso(datetime.now(timezone.utc) + timedelta(days=89))
     age(days=91)
     assert store.session_user(token, 90) == (None, False)
-    assert json.loads(path.read_text())["sessions"] == []
+    store.start_session(user.id, 90)
+    assert len(json.loads(path.read_text())["sessions"]) == 1  # the expired one was cleared away
 
 
 def test_login_cookie_and_logout(client):
@@ -361,44 +458,7 @@ def test_changes_need_the_csrf_header(web_settings):
     assert bare.get("/api/account").status_code == 200  # reading needs no header
 
 
-def test_every_page_and_json_route_needs_a_login(client, web_settings):
-    for path in ("/", "/settings", "/account", "/log", "/upload", "/sources"):
-        answer = client.get(path, follow_redirects=False)
-        assert answer.status_code == 303 and answer.headers["location"] == "/login"
-    for method, path in (
-        ("GET", "/api/status/details"),
-        ("GET", "/api/account"),
-        ("GET", "/api/settings"),
-        ("PUT", "/api/settings"),
-        ("POST", "/api/account/password"),
-        ("PUT", "/api/account/password-login"),
-        ("POST", "/api/account/passkeys/options"),
-        ("DELETE", "/api/account/passkeys/abc"),
-        ("GET", "/api/log"),
-        ("GET", "/api/log/download"),
-        ("GET", "/api/fill"),
-        ("POST", "/api/fill/estimate"),
-        ("POST", "/api/fill/preview"),
-        ("POST", "/api/fill/start"),
-        ("POST", "/api/fill/resume"),
-        ("POST", "/api/fill/stop"),
-        ("POST", "/api/fill/abandon"),
-        ("POST", "/api/fill/retag"),
-        ("GET", "/api/upload"),
-        ("POST", "/api/upload?target=scanner"),
-        ("GET", "/api/sources"),
-    ):
-        assert client.request(method, path, json={}).status_code == 401, path
-    # Every route of the app is either listed here, public, or the API's.
-    public = {"/login", "/api/status", "/api/login", "/api/session", "/api/session/passkey/options", "/api/session/passkey", "/health", "/static"}
-    checked = {"/", "/settings", "/api/settings", "/account", "/api/status/details", "/api/account", "/api/account/password", "/api/account/password-login",
-               "/api/account/passkeys/options", "/api/account/passkeys", "/api/account/passkeys/{passkey_id}",
-               "/log", "/api/log", "/api/log/download", "/fill", "/api/fill", "/api/fill/estimate", "/api/fill/preview",
-               "/api/fill/start", "/api/fill/resume", "/api/fill/stop", "/api/fill/abandon", "/api/fill/retag",
-               "/upload", "/api/upload", "/sources", "/api/sources"}  # with accounts to fetch from: test_ingress_web.py
-    ui = web.WebUI(web_settings, Accounts(web_settings.work_dir / "web"), web.StatusSource())
-    paths = {route.path for route in ui.router().routes} | {"/static", "/health"}
-    assert paths <= public | checked, paths - public - checked
+def test_pages_after_the_login(client):  # without one: test_login_needed.py
     log_in(client)
     page = client.get("/")
     assert page.status_code == 200 and "Queue" in page.text and 'aria-current="page"' in page.text
